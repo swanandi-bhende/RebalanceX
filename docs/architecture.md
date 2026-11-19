@@ -49,7 +49,8 @@ RebalanceX/
 ├── backend/
 │   ├── contracts/                # Foundry workspace
 │   │   ├── src/RebalanceXHook.sol
-│   │   ├── test/RebalanceXHook.t.sol
+│   │   ├── src/interfaces/IRebalanceXAuthorization.sol
+│   │   ├── test/RebalanceXHook.t.sol  test/mocks/MockAuthorization.sol
 │   │   ├── script/               # deployment scripts (empty, phase 3)
 │   │   ├── lib/                  # pinned sources, fetched by contracts:setup, gitignored
 │   │   └── foundry.toml  remappings.txt  foundry.lock
@@ -57,7 +58,7 @@ RebalanceX/
 │   ├── api/src/{config,index}.ts # health probe only
 │   ├── indexer/src/index.ts      # chain-reachability bootstrap
 │   └── tsconfig.base.json
-├── docs/  (PRD, event docs, this file)
+├── docs/  (PRD, event docs, architecture, hook design, deployment)
 ├── assets/ (agent.txt, diagrams/, screenshots/, demo/)
 ├── .env            # single local config, gitignored
 ├── .env.example    # documented variable list
@@ -154,9 +155,12 @@ Hookathon rules; local Anvil remains the primary demo environment.
 3. **Contract modules:** `PositionVaultFactory`, `PositionVault`, `MandateRegistry`,
    `KeeperRegistry`, `RebalanceCoordinator`, `RebalanceXHook`, reward escrow. Kept as separate
    files under `src/` with explicit responsibilities; no inheritance cleverness until tests demand it.
-4. **Skeleton hook is deliberately minimal.** It compiles against the pinned core, declares the
-   final permission set, rejects non-PoolManager callers, and reverts `NotImplemented()` in both
-   callbacks. Permissions are the hard-to-change part, so they are locked in now.
+4. **Hook authorization is delegated, not stored.** The hook is stateless: it verifies the
+   PoolManager caller and the PositionManager sender, then asks `IRebalanceXAuthorization` whether
+   this exact operation (vault, pool, execution id, ticks, delta) is authorized. Mandate rules and
+   execution windows stay with the vault/registry. Details: [hook-design.md](hook-design.md).
+   Authorization reaches the hook through 96 bytes of `hookData`: `(vault, executionId, action)`.
+   Permissions are the hard-to-change part, so they are locked in now.
 5. **Single root `.env`, no nested env files.** Loading paths:
    - frontend: `next.config.mjs` calls `process.loadEnvFile("../.env")` before compilation, so
      `NEXT_PUBLIC_*` values are inlined and secrets stay out of the bundle.

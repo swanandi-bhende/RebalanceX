@@ -82,9 +82,12 @@ PositionManager `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80`, StateView
 
 ## Hook and execution flow
 
-`RebalanceXHook` declares exactly two liquidity permissions (`beforeAddLiquidity`, `afterAddLiquidity`
-off, `beforeRemoveLiquidity`, `afterRemoveLiquidity` off); permissions are encoded in the hook address,
-so the address is mined before pool initialization.
+`RebalanceXHook` enables exactly two callbacks — `beforeAddLiquidity` (bit 11) and
+`beforeRemoveLiquidity` (bit 9), mining mask `0xA00` — and is stateless: it verifies the PoolManager
+caller and PositionManager sender, then asks the authorization registry whether this exact operation
+(`vault, poolId, action, executionId, tickLower, tickUpper, liquidityDelta`) is permitted. Actions are
+`InitialMint`, `Rebalance` and `Exit`, passed through 96 bytes of hook data. Full design:
+[docs/hook-design.md](docs/hook-design.md).
 
 Execution path: keeper proposal → coordinator validates hard constraints and scores → selected keeper
 calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` with `DECREASE_LIQUIDITY`,
