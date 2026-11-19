@@ -55,7 +55,8 @@ Changing a pin means changing `contracts:setup` in the root `package.json`, dele
 | `solc` | `0.8.26` | Same compiler as v4-core and v4-periphery |
 | `evm_version` | `cancun` | Required by v4 (transient storage) |
 | `optimizer` / `optimizer_runs` | on / `44444444` | Matches Uniswap's deployment profile |
-| `via_ir` | `false` (default), `true` in `profile.ci` | Fast local tests; IR available if a contract hits stack-too-deep |
+| `via_ir` | `false` (default), `true` in `profile.ci` and with `--via-ir` | Fast local tests; IR available if a contract hits stack-too-deep |
+| `compilation_restrictions` | `PositionManager` at 500 optimizer runs, `lib/**` always non-IR | Keeps the vendored dependencies at their upstream build settings and inside the 24 KB limit; `--via-ir` then applies to RebalanceX code only |
 | `bytecode_hash` | `none` | Deterministic bytecode for address mining |
 | `rpc_endpoints` | `${BASE_SEPOLIA_RPC_URL}`, `${UNICHAIN_SEPOLIA_RPC_URL}`, `${ETHEREUM_SEPOLIA_RPC_URL}` | Foundry interpolates these from the environment, which the launcher loads from the root `.env` |
 

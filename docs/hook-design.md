@@ -124,12 +124,19 @@ Ownership of these answers, per the PRD:
 
 ```solidity
 event LiquidityModificationAuthorized(
-    address indexed vault, PoolId indexed poolId, LiquidityAction action, bytes32 executionId
+    address indexed vault,
+    PoolId indexed poolId,
+    LiquidityAction action,
+    bytes32 executionId,
+    int24 tickLower,
+    int24 tickUpper,
+    int256 liquidityDelta
 );
 ```
 
-The event is the artifact the demo and indexer use to show the hook's authorization trace next to the
-PositionManager transaction.
+The event carries the exact liquidity modification the PoolManager was about to execute, so the demo
+and indexer can pair the hook's authorization trace with the PositionManager transaction and tests can
+assert the real callback inputs.
 
 ## 7. Operational consequences
 
@@ -144,7 +151,8 @@ address, a new mined address and a new pool — plan accordingly before the demo
 
 ## 8. Tests
 
-`forge test` — 19 tests, passing under both the default and `--via-ir` profiles:
+`forge test` — 19 unit tests plus 9 integration tests that run through a real local PoolManager and
+PositionManager; see [testing.md](testing.md) for the deployment evidence. Unit coverage:
 
 - permission set is exactly the two liquidity callbacks, nothing else
 - constructor rejects zero addresses

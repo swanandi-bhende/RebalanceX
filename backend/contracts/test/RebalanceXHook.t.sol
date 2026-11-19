@@ -77,7 +77,9 @@ contract RebalanceXHookTest is Test {
         _setAuthorized(action, delta, true);
 
         vm.expectEmit(true, true, false, true, address(hook));
-        emit RebalanceXHook.LiquidityModificationAuthorized(vault, key.toId(), action, executionId);
+        emit RebalanceXHook.LiquidityModificationAuthorized(
+            vault, key.toId(), action, executionId, tickLower, tickUpper, delta
+        );
 
         vm.prank(poolManager);
         if (isAdd) {

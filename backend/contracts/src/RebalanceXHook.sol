@@ -26,7 +26,13 @@ contract RebalanceXHook {
     error LiquidityModificationNotAuthorized(address vault, bytes32 executionId);
 
     event LiquidityModificationAuthorized(
-        address indexed vault, PoolId indexed poolId, LiquidityAction action, bytes32 executionId
+        address indexed vault,
+        PoolId indexed poolId,
+        LiquidityAction action,
+        bytes32 executionId,
+        int24 tickLower,
+        int24 tickUpper,
+        int256 liquidityDelta
     );
 
     /// @dev vault (32) + executionId (32) + action (32, uint8 padded).
@@ -106,28 +112,43 @@ contract RebalanceXHook {
         if (rawAction > uint8(LiquidityAction.Exit)) revert UnknownAction(rawAction);
 
         LiquidityAction action = LiquidityAction(rawAction);
-        bool allowed = isAdd
-            ? (action == LiquidityAction.InitialMint || action == LiquidityAction.Rebalance)
-            : (action == LiquidityAction.Rebalance || action == LiquidityAction.Exit);
-        if (!allowed) revert ActionNotAllowed(action);
-
-        PoolId poolId = key.toId();
-        if (!AUTHORIZATION.isSupportedPool(poolId)) revert UnsupportedPool(poolId);
-        if (!AUTHORIZATION.isRegisteredVault(vault)) revert VaultNotRegistered(vault);
+        _requireAllowedAction(action, isAdd);
 
         LiquidityOperation memory operation = LiquidityOperation({
             vault: vault,
-            poolId: poolId,
+            poolId: key.toId(),
             action: action,
             executionId: executionId,
             tickLower: params.tickLower,
             tickUpper: params.tickUpper,
             liquidityDelta: params.liquidityDelta
         });
-        if (!AUTHORIZATION.isLiquidityOperationAuthorized(operation)) {
-            revert LiquidityModificationNotAuthorized(vault, executionId);
-        }
+        _requireRegistryApproval(operation);
+        emit LiquidityModificationAuthorized(
+            operation.vault,
+            operation.poolId,
+            operation.action,
+            operation.executionId,
+            operation.tickLower,
+            operation.tickUpper,
+            operation.liquidityDelta
+        );
+    }
 
-        emit LiquidityModificationAuthorized(vault, poolId, action, executionId);
+    /// @dev Initial mint and rebalance additions; rebalance removals and LP exits. Exit approvals
+    ///      cannot create liquidity, and initial-mint approvals cannot withdraw it.
+    function _requireAllowedAction(LiquidityAction action, bool isAdd) private pure {
+        bool allowed = isAdd
+            ? (action == LiquidityAction.InitialMint || action == LiquidityAction.Rebalance)
+            : (action == LiquidityAction.Rebalance || action == LiquidityAction.Exit);
+        if (!allowed) revert ActionNotAllowed(action);
+    }
+
+    function _requireRegistryApproval(LiquidityOperation memory operation) private view {
+        if (!AUTHORIZATION.isSupportedPool(operation.poolId)) revert UnsupportedPool(operation.poolId);
+        if (!AUTHORIZATION.isRegisteredVault(operation.vault)) revert VaultNotRegistered(operation.vault);
+        if (!AUTHORIZATION.isLiquidityOperationAuthorized(operation)) {
+            revert LiquidityModificationNotAuthorized(operation.vault, operation.executionId);
+        }
     }
 }

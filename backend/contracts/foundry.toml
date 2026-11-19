@@ -11,6 +11,18 @@ optimizer_runs = 44444444
 bytecode_hash = "none"
 via_ir = false
 
+# v4-periphery builds PositionManager with 500 optimizer runs to stay under the 24 KB
+# contract-size limit; match that for the dependency compiled by this workspace.
+additional_compiler_profiles = [
+  { name = "posm", optimizer_runs = 500, via_ir = false },
+  { name = "vendored", via_ir = false },
+]
+compilation_restrictions = [
+  { paths = "lib/v4-periphery/src/PositionManager.sol", optimizer_runs = 500 },
+  # The vendored tree keeps upstream build settings; `--via-ir` applies to RebalanceX code only.
+  { paths = "lib/**", via_ir = false },
+]
+
 [profile.ci]
 via_ir = true
 
