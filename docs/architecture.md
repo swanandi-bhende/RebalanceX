@@ -1,0 +1,211 @@
+# RebalanceX — Architecture and Repository Foundation
+
+Status: repository prepared for implementation. No product features are implemented yet.
+Source of truth for requirements: [docs/PRD v1.txt](PRD%20v1.txt) (v1.1), project ID `HK-UHI11-1204`.
+
+## 1. Repository audit
+
+Baseline before this phase: 1 commit, 5 tracked-or-untracked files, no build system, no tests.
+
+| Path | State found | Reuse decision |
+| --- | --- | --- |
+| `README.md` | 2-line stub | Replaced with a real entry point |
+| `LICENSE` | MIT, 2026 Swanandi Bhende | Kept as-is |
+| `docs/info.txt`, `docs/HK-UHI11-1204.txt` | Idea submission + event logistics | Kept; reference only |
+| `docs/PRD v1.txt` | 2,171-line v1.1 PRD | Kept; drives all decisions below |
+| `assets/agent.txt` | Agent working directives | **Adopted as project policy** (see §9) |
+| `frontend/design/template.html` | 492-line "Auralis" audio AI landing page, Tailwind CDN | **Preserved unchanged**; design system extracted into `frontend/app/globals.css` |
+| `backend/` | Empty, plus empty typo directory `backend/contacts` | Typo directory removed; Foundry workspace created at `backend/contracts` |
+
+Reusable code: **none**. The template is a visual reference only — every string, section and mockup
+describes an audio product ("AI audio that sounds human", "© 2024 Auralis AI"), and most copy is
+Lorem ipsum. Nothing in it is RebalanceX functionality.
+
+### Design system extracted from the template
+
+| Token group | Values |
+| --- | --- |
+| Canvas / panels | canvas `#F7F7F5`, panel `#F3F2EF`, card `#FCFCFB`, line `#E7E7E4` |
+| Ink | `#111111`, muted `#6B6B6B` |
+| Material 3 tonal palette | `primary #000000`, `surface #FDF8F8`, `surface-container-low #F7F3F2` … `surface-container-highest #E5E2E1`, `outline #747878`, `error #BA1A1A` |
+| Type | Geist, weights 400–700 |
+| Scale | h1 84/1.05/−0.04em/600, h2 64/1.1, h3 32/1.2, body-lg 18/1.6, body-md 16/1.5, label-caps 12/0.1em/600 (display sizes now `clamp()` so the page works below 1280px) |
+| Radii | 4 / 8 / 12 / 24 / 28 / full |
+| Layout | 1280px content column, 32px gutter, 140–180px section rhythm, pill buttons, bordered cards, soft tonal layering, no drop shadows except hover |
+| Interaction | backdrop-blur sticky nav, marquee strip (paused on hover), segmented pill tabs, hover lift on cards |
+
+## 2. Directory structure
+
+No new root-level directories. Everything lives in the four existing folders.
+
+```
+RebalanceX/
+├── frontend/
+│   ├── design/template.html      # untouched reference
+│   ├── app/                      # Next.js App Router (layout, globals.css, page)
+│   ├── components/  hooks/  lib/  public/
+│   ├── next.config.mjs           # loads ../.env
+│   └── package.json  tsconfig.json  postcss.config.mjs  next-env.d.ts
+├── backend/
+│   ├── contracts/                # Foundry workspace
+│   │   ├── src/RebalanceXHook.sol
+│   │   ├── test/RebalanceXHook.t.sol
+│   │   ├── script/               # deployment scripts (empty, phase 3)
+│   │   ├── lib/                  # pinned submodules
+│   │   └── foundry.toml  remappings.txt  foundry.lock
+│   ├── keepers/src/index.ts      # alpha/beta/gamma bootstrap
+│   ├── api/src/{config,index}.ts # health probe only
+│   ├── indexer/src/index.ts      # chain-reachability bootstrap
+│   └── tsconfig.base.json
+├── docs/  (PRD, event docs, this file)
+├── assets/ (agent.txt, diagrams/, screenshots/, demo/)
+├── .env            # single local config, gitignored
+├── .env.example    # documented variable list
+├── .gitignore      # single root ignore file
+├── package.json    # npm workspaces + scripts
+├── run.mjs         # loads root .env, then execs a command (Foundry, ad-hoc)
+└── README.md
+```
+
+`backend/contracts/script/` is intentionally empty; deployment scripts belong to the contract phase.
+
+## 3. Dependency and version plan
+
+### Solidity (pinned by commit, not tag)
+
+`Uniswap/v4-periphery` publishes **no git tags or releases**, and `v4-core@v4.0.0` predates
+periphery `1.0.4`, so tags cannot express a compatible pair. The PRD requires pinned versions;
+periphery's own `foundry.lock` defines the authoritative pair.
+
+| Dependency | Pin | Version | Why |
+| --- | --- | --- | --- |
+| `Uniswap/v4-core` | `59d3ecf53afa9264a16bba0e38f4c5d2231f80bc` | 1.0.2 | Exact revision periphery 1.0.4 is built against (`v4-periphery/foundry.lock`) |
+| `Uniswap/v4-periphery` | `c6e4754dab11bd38c6f08ac51c3c868569e93d64` | 1.0.4 | Latest main at pin time; supplies `PositionManager`, `StateView` |
+| `Uniswap/permit2` | `cc56ad0f3439c502c246fc5cfcc3db92bb8b7219` | — | Same revision periphery pins |
+| `foundry-rs/forge-std` | `f3dae6e6ee381f25eb6a246f7da9b85c91a68219` | 1.17.0 | Test framework |
+
+Installed as git submodules under `backend/contracts/lib/`; the gitlinks are the lock. Fresh clone:
+
+```bash
+git submodule update --init --recursive
+```
+
+Compiler: `solc 0.8.26`, `evm_version = cancun`, optimizer on with `runs = 44444444`,
+`via_ir = false` for fast test loops (`profile.ci` turns IR on). v4-core and periphery themselves
+build with `via_ir = true`; if a contract hits stack-too-deep, switch that profile rather than
+rewriting logic.
+
+### TypeScript / Node
+
+| Package | Version |
+| --- | --- |
+| Node | 22.23.4 (engines `>=22.9` for `--env-file-if-exists`) |
+| TypeScript | 5.9.3 (not 7.x — the native compiler is too new to trust under a 2-week deadline) |
+| Next.js | 16.4.6 |
+| React / React DOM | 19.3.1 |
+| Tailwind CSS | 4.3.5 (`@tailwindcss/postcss`, CSS-first `@theme` tokens) |
+| wagmi / viem | 3.7.11 / 2.58.1 |
+| @tanstack/react-query | ^5 (wagmi peer) |
+| tsx | 4.23.15 |
+
+Installed with npm workspaces from the root: one `package-lock.json`, hoisted `node_modules`.
+No pnpm/bun/Turborepo: three services and one app do not justify a monorepo tool.
+
+## 4. Verified Uniswap v4 interfaces
+
+Inspected in the pinned sources, not from memory:
+
+- `IHooks.beforeAddLiquidity(address sender, PoolKey calldata key, ModifyLiquidityParams calldata params, bytes calldata hookData)`; `beforeRemoveLiquidity` identical. After-callbacks additionally take `BalanceDelta delta, BalanceDelta feesAccrued` and return `(bytes4, BalanceDelta)`.
+- `ModifyLiquidityParams { int24 tickLower; int24 tickUpper; int256 liquidityDelta; bytes32 salt; }` (`v4-core/src/types/PoolOperation.sol`).
+- `Hooks.Permissions` is a 14-boolean struct; `beforeAddLiquidity` = bit 11, `beforeRemoveLiquidity` = bit 9. Permissions are fixed by the hook address bits, hence mined via `HookMiner` before pool creation.
+- `PositionManager.modifyLiquidities(bytes calldata unlockData, uint256 deadline)`; `nextTokenId()`, `getPositionLiquidity(uint256)`.
+- Action constants (`v4-periphery/src/libraries/Actions.sol`): `DECREASE_LIQUIDITY 0x01`, `MINT_POSITION 0x02`, `BURN_POSITION 0x03`, `SETTLE_PAIR 0x0d`, `TAKE_PAIR 0x11`, `CLOSE_CURRENCY 0x12`. `INCREASE_LIQUIDITY_FROM_DELTAS` / `MINT_POSITION_FROM_DELTAS` are marked **deprecated and sandwich-vulnerable** — do not use them.
+- Action payloads are ABI-encoded, not Solidity structs: mint `(PoolKey, int24 tickLower, int24 tickUpper, uint256 liquidity, uint128 amount0Max, uint128 amount1Max, address owner, bytes hookData)`, decrease `(uint256 tokenId, uint256 liquidity, uint128 amount0Min, uint128 amount1Min, bytes hookData)`.
+- `StateView` (`v4-periphery/src/lens/StateView.sol`): `getSlot0(PoolId) → (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)`, `getLiquidity`, `getPositionInfo`, `getTickInfo`. PositionManager and StateView both expose `poolManager()`.
+
+## 5. Target chain
+
+**Base Sepolia, chain ID 84532.** Addresses taken from the official Uniswap deployments page and
+then verified against the live chain (bytecode present, `poolManager()` cross-checks):
+
+| Contract | Address | Verification |
+| --- | --- | --- |
+| PoolManager | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` | 24,009 bytes deployed |
+| PositionManager | `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80` | 23,877 bytes; `poolManager()` → PoolManager above |
+| StateView | `0x571291b572ed32ce6751a2cb2486ebee8defb9b4` | 3,531 bytes; `poolManager()` → PoolManager above |
+
+Alternatives recorded for fallback: Unichain Sepolia (1301) and Ethereum Sepolia (11155111), both
+with official deployments. Base Sepolia wins on RPC reliability, faucet availability, explorer
+verification and wallet support — not on faucet alone. A public deployment is optional per the
+Hookathon rules; local Anvil remains the primary demo environment.
+
+## 6. Architecture decisions
+
+1. **Hook is a guardrail, not a scheduler.** `RebalanceXHook` implements only `beforeAddLiquidity`
+   and `beforeRemoveLiquidity` (bits 11 and 9). Monitoring and transaction initiation belong to the
+   keeper agents; the hook validates that a liquidity change belongs to a registered vault with an
+   active execution context.
+2. **One vault per mandate, vault owns the NFT.** Keepers never hold LP principal. Position changes
+   route through the coordinator → vault → `PositionManager.modifyLiquidities()`. Exit must work
+   without keeper cooperation.
+3. **Contract modules:** `PositionVaultFactory`, `PositionVault`, `MandateRegistry`,
+   `KeeperRegistry`, `RebalanceCoordinator`, `RebalanceXHook`, reward escrow. Kept as separate
+   files under `src/` with explicit responsibilities; no inheritance cleverness until tests demand it.
+4. **Skeleton hook is deliberately minimal.** It compiles against the pinned core, declares the
+   final permission set, rejects non-PoolManager callers, and reverts `NotImplemented()` in both
+   callbacks. Permissions are the hard-to-change part, so they are locked in now.
+5. **Single root `.env`, no nested env files.** Loading paths:
+   - frontend: `next.config.mjs` calls `process.loadEnvFile("../.env")` before compilation, so
+     `NEXT_PUBLIC_*` values are inlined and secrets stay out of the bundle.
+   - backend services and keepers: `node --env-file-if-exists=../../.env` in their npm scripts.
+   - Foundry and ad-hoc commands: `node run.mjs <cmd>`, which loads the same file first.
+   - `.env` is gitignored; `.env.example` documents every key; no key is required twice.
+6. **Indexer/API are a read cache, never an authority.** Health probe only for now; every
+   eligibility and execution decision re-reads chain state in the transaction.
+7. **Three keeper processes, three distinct keys**, one shared codebase. Strategies are
+   configuration (tight / balanced / wide), not three codebases.
+8. **TypeScript everywhere outside Solidity.** No Python, no second toolchain.
+
+## 7. Implementation risks
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| Atomic migration may not be expressible in one `modifyLiquidities()` call for the pinned periphery | Funds stranded between decrease and mint | Prove the action sequence in a Foundry integration test first; fall back to an explicit two-stage state machine with overlapping-execution lock |
+| Hook address must be mined to match permission bits before pool creation | Cannot retro-fit a hook into a live pool | `HookMiner` with flags `1<<11 | 1<<9`; mine and test in phase 1 |
+| `via_ir = false` may hit stack-too-deep in coordinator/scoring code | Build failures late | `profile.ci` and per-contract profiles; test compile in CI early |
+| Deprecated delta-based actions are tempting shortcuts | Sandwich-vulnerable mint/decrease | Use `MINT_POSITION` / `DECREASE_LIQUIDITY` with explicit min/max amounts; documented in §4 |
+| Pool/pool-key must exist with the hook from initialization | Demo cannot attach hook later | Deploy hook → initialize pool → seed liquidity, in that order, scripted |
+| Keeper keys in a plain `.env` | Key leakage, accidental mainnet use | Local-only keys, `.env` ignored, no `NEXT_PUBLIC_` prefix, no mainnet RPC configured |
+| Testnet drift (pool state, faucet limits, RPC rate limits) | Demo breaks live | Anvil-first demo; Base Sepolia as secondary; record block numbers |
+| Big-bang feature build under a short deadline | Nothing demoable | Phased: contracts+tests → keeper → UI → indexer; each phase verified |
+| Frontend on brand-new majors (Next 16, Tailwind 4, wagmi 3) | Unknown API edges | Only scaffold wired so far; pin exact versions and keep the wallet layer until after contracts |
+| No audit; custody-bearing vault | Real loss if misused | Explicit "hackathon MVP, not audited" copy in README and UI; testnet only |
+
+## 8. Next phases
+
+1. **Contracts:** mandate + keeper registries, vault + factory, coordinator with deterministic
+   scoring, real hook callbacks, HookMiner deployment, integration test that mints → rebalances → exits.
+2. **Keepers:** three strategy agents polling `StateView`, proposing, executing selected rounds.
+3. **Frontend:** wallet connect, LP dashboard, mandate creation, proposal comparison, keeper view —
+   built on the tokens already in `globals.css`.
+4. **Indexer/API:** event indexing and read models, explicitly rebuildable from chain.
+5. **Docs and submission:** `docs/deployment.md`, hook design, scoring spec, security notes, README
+   judging artifact, demo video.
+
+## 9. Engineering policy
+
+`assets/agent.txt` is adopted: remove dead code before refactors, keep folders and file names
+purposeful, phase multi-file work, verify with the project type-checker and Foundry tests before
+claiming completion, re-read files before editing, and never commit on the agent's behalf.
+
+Verification commands used for this phase:
+
+```bash
+forge build --root backend/contracts        # compiles against pinned v4-core
+forge test  --root backend/contracts        # 2 tests: permission set, caller guard
+npm run typecheck --workspaces --if-present # api, indexer, keepers, web
+npm run api                                 # GET /api/health → chainId 84532
+npm run indexer                             # RPC chain id must match CHAIN_ID
+npm run keepers                             # reports configured keeper keys
+npm run web                                 # Next dev on :3000
+```

@@ -1,0 +1,18 @@
+﻿HK-UHI11-1204
+RebalanceX
+It is a permissionless marketplace for active liquidity management on Uniswap v4, where independent keepers compete to manage concentrated liquidity positions. LPs define risk mandates and rebalancing conditions, while keepers submit execution proposals. The protocol evaluates proposals, facilitates position rebalancing, and rewards successful managers through performance-based incentives and on-chain reputation, with staking and slashing mechanisms ensuring accountability.
+
+
+RebalanceX — A Permissionless Marketplace for Active Liquidity Management on Uniswap v4
+
+
+RebalanceX is a permissionless marketplace for active liquidity management on Uniswap v4, where independent keepers compete to manage concentrated liquidity positions.
+
+
+Liquidity providers (LPs) define risk mandates and rebalancing conditions for their positions. Independent keepers monitor market conditions and submit proposals outlining their recommended liquidity ranges and execution strategies. The protocol evaluates these proposals against the LP's predefined constraints, selects a suitable execution plan, and facilitates the position rebalance.
+
+
+Keepers are incentivized through performance-based rewards and an on-chain reputation system. Staking and slashing mechanisms ensure accountability and discourage malicious or non-compliant behavior.
+
+
+By transforming liquidity management into an open, competitive marketplace, RebalanceX aims to reduce dependence on centralized automation, improve capital efficiency, and give liquidity providers greater control over how their capital is managed.

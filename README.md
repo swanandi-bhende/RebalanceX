@@ -1,2 +1,100 @@
 # RebalanceX
-Submission for UHI11 Hackathon 2026.
+
+A permissionless marketplace for active liquidity management on Uniswap v4. LPs define a management
+mandate, independent keepers compete to propose new tick ranges, and a custom hook enforces the
+selected plan during real position changes.
+
+UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
+
+> **Status:** repository foundation only. Contracts, keepers, API and UI are scaffolded and verified
+> to build; product behaviour is not implemented yet. See [docs/architecture.md](docs/architecture.md).
+
+## Why
+
+Concentrated liquidity has to be repositioned as price moves. Today an LP either runs a bot or hands
+unbounded authority to one automation provider. RebalanceX makes that a competitive, rule-bound
+market:
+
+- **LP-defined boundary** — width, centre deviation, slippage, reward cap, cooldown and exit are constraints, not suggestions.
+- **Open competition** — any staked keeper can propose a range for the same mandate.
+- **Transparent selection** — hard filters first, then a deterministic integer score with published tie-breakers.
+- **Hook-enforced execution** — `RebalanceXHook` validates that liquidity is added or removed only by a registered vault with an active execution context.
+- **Onchain accountability** — executions, expiries and rewards are recorded; slashing applies only to objectively verifiable missed commitments.
+
+Requirements: [docs/PRD v1.txt](docs/PRD%20v1.txt).
+
+## Layout
+
+```
+frontend/   Next.js app (App Router, Tailwind 4); design/ holds the original UI reference
+backend/    contracts/ (Foundry, Uniswap v4 hook), keepers/, api/, indexer/
+docs/       PRD, event docs, architecture
+assets/     agent directives, diagrams, screenshots, demo
+```
+
+## Setup
+
+Requires Node >= 22.9, Foundry, and Git.
+
+```bash
+npm install
+git submodule update --init --recursive      # pinned v4 dependencies
+cp .env.example .env                          # single shared env file, never committed
+```
+
+## Run
+
+| Command | What it does |
+| --- | --- |
+| `npm run web` | Next.js dev server on :3000 |
+| `npm run api` | Read API, `GET /api/health` on :4000 |
+| `npm run indexer` | Event indexer bootstrap (verifies chain id against RPC) |
+| `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
+| `npm run contracts:build` | Foundry build |
+| `npm run contracts:test` | Foundry tests |
+| `npm run typecheck` | `tsc --noEmit` in every workspace |
+
+Foundry does not read the root `.env`, so deployment commands go through the launcher:
+
+```bash
+node run.mjs forge script backend/contracts/script/Deploy.s.sol --root backend/contracts --rpc-url $RPC_URL --broadcast
+```
+
+## Pinned Uniswap v4
+
+`v4-periphery` has no git tags, so the pair is pinned by commit (matching periphery's own lockfile):
+
+| Dependency | Commit | Version |
+| --- | --- | --- |
+| v4-core | `59d3ecf5` | 1.0.2 |
+| v4-periphery | `c6e4754d` | 1.0.4 |
+| permit2 | `cc56ad0f` | — |
+
+Target chain: **Base Sepolia (84532)**. PoolManager `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408`,
+PositionManager `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80`, StateView
+`0x571291b572ed32ce6751a2cb2486ebee8defb9b4` — all verified on-chain (see docs/architecture.md §5).
+
+## Hook and execution flow
+
+`RebalanceXHook` declares exactly two liquidity permissions (`beforeAddLiquidity`, `afterAddLiquidity`
+off, `beforeRemoveLiquidity`, `afterRemoveLiquidity` off); permissions are encoded in the hook address,
+so the address is mined before pool initialization.
+
+Execution path: keeper proposal → coordinator validates hard constraints and scores → selected keeper
+calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` with `DECREASE_LIQUIDITY`,
+`TAKE_PAIR`/`SETTLE_PAIR` and `MINT_POSITION` → hook validates vault + execution context → reward paid
+from the LP-funded escrow.
+
+## Limitations
+
+Hackathon MVP. Not audited, no yield or impermanent-loss guarantee, one pool, one position per vault,
+no cross-chain or external-NFT management. The vault holds the position NFT while a mandate is active.
+Testnet only.
+
+## Partner integrations
+
+No partner integrations.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

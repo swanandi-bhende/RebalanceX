@@ -1,0 +1,25 @@
+{
+  "name": "rebalancex",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend/api",
+    "backend/indexer",
+    "backend/keepers"
+  ],
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "web": "npm run dev --workspace frontend",
+    "build:web": "npm run build --workspace frontend",
+    "api": "npm run dev --workspace backend/api",
+    "indexer": "npm run dev --workspace backend/indexer",
+    "keepers": "npm run start --workspace backend/keepers",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "contracts:build": "forge build --root backend/contracts",
+    "contracts:test": "forge test --root backend/contracts",
+    "contracts:fmt": "forge fmt --root backend/contracts",
+    "env:check": "node run.mjs node --version"
+  }
+}

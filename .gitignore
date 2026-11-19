@@ -1,0 +1,22 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Foundry
+out/
+cache/
+broadcast/
+coverage/
+
+# Logs / OS
+*.log
+.DS_Store
+
+# Tooling
+.freebuff/
