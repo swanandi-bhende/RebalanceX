@@ -10,10 +10,11 @@ forge test --match-contract RebalanceXHookIntegrationTest -vv
 forge test --match-test test_DeploymentEvidence -vv
 forge test --match-path test/PositionVault.t.sol -vv
 forge test --match-path test/MandateRegistry.t.sol -vv
+forge test --match-path test/KeeperRegistry.t.sol -vv
 ```
 
-Current result: **99 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory, 38 mandate)
-under both the default and `--via-ir` profiles, with `forge fmt --check` clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
+Current result: **134 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory, 38 mandate,
+35 keeper) under both the default and `--via-ir` profiles, with `forge fmt --check` clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
 ## 1. Mined hook address
@@ -208,7 +209,26 @@ proposal window 600 s, pool tick spacing 60.
 Active-execution guards are exercised with `vm.mockCall` on `vault.activeExecutionId()` returning a
 non-zero id, because the vault's real execution context exists only inside its own transaction.
 
-## 9. Not yet covered
+## 9. KeeperRegistry (35 tests)
+
+`test/KeeperRegistry.t.sol` runs the registry against a Solmate `MockERC20` stake token with
+`minStake = 1000e18`, a 1-day cooldown and a 10 % expiry penalty, plus an operator the admin grants.
+
+| Area | Tests |
+| --- | --- |
+| Registration | stake and counters stored, `KeeperRegistered` + `KeeperStakeChanged`, token custody and `totalStaked`, below-minimum revert, double registration, zero amount, permissionless registration by a fresh address |
+| Staking | `addStake` grows available stake and emits the new total, unregistered and zero-amount reverts |
+| Locking | `lockBond` moves available → locked, operator-only, above-available revert, unregistered keeper revert, `releaseBond` returns bond, above-locked revert |
+| Unstaking | cooldown revert with `UnstakeCooldownActive(unlockAt)`, payout after the cooldown, pending cleared, `totalStaked` reduced, locked stake cannot be unstaked (full available request leaves the bond in custody), no-request and double-withdraw reverts, a new request restarts the clock |
+| Reputation | operator `recordExecution` increments executions and rewards and refreshes activity, keeper cannot edit its own counters, admin without the operator role cannot either, unregistered keeper revert |
+| Expiry penalty | 10 % taken from locked bond only, available stake untouched, penalty recipient paid, zero-locked expiry takes nothing, operator-only, repeated penalties never exceed the bond, configuration cap of 5000 bps |
+| Status / eligibility | jailed keeper ineligible and reversible, locked stake counts toward eligibility, pending unstake does not, raising `minStake` de-collateralises until topped up, unknown keeper has no status |
+| Administration | every setter is admin-only, operator role revocation takes effect immediately, constructor rejects zero token/recipient/min stake and an out-of-range penalty |
+
+`successRateBps` is asserted to be 6666 after two successes and one expiry, which also demonstrates
+that the value is derived from counters rather than stored.
+
+## 10. Not yet covered
 
 - Fork test against Base Sepolia deployments (local stack only, by design for this phase).
 - Vault, factory, mandate registry and coordinator — the hook's registry is still a test mock.

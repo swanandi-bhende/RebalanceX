@@ -6,9 +6,9 @@ selected plan during real position changes.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-> **Status:** hook, vault custody and mandate registry implemented and tested against a real local
-> Uniswap v4 stack. Coordinator, keepers, API and UI are still scaffolding. See
-> [docs/architecture.md](docs/architecture.md).
+> **Status:** hook, vault custody, mandate registry and keeper stake registry implemented and tested
+> against a real local Uniswap v4 stack. Coordinator, keeper agents, API and UI are still
+> scaffolding. See [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -56,7 +56,7 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 | `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
 | `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests: 99 total — hook, vault/factory and mandate registry, all through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
+| `npm run contracts:test` | Foundry tests: 134 total — hook, vault/factory, mandate registry and keeper registry, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
 | `npm run anvil` | Local chain on chain id 84532 |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 
@@ -96,6 +96,14 @@ calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` wi
 context → reward paid from the LP-funded escrow. The local integration tests already run that
 PositionManager path against a hook deployed at a `HookMiner`-mined `0xA00` address; evidence is in
 [docs/testing.md](docs/testing.md).
+
+## Keepers
+
+`KeeperRegistry` is open registration with a configurable minimum stake. Stake is split into
+available and locked collateral, only available stake can be unstaked, and every withdrawal waits out
+a cooldown. Execution, expiry and reward counters can only be written by operator contracts, so a
+keeper cannot edit its own reputation; the only penalty is an objective expiry charge on locked bond,
+capped and paid to a fixed recipient. Details: [docs/keeper-design.md](docs/keeper-design.md).
 
 ## Mandates
 
