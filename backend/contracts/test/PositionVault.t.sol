@@ -114,8 +114,15 @@ abstract contract RebalanceXVaultHarness is Test {
     }
 
     function _createVault(address owner_, bytes32 mandate) internal returns (PositionVault created) {
+        created = _createVault(owner_, mandate, coordinator);
+    }
+
+    function _createVault(address owner_, bytes32 mandate, address coordinator_)
+        internal
+        returns (PositionVault created)
+    {
         vm.prank(owner_);
-        created = factory.createVault(key, mandate, coordinator);
+        created = factory.createVault(key, mandate, coordinator_);
     }
 
     function _deadline() internal view returns (uint64) {

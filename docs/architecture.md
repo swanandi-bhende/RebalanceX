@@ -50,9 +50,10 @@ RebalanceX/
 │   ├── contracts/                # Foundry workspace
 │   │   ├── src/RebalanceXHook.sol
 │   │   ├── src/{PositionVault,PositionVaultFactory,MandateRegistry,KeeperRegistry}.sol
+│   │   ├── src/RebalanceCoordinator.sol
 │   │   ├── src/interfaces/{IRebalanceXAuthorization,IPositionVault,IMandateRegistry,IKeeperRegistry}.sol
 │   │   ├── test/RebalanceXHook.t.sol  test/RebalanceXHookIntegration.t.sol
-│   │   ├── test/{PositionVault,MandateRegistry,KeeperRegistry}.t.sol
+│   │   ├── test/{PositionVault,MandateRegistry,KeeperRegistry,RebalanceCoordinator}.t.sol
 │   │   ├── test/mocks/MockAuthorization.sol
 │   │   ├── script/               # deployment scripts (empty, phase 3)
 │   │   ├── lib/                  # pinned sources, fetched by contracts:setup, gitignored
@@ -61,7 +62,7 @@ RebalanceX/
 │   ├── api/src/{config,index}.ts # health probe only
 │   ├── indexer/src/index.ts      # chain-reachability bootstrap
 │   └── tsconfig.base.json
-├── docs/  (PRD, event docs, architecture, hook/vault/mandate/keeper design, deployment, testing)
+├── docs/  (PRD, architecture, hook/vault/mandate/keeper/coordinator design, deployment, testing)
 ├── assets/ (agent.txt, diagrams/, screenshots/, demo/)
 ├── .env            # single local config, gitignored
 ├── .env.example    # documented variable list
@@ -167,6 +168,9 @@ Hookathon rules; local Anvil remains the primary demo environment.
    `KeeperRegistry` custodies stake with an available/locked split, enforces a withdrawal cooldown,
    and lets only protocol operators write execution, expiry and reward counters — no subjective
    slashing. Details: [keeper-design.md](keeper-design.md).
+   `RebalanceCoordinator` owns the round state machine (OPEN → SELECTED → EXECUTED, plus EXPIRED,
+   CANCELLED, FAILED), hard-filters proposals, scores them with fixed integer weights, and is the only
+   caller of a vault's `executeRebalance`. Details: [coordinator-design.md](coordinator-design.md).
 4. **Hook authorization is delegated, not stored.** The hook is stateless: it verifies the
    PoolManager caller and the PositionManager sender, then asks `IRebalanceXAuthorization` whether
    this exact operation (vault, pool, execution id, ticks, delta) is authorized. Mandate rules and
@@ -202,9 +206,10 @@ Hookathon rules; local Anvil remains the primary demo environment.
 
 ## 8. Next phases
 
-1. **Contracts:** mandate + keeper registries, coordinator with deterministic scoring, reward escrow.
-   Done: hook with mined `0xA00` address, `PositionVaultFactory` + `PositionVault`, and integration
-   tests that mint → rebalance → exit through a real local PoolManager/PositionManager.
+1. **Contracts:** reward escrow remains. Done: hook with a mined `0xA00` address,
+   `PositionVaultFactory` + `PositionVault`, `MandateRegistry`, `KeeperRegistry`, and
+   `RebalanceCoordinator` with deterministic scoring and a full round state machine, all tested
+   through a real local PoolManager/PositionManager (mint → propose → select → rebalance → exit).
 2. **Keepers:** three strategy agents polling `StateView`, proposing, executing selected rounds.
 3. **Frontend:** wallet connect, LP dashboard, mandate creation, proposal comparison, keeper view —
    built on the tokens already in `globals.css`.
@@ -222,7 +227,7 @@ Verification commands used for this phase:
 
 ```bash
 forge build --root backend/contracts        # compiles against pinned v4-core
-forge test  --root backend/contracts        # 134 tests: hook, vault, mandate, keeper
+forge test  --root backend/contracts        # 175 tests: hook, vault, mandate, keeper, coordinator
 npm run typecheck --workspaces --if-present # api, indexer, keepers, web
 npm run api                                 # GET /api/health → chainId 84532
 npm run indexer                             # RPC chain id must match CHAIN_ID

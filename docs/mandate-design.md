@@ -37,6 +37,7 @@ non-owner, an unregistered vault, or a vault id mismatch all revert.
 | `maxSlippageBps` | slippage bound, capped at 10 000 |
 | `maxAmount0` / `maxAmount1` | maximum token amounts an execution may require |
 | `maxKeeperReward` | reward ceiling per successful execution |
+| `requireTickContainment` | when true, the live tick must sit inside a proposed range at submission and execution |
 | `cooldownSeconds` | minimum gap between recorded executions |
 | `proposalWindowSeconds` | how long a round accepts proposals |
 | `version` | starts at 1, increments on every material update |

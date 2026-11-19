@@ -12,6 +12,9 @@ interface IMandateRegistry {
 
     /// @notice Every LP-tunable constraint. Widths and deviations are in ticks.
     struct MandateParams {
+        /// @dev When true, the current tick must sit inside a proposed range at submission and
+        ///      execution time, not just inside the centre-deviation bound.
+        bool requireTickContainment;
         uint24 targetWidth;
         uint24 minWidth;
         uint24 maxWidth;
@@ -32,6 +35,7 @@ interface IMandateRegistry {
         address vault;
         bytes32 poolId;
         int24 tickSpacing;
+        bool requireTickContainment;
         uint24 targetWidth;
         uint24 minWidth;
         uint24 maxWidth;
@@ -52,6 +56,17 @@ interface IMandateRegistry {
     }
 
     function getMandate(bytes32 mandateId) external view returns (Mandate memory);
+
+    /// @notice Whether a proposal bound to `version` may still execute.
+    function isVersionCurrent(bytes32 mandateId, uint32 version) external view returns (bool);
+
+    /// @notice Whether a new round may open: active mandate and idle vault.
+    function canOpenRound(bytes32 mandateId) external view returns (bool);
+
+    function isCooldownActive(bytes32 mandateId) external view returns (bool);
+
+    /// @notice Coordinator-only execution accounting, which drives the cooldown.
+    function recordExecution(bytes32 mandateId) external;
 
     /// @notice Whether a proposed range satisfies width, spacing, bounds and centre-deviation rules.
     /// @param referenceTick The tick the round was opened at; centre deviation is measured from it.

@@ -6,9 +6,9 @@ selected plan during real position changes.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-> **Status:** hook, vault custody, mandate registry and keeper stake registry implemented and tested
-> against a real local Uniswap v4 stack. Coordinator, keeper agents, API and UI are still
-> scaffolding. See [docs/architecture.md](docs/architecture.md).
+> **Status:** the full contract set — hook, vault, factory, mandate registry, keeper registry and
+> coordinator — is implemented and tested against a real local Uniswap v4 stack. Keeper agents, API
+> and UI are still scaffolding. See [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -56,7 +56,7 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 | `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
 | `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests: 134 total — hook, vault/factory, mandate registry and keeper registry, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
+| `npm run contracts:test` | Foundry tests: 175 total — hook, vault/factory, mandate registry, keeper registry and coordinator, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
 | `npm run anvil` | Local chain on chain id 84532 |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 
@@ -96,6 +96,15 @@ calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` wi
 context → reward paid from the LP-funded escrow. The local integration tests already run that
 PositionManager path against a hook deployed at a `HookMiner`-mined `0xA00` address; evidence is in
 [docs/testing.md](docs/testing.md).
+
+## Proposals and selection
+
+`RebalanceCoordinator` runs one round per mandate. Keepers submit candidate ranges and rewards; hard
+constraints are filtered first, then survivors get a deterministic integer score (`widthPenalty * 1 +
+centerPenalty * 1 + rewardPenalty * 2`, lower is better) with documented tie-breakers. The selected
+keeper is the only one who can execute, and the coordinator rechecks mandate version, range, reward,
+tick drift and containment before calling the vault. Round states: `OPEN → SELECTED → EXECUTED`, plus
+`EXPIRED`, `CANCELLED` and `FAILED`. Design: [docs/coordinator-design.md](docs/coordinator-design.md).
 
 ## Keepers
 

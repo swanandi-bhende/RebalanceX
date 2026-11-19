@@ -1,0 +1,135 @@
+# RebalanceCoordinator — proposal rounds, scoring and execution
+
+Source: [RebalanceCoordinator.sol](../backend/contracts/src/RebalanceCoordinator.sol),
+tests: [RebalanceCoordinator.t.sol](../backend/contracts/test/RebalanceCoordinator.t.sol).
+
+## 1. What it is
+
+One round per mandate, competing keeper proposals, hard filtering, a deterministic integer score, and
+execution through the registered vault. It is the only contract that can call
+`PositionVault.executeRebalance`, because the vault's coordinator is this contract.
+
+The coordinator never holds funds and never touches the position NFT. It validates, scores, selects
+and then asks the vault to act.
+
+## 2. Round lifecycle
+
+```
+NONE ──openRound──► OPEN ──finalizeRound(winner)──► SELECTED ──executeProposal──► EXECUTED
+                     │                                 │
+                     │                                 ├──expireSelectedProposal──► EXPIRED
+                     └──finalizeRound(no proposals)──► EXPIRED
+                     │                                 │
+                     └────────cancelRound──────────────┴──► CANCELLED
+                                                       └──(vault call reverts)──► FAILED
+```
+
+| Transition | Who | Preconditions |
+| --- | --- | --- |
+| `openRound` | anyone | mandate active, vault idle and pointed at this coordinator, live position, no active round, cooldown elapsed, **and** the trigger is met |
+| `submitProposal` | eligible keeper | round open, inside the proposal window, under the 16-proposal cap |
+| `finalizeRound` | anyone | proposal window closed; deterministic selection |
+| `executeProposal` | selected keeper only | before the proposal deadline; every mandate/tick/drift check repeated |
+| `expireSelectedProposal` | anyone | after the proposal deadline |
+| `cancelRound` | mandate owner or admin | round open or selected |
+
+`activeRoundOf(mandateId)` holds the one non-terminal round for a mandate, so two rounds can never
+compete for the same position.
+
+### Trigger
+
+Round opening is objective and range-based: the live pool tick must be at or below
+`lower + triggerBufferTicks`, at or above `upper - triggerBufferTicks`, or outside the current range.
+The caller supplies `referenceTick`, but it must equal the tick read from the PoolManager in the same
+transaction, so an offchain quote can never become the round anchor.
+
+## 3. Proposals
+
+`submitProposal(roundId, ProposalData)` stores the keeper, range, reference tick, drift budget,
+requested reward, mandate version, submission time, deadline, score and components.
+
+**Structural faults revert** (state, authorization, spam):
+
+- round not `OPEN`, proposal window closed, 16-proposal cap reached;
+- keeper not registered, jailed, or below the minimum stake;
+- proposal deadline in the past or beyond `proposalDeadline + executionWindow`.
+
+**Constraint faults are recorded, not reverted.** The proposal is stored with status `Rejected` and a
+`ProposalRejected(roundId, proposalId, reasonCode)` event, and never scored:
+
+| Reason code | Condition |
+| --- | --- |
+| `MANDATE_INACTIVE` | mandate paused/closed at submission |
+| `MANDATE_VERSION` | round snapshot no longer matches the live mandate version |
+| `PROPOSAL_DEADLINE` | deadline in the past or past the execution window |
+| `REWARD_LIMIT` | requested reward above `maxKeeperReward` |
+| `TICK_DRIFT` | proposal drift budget above the mandate's |
+| `INVALID_TICK_RANGE` | lower ≥ upper, or outside tick math bounds |
+| `TICK_SPACING` | not aligned to the pool's tick spacing |
+| `RANGE_WIDTH` | width outside `[minWidth, maxWidth]` |
+| `CENTER_DEVIATION` | fails `MandateRegistry.isRangeAllowed` at the round reference tick |
+| `TICK_CONTAINMENT` | containment configured and the live tick is outside the range |
+
+Rejected proposals still count toward the per-round cap, which bounds gas and storage per round.
+
+## 4. Score
+
+Lower is better. All components are integers scaled by `1e18`:
+
+```
+widthPenalty  = |proposedWidth − targetWidth| * 1e18 / maxWidth
+centerPenalty = |proposedCenter − referenceTick| * 1e18 / maxCenterDeviation
+rewardPenalty = requestedReward * 1e18 / maxKeeperReward
+
+score = widthPenalty * 1 + centerPenalty * 1 + rewardPenalty * 2
+```
+
+Weight constants `WIDTH_WEIGHT = 1`, `CENTER_WEIGHT = 1`, `REWARD_WEIGHT = 2` are fixed in the
+contract; the maximum possible score is `4e18`. When `maxCenterDeviation` or `maxKeeperReward` is
+zero, the corresponding penalty is zero (a zero reward cap only admits zero-reward proposals).
+`getScoreBreakdown` returns each component, each weight and the total.
+
+**Tie-breakers**, applied in order: lower score → lower requested reward → earlier submission →
+lower keeper address.
+
+## 5. Execution
+
+`executeProposal(roundId)` rechecks, in the executing transaction:
+
+1. caller is the selected keeper;
+2. the proposal deadline has not passed;
+3. the mandate is still active and its version still matches (`MandateVersionMismatch` otherwise);
+4. the vault still points at this coordinator;
+5. the range still passes `isRangeAllowed` at the round reference tick;
+6. the reward still fits the mandate cap;
+7. the live tick has not drifted more than the proposal's `maxTickDrift`;
+8. containment still holds when configured.
+
+It then builds the vault request: same liquidity, the proposal's range, token maxima from the mandate,
+and minimum amounts out derived from the *current* value of the old position reduced by
+`maxSlippageBps`. Amounts are computed from `PoolManager.getSlot0` with `FullMath`.
+
+The vault call is wrapped in `try/catch`:
+
+- **success** → round `Executed`, proposal `Executed`, keeper `recordExecution` (counter + reward
+  amount), mandate `recordExecution` (starts the cooldown), bond released, `RebalanceExecuted` emitted;
+- **vault revert** → round `Failed`, proposal `Failed`, bond released, no counters credited. The
+  revert was atomic, so the position and balances are untouched.
+
+Reward *payment* is out of scope: the coordinator records the amount in the keeper registry and emits
+the execution. Escrow and payout belong to the separate reward module.
+
+## 6. Selection bond
+
+`selectionBond` (admin-set, default 0) is locked in the `KeeperRegistry` when a proposal is selected
+and released on execution, expiry or cancellation. If the winning keeper can no longer cover it at
+finalization, the `lockBond` call is caught, that proposal is rejected with `BOND_UNAVAILABLE`, and
+selection continues with the next best proposal. On expiry the registry's objective penalty applies to
+the locked bond before the remainder is released.
+
+## 7. Out of scope
+
+- Reward escrow, payout and LP funding of rewards.
+- Frontend quote simulation; keepers compute proposals offchain.
+- Commit-reveal proposals — copy-cat proposals are handled only by the documented tie-breakers.
+- Multi-position mandates; the coordinator assumes the vault's single position.

@@ -262,6 +262,7 @@ contract MandateRegistry is IMandateRegistry {
     }
 
     function _writeParams(Mandate storage mandate, MandateParams calldata params) private {
+        mandate.requireTickContainment = params.requireTickContainment;
         mandate.targetWidth = params.targetWidth;
         mandate.minWidth = params.minWidth;
         mandate.maxWidth = params.maxWidth;
@@ -277,7 +278,8 @@ contract MandateRegistry is IMandateRegistry {
     }
 
     function _isSameParams(Mandate storage mandate, MandateParams calldata params) private view returns (bool) {
-        return mandate.targetWidth == params.targetWidth && mandate.minWidth == params.minWidth
+        return mandate.requireTickContainment == params.requireTickContainment
+            && mandate.targetWidth == params.targetWidth && mandate.minWidth == params.minWidth
             && mandate.maxWidth == params.maxWidth && mandate.maxCenterDeviation == params.maxCenterDeviation
             && mandate.triggerBufferTicks == params.triggerBufferTicks && mandate.maxTickDrift == params.maxTickDrift
             && mandate.maxSlippageBps == params.maxSlippageBps && mandate.maxAmount0 == params.maxAmount0

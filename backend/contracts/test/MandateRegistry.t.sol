@@ -27,6 +27,7 @@ contract MandateRegistryTest is RebalanceXVaultHarness {
 
     function _defaultParams() internal pure returns (IMandateRegistry.MandateParams memory) {
         return IMandateRegistry.MandateParams({
+            requireTickContainment: false,
             targetWidth: 1200,
             minWidth: 600,
             maxWidth: 2400,

@@ -1,0 +1,828 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Vm} from "forge-std/Vm.sol";
+import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {Currency} from "v4-core/src/types/Currency.sol";
+import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
+import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
+import {TickMath} from "v4-core/src/libraries/TickMath.sol";
+
+import {RebalanceXVaultHarness} from "./PositionVault.t.sol";
+import {PositionVault} from "../src/PositionVault.sol";
+import {MandateRegistry} from "../src/MandateRegistry.sol";
+import {KeeperRegistry} from "../src/KeeperRegistry.sol";
+import {RebalanceCoordinator} from "../src/RebalanceCoordinator.sol";
+import {IMandateRegistry} from "../src/interfaces/IMandateRegistry.sol";
+import {IKeeperRegistry} from "../src/interfaces/IKeeperRegistry.sol";
+import {IPositionVault} from "../src/interfaces/IPositionVault.sol";
+
+interface IERC20Move {
+    function transfer(address to, uint256 amount) external returns (bool);
+}
+
+/// @dev Minimal swap executor so tests can move the pool tick without a router.
+contract PriceMover {
+    IPoolManager private immutable manager;
+
+    constructor(IPoolManager manager_) {
+        manager = manager_;
+    }
+
+    function move(PoolKey calldata key, bool zeroForOne, int256 amountSpecified, uint160 sqrtPriceLimitX96) external {
+        manager.unlock(abi.encode(key, zeroForOne, amountSpecified, sqrtPriceLimitX96));
+    }
+
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        require(msg.sender == address(manager), "only pool manager");
+        (PoolKey memory key, bool zeroForOne, int256 amountSpecified, uint160 limit) =
+            abi.decode(data, (PoolKey, bool, int256, uint160));
+
+        BalanceDelta delta = manager.swap(
+            key, SwapParams({zeroForOne: zeroForOne, amountSpecified: amountSpecified, sqrtPriceLimitX96: limit}), ""
+        );
+
+        _settle(key.currency0, delta.amount0());
+        _settle(key.currency1, delta.amount1());
+        return "";
+    }
+
+    function _settle(Currency currency, int128 delta) private {
+        if (delta < 0) {
+            uint256 amount = uint256(uint128(-delta));
+            manager.sync(currency);
+            IERC20Move(Currency.unwrap(currency)).transfer(address(manager), amount);
+            manager.settle();
+        } else if (delta > 0) {
+            manager.take(currency, address(this), uint256(uint128(delta)));
+        }
+    }
+}
+
+contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
+    uint256 constant MIN_STAKE = 1_000e18;
+    bytes32 constant REASON_WIDTH = keccak256("RANGE_WIDTH");
+    bytes32 constant REASON_CENTER = keccak256("CENTER_DEVIATION");
+    bytes32 constant REASON_SPACING = keccak256("TICK_SPACING");
+    bytes32 constant REASON_TICKS = keccak256("INVALID_TICK_RANGE");
+    bytes32 constant REASON_REWARD = keccak256("REWARD_LIMIT");
+    bytes32 constant REASON_DEADLINE = keccak256("PROPOSAL_DEADLINE");
+    bytes32 constant REASON_DRIFT = keccak256("TICK_DRIFT");
+    bytes32 constant REASON_CONTAINMENT = keccak256("TICK_CONTAINMENT");
+
+    event ProposalSelected(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper, uint256 score);
+
+    MockERC20 stakeToken;
+    MandateRegistry mandateRegistry;
+    KeeperRegistry keeperRegistry;
+    RebalanceCoordinator market;
+    PriceMover mover;
+
+    PositionVault managedVault;
+    bytes32 activeMandate;
+
+    address keeper1 = address(0x1111);
+    address keeper2 = address(0x2222);
+    address keeper3 = address(0x3333);
+
+    function setUp() public override {
+        super.setUp();
+
+        stakeToken = new MockERC20("Stake Token", "STK", 18);
+        keeperRegistry = new KeeperRegistry(address(stakeToken), MIN_STAKE, 1 days, 1_000, address(this));
+        mandateRegistry = new MandateRegistry(address(factory));
+        market = new RebalanceCoordinator(address(mandateRegistry), address(keeperRegistry), address(manager));
+        keeperRegistry.setOperator(address(market), true);
+        mover = new PriceMover(IPoolManager(address(manager)));
+
+        token0.mint(address(mover), 1e21);
+        token1.mint(address(mover), 1e21);
+
+        _registerKeeper(keeper1);
+        _registerKeeper(keeper2);
+        _registerKeeper(keeper3);
+
+        (managedVault, activeMandate) = _setupManagedVault("coordinator-mandate", _defaultParams(), 600, 1800);
+    }
+
+    // ------------------------------------------------------------------ setup helpers
+
+    function _registerKeeper(address who) internal {
+        stakeToken.mint(who, MIN_STAKE);
+        vm.startPrank(who);
+        stakeToken.approve(address(keeperRegistry), type(uint256).max);
+        keeperRegistry.register(MIN_STAKE);
+        vm.stopPrank();
+    }
+
+    function _defaultParams() internal pure returns (IMandateRegistry.MandateParams memory) {
+        return IMandateRegistry.MandateParams({
+            requireTickContainment: false,
+            targetWidth: 1200,
+            minWidth: 600,
+            maxWidth: 2400,
+            maxCenterDeviation: 300,
+            triggerBufferTicks: 120,
+            maxTickDrift: 60,
+            maxSlippageBps: 100,
+            maxAmount0: uint128(DEPOSIT),
+            maxAmount1: uint128(DEPOSIT),
+            maxKeeperReward: 1e18,
+            cooldownSeconds: 300,
+            proposalWindowSeconds: 600
+        });
+    }
+
+    /// @dev New vault (coordinator = this coordinator) with an open position and its mandate.
+    function _setupManagedVault(
+        string memory seed,
+        IMandateRegistry.MandateParams memory params,
+        int24 tickLower,
+        int24 tickUpper
+    ) internal returns (PositionVault created, bytes32 mandateId) {
+        created = _createVault(lp, keccak256(bytes(seed)), address(market));
+
+        vm.startPrank(lp);
+        token0.approve(address(created), type(uint256).max);
+        token1.approve(address(created), type(uint256).max);
+        created.deposit(DEPOSIT, DEPOSIT);
+        created.initializePosition(tickLower, tickUpper, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
+        mandateId = mandateRegistry.createMandate(address(created), params);
+        vm.stopPrank();
+    }
+
+    function _openRound() internal returns (uint256 roundId) {
+        vm.prank(keeper1);
+        roundId = market.openRound(activeMandate, 0);
+    }
+
+    function _propose(uint256 roundId, address who, int24 lower, int24 upper, uint256 reward)
+        internal
+        returns (uint256 proposalId, bool accepted)
+    {
+        return _proposeWithDrift(roundId, who, lower, upper, reward, 0);
+    }
+
+    function _proposeWithDrift(uint256 roundId, address who, int24 lower, int24 upper, uint256 reward, uint24 drift)
+        internal
+        returns (uint256 proposalId, bool accepted)
+    {
+        RebalanceCoordinator.ProposalData memory data = RebalanceCoordinator.ProposalData({
+            tickLower: lower,
+            tickUpper: upper,
+            maxTickDrift: drift,
+            requestedReward: reward,
+            deadline: uint64(block.timestamp + 900)
+        });
+        vm.prank(who);
+        (proposalId, accepted) = market.submitProposal(roundId, data);
+    }
+
+    function _closeProposalWindow(uint256 roundId) internal {
+        vm.warp(market.getRound(roundId).proposalDeadline + 1);
+    }
+
+    function _rejectReason(uint256 roundId) internal returns (bytes32 reason) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("ProposalRejected(uint256,uint256,bytes32)");
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].topics[0] == topic && uint256(logs[i].topics[1]) == roundId) {
+                return abi.decode(logs[i].data, (bytes32));
+            }
+        }
+        revert("no rejection");
+    }
+
+    // ------------------------------------------------------------------ round opening
+
+    function test_OpenRoundRecordsMandateSnapshot() public {
+        uint256 roundId = _openRound();
+        RebalanceCoordinator.Round memory round = market.getRound(roundId);
+
+        assertEq(round.roundId, roundId, "roundId");
+        assertEq(round.mandateId, activeMandate, "mandate");
+        assertEq(round.vault, address(managedVault), "vault");
+        assertEq(round.poolId, keccak256(abi.encode(key)), "pool id");
+        assertEq(uint256(int256(round.referenceTick)), 0, "reference tick");
+        assertEq(uint256(int256(round.currentTickAtOpen)), 0, "tick at open");
+        assertEq(uint256(round.mandateVersion), 1, "version");
+        assertEq(round.proposalDeadline, uint64(block.timestamp + 600), "proposal deadline");
+        assertEq(uint256(round.status), uint256(RebalanceCoordinator.RoundStatus.Open), "status");
+        assertEq(market.activeRoundOf(activeMandate), roundId, "active round");
+    }
+
+    function test_OpenRoundIsPermissionless() public {
+        vm.prank(keeper3);
+        uint256 roundId = market.openRound(activeMandate, 0);
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Open));
+    }
+
+    function test_OpenRoundRejectsStaleReferenceTick() public {
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.TriggerNotMet.selector, int24(0)));
+        market.openRound(activeMandate, 5);
+    }
+
+    function test_OpenRoundRejectsWhenTriggerNotMet() public {
+        (PositionVault calmVault, bytes32 calmMandate) = _setupManagedVault("calm", _defaultParams(), -600, 600);
+
+        // Tick 0 sits mid-range, outside the 120-tick buffer.
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.TriggerNotMet.selector, int24(0)));
+        market.openRound(calmMandate, 0);
+        assertEq(uint256(calmVault.status()), uint256(IPositionVault.Status.Active));
+    }
+
+    function test_OpenRoundRejectsSecondOpenRound() public {
+        uint256 roundId = _openRound();
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.RoundAlreadyOpen.selector, activeMandate, roundId));
+        market.openRound(activeMandate, 0);
+    }
+
+    function test_OpenRoundRejectsPausedMandate() public {
+        vm.prank(lp);
+        mandateRegistry.pauseMandate(activeMandate);
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.MandateInactive.selector, activeMandate));
+        market.openRound(activeMandate, 0);
+    }
+
+    function test_OpenRoundRejectsCooldown() public {
+        vm.prank(address(market));
+        mandateRegistry.recordExecution(activeMandate);
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.CooldownActive.selector, activeMandate));
+        market.openRound(activeMandate, 0);
+    }
+
+    function test_OpenRoundRejectsForeignVault() public {
+        // The harness vault's coordinator is 0xC00D, not this market.
+        vm.prank(lp);
+        bytes32 id = mandateRegistry.createMandate(address(vault), _defaultParams());
+        assertEq(id, vault.mandateId());
+
+        vm.prank(keeper1);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.openRound(id, 0);
+    }
+
+    function test_OpenRoundRejectsVaultWithoutPosition() public {
+        PositionVault empty = _createVault(lp, keccak256("empty-vault"), address(market));
+        vm.prank(lp);
+        bytes32 id = mandateRegistry.createMandate(address(empty), _defaultParams());
+
+        vm.prank(keeper1);
+        vm.expectRevert(RebalanceCoordinator.RangeOutsideMandate.selector);
+        market.openRound(id, 0);
+    }
+
+    // ------------------------------------------------------------------ submissions
+
+    function test_SubmitProposalRecordsScoredProposal() public {
+        uint256 roundId = _openRound();
+        (uint256 proposalId, bool accepted) = _propose(roundId, keeper1, -600, 600, 0);
+        assertTrue(accepted, "accepted");
+
+        RebalanceCoordinator.Proposal memory proposal = market.getProposal(roundId, proposalId);
+        assertEq(proposal.proposalId, proposalId, "id");
+        assertEq(proposal.roundId, roundId, "round");
+        assertEq(proposal.keeper, keeper1, "keeper");
+        assertEq(uint256(int256(proposal.tickLower)), uint256(int256(-600)), "lower");
+        assertEq(uint256(int256(proposal.tickUpper)), uint256(int256(600)), "upper");
+        assertEq(uint256(int256(proposal.referenceTick)), 0, "reference");
+        assertEq(proposal.requestedReward, 0, "reward");
+        assertEq(uint256(proposal.mandateVersion), 1, "version");
+        assertEq(uint256(proposal.status), uint256(RebalanceCoordinator.ProposalStatus.Submitted), "status");
+        assertEq(proposal.score, 0, "perfect score");
+
+        assertEq(market.getRound(roundId).proposalCount, 1, "count");
+        assertEq(market.getRoundProposals(roundId).length, 1, "index");
+    }
+
+    function test_SubmitProposalRejectsIneligibleKeeper() public {
+        uint256 roundId = _openRound();
+
+        address stranger = address(0x9999);
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.KeeperNotEligible.selector, stranger));
+        market.submitProposal(roundId, _proposalData(-600, 600, 0));
+
+        keeperRegistry.setJailed(keeper2, true);
+        vm.prank(keeper2);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.KeeperNotEligible.selector, keeper2));
+        market.submitProposal(roundId, _proposalData(-600, 600, 0));
+    }
+
+    function test_SubmitProposalRejectsClosedWindow() public {
+        uint256 roundId = _openRound();
+        _closeProposalWindow(roundId);
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.ProposalWindowClosed.selector, roundId));
+        market.submitProposal(roundId, _proposalData(-600, 600, 0));
+    }
+
+    function test_SubmitProposalRejectsWhenRoundNotOpen() public {
+        uint256 roundId = _openRound();
+        _propose(roundId, keeper1, -600, 600, 0);
+        _closeProposalWindow(roundId);
+        market.finalizeRound(roundId);
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.InvalidRoundState.selector, roundId));
+        market.submitProposal(roundId, _proposalData(-600, 600, 0));
+    }
+
+    function test_ProposalCountIsBounded() public {
+        uint256 roundId = _openRound();
+        uint32 max = market.maxProposalsPerRound();
+
+        for (uint32 i; i < max; i++) {
+            _propose(roundId, keeper1, -600, 600, 0);
+        }
+
+        vm.prank(keeper2);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.TooManyProposals.selector, roundId));
+        market.submitProposal(roundId, _proposalData(-600, 600, 0));
+    }
+
+    function _proposalData(int24 lower, int24 upper, uint256 reward)
+        internal
+        view
+        returns (RebalanceCoordinator.ProposalData memory)
+    {
+        return RebalanceCoordinator.ProposalData({
+            tickLower: lower,
+            tickUpper: upper,
+            maxTickDrift: 0,
+            requestedReward: reward,
+            deadline: uint64(block.timestamp + 900)
+        });
+    }
+
+    function test_InvalidProposalsAreRecordedWithReasons() public {
+        uint256 roundId = _openRound();
+
+        vm.recordLogs();
+        (, bool ok1) = _propose(roundId, keeper1, -600, 2400, 0); // width 3000 > maxWidth
+        assertFalse(ok1, "width rejected");
+        assertEq(_rejectReason(roundId), REASON_WIDTH, "width reason");
+
+        vm.recordLogs();
+        (, bool ok2) = _propose(roundId, keeper1, -601, 601, 0); // misaligned
+        assertFalse(ok2, "spacing rejected");
+        assertEq(_rejectReason(roundId), REASON_SPACING, "spacing reason");
+
+        vm.recordLogs();
+        (, bool ok3) = _propose(roundId, keeper1, 600, -600, 0); // inverted
+        assertFalse(ok3, "ticks rejected");
+        assertEq(_rejectReason(roundId), REASON_TICKS, "ticks reason");
+
+        vm.recordLogs();
+        (, bool ok4) = _propose(roundId, keeper1, -600, 600, 2e18); // reward cap 1e18
+        assertFalse(ok4, "reward rejected");
+        assertEq(_rejectReason(roundId), REASON_REWARD, "reward reason");
+
+        vm.recordLogs();
+        (, bool ok5) = _proposeWithDrift(roundId, keeper1, -600, 600, 0, 61); // mandate drift cap 60
+        assertFalse(ok5, "drift rejected");
+        assertEq(_rejectReason(roundId), REASON_DRIFT, "drift reason");
+
+        // A range that satisfies width but misses the centre-deviation bound.
+        vm.recordLogs();
+        (, bool ok6) = _propose(roundId, keeper1, 300, 2100, 0); // centre 1200, deviation 1200 > 300
+        assertFalse(ok6, "center rejected");
+        assertEq(_rejectReason(roundId), REASON_CENTER, "center reason");
+
+        // Rejected proposals never score and are not selectable.
+        RebalanceCoordinator.Proposal memory last = market.getProposal(roundId, 6);
+        assertEq(uint256(last.status), uint256(RebalanceCoordinator.ProposalStatus.Rejected));
+        assertEq(last.score, 0, "unscored");
+        assertEq(market.getRound(roundId).proposalCount, 6, "counted against the bound");
+    }
+
+    function test_ProposalDeadlineMustFitExecutionWindow() public {
+        uint256 roundId = _openRound();
+
+        // Deadline already in the past.
+        vm.prank(keeper1);
+        vm.recordLogs();
+        (, bool ok) = market.submitProposal(
+            roundId,
+            RebalanceCoordinator.ProposalData({
+                tickLower: -600,
+                tickUpper: 600,
+                maxTickDrift: 0,
+                requestedReward: 0,
+                deadline: uint64(block.timestamp - 1)
+            })
+        );
+        assertFalse(ok);
+        assertEq(_rejectReason(roundId), REASON_DEADLINE);
+
+        // Deadline beyond the execution window.
+        vm.prank(keeper1);
+        vm.recordLogs();
+        (, bool ok2) = market.submitProposal(
+            roundId,
+            RebalanceCoordinator.ProposalData({
+                tickLower: -600,
+                tickUpper: 600,
+                maxTickDrift: 0,
+                requestedReward: 0,
+                deadline: uint64(block.timestamp + 600 + 1800 + 1)
+            })
+        );
+        assertFalse(ok2);
+        assertEq(_rejectReason(roundId), REASON_DEADLINE);
+    }
+
+    function test_TickContainmentEnforcedWhenConfigured() public {
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.requireTickContainment = true;
+        params.maxCenterDeviation = 1000;
+
+        (, bytes32 containmentMandate) = _setupManagedVault("containment", params, 600, 1800);
+
+        vm.prank(keeper1);
+        uint256 roundId = market.openRound(containmentMandate, 0);
+
+        // Centre 900 is within the wider deviation bound, but the range excludes tick 0.
+        vm.prank(keeper1);
+        vm.recordLogs();
+        (, bool ok) = market.submitProposal(roundId, _proposalData(600, 1200, 0));
+        assertFalse(ok, "containment rejected");
+        assertEq(_rejectReason(roundId), REASON_CONTAINMENT);
+
+        // A range that contains the tick is accepted.
+        (, bool ok2) = _propose(roundId, keeper1, -600, 600, 0);
+        assertTrue(ok2, "containing range accepted");
+    }
+
+    // ------------------------------------------------------------------ scoring
+
+    function test_ScoreBreakdownComponents() public {
+        uint256 roundId = _openRound();
+
+        (uint256 exact,) = _propose(roundId, keeper1, -600, 600, 0);
+        (uint256 offset,) = _propose(roundId, keeper2, -540, 540, 0); // width 1080, delta 120
+        (uint256 reward,) = _propose(roundId, keeper3, -600, 600, 1e18); // max reward
+
+        RebalanceCoordinator.ScoreBreakdown memory exactBreakdown = market.getScoreBreakdown(roundId, exact);
+        assertEq(exactBreakdown.widthPenalty, 0, "exact width");
+        assertEq(exactBreakdown.centerPenalty, 0, "exact center");
+        assertEq(exactBreakdown.rewardPenalty, 0, "no reward");
+        assertEq(exactBreakdown.score, 0, "best score");
+        assertEq(exactBreakdown.widthWeight, 1);
+        assertEq(exactBreakdown.centerWeight, 1);
+        assertEq(exactBreakdown.rewardWeight, 2);
+
+        RebalanceCoordinator.ScoreBreakdown memory offsetBreakdown = market.getScoreBreakdown(roundId, offset);
+        assertEq(offsetBreakdown.widthPenalty, (120 * 1e18) / 2400, "width penalty");
+        assertEq(offsetBreakdown.centerPenalty, 0, "offset centered at zero");
+        assertEq(offsetBreakdown.score, offsetBreakdown.widthPenalty, "width-only score");
+
+        RebalanceCoordinator.ScoreBreakdown memory rewardBreakdown = market.getScoreBreakdown(roundId, reward);
+        assertEq(rewardBreakdown.rewardPenalty, 1e18, "full reward penalty");
+        assertEq(rewardBreakdown.score, 2e18, "reward weighted twice");
+    }
+
+    function test_ScoreIsDeterministicAcrossCallers() public {
+        uint256 roundId = _openRound();
+        (uint256 id,) = _propose(roundId, keeper1, -540, 660, 5e17);
+
+        uint256 first = market.getProposal(roundId, id).score;
+        vm.prank(address(0xBEEF));
+        uint256 second = market.getProposal(roundId, id).score;
+        assertEq(first, second, "same score for any caller");
+    }
+
+    // ------------------------------------------------------------------ finalisation
+
+    function test_FinalizeRequiresClosedWindow() public {
+        uint256 roundId = _openRound();
+        _propose(roundId, keeper1, -600, 600, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.ProposalWindowOpen.selector, roundId));
+        market.finalizeRound(roundId);
+    }
+
+    function test_FinalizeSelectsLowestScore() public {
+        uint256 roundId = _openRound();
+        (uint256 best,) = _propose(roundId, keeper1, -600, 600, 0);
+        _propose(roundId, keeper2, -540, 660, 0);
+        _propose(roundId, keeper3, -600, 600, 1e18);
+        _closeProposalWindow(roundId);
+
+        vm.expectEmit(true, true, true, true);
+        emit ProposalSelected(roundId, best, keeper1, 0);
+        uint256 selected = market.finalizeRound(roundId);
+
+        assertEq(selected, best, "selected");
+        RebalanceCoordinator.Round memory round = market.getRound(roundId);
+        assertEq(uint256(round.status), uint256(RebalanceCoordinator.RoundStatus.Selected), "status");
+        assertEq(round.selectedProposalId, best, "round stores winner");
+        assertEq(
+            uint256(market.getProposal(roundId, best).status), uint256(RebalanceCoordinator.ProposalStatus.Selected)
+        );
+    }
+
+    function test_FinalizeTieBreaksOnReward() public {
+        uint256 roundId = _openRound();
+        // Width delta 120 costs 5e16; an exact-width proposal costs 2 * reward, so reward 2.5e16 ties.
+        (uint256 cheaper,) = _propose(roundId, keeper2, -540, 540, 0);
+        (uint256 equalScore,) = _propose(roundId, keeper1, -600, 600, 25_000_000_000_000_000);
+        assertEq(market.getProposal(roundId, cheaper).score, market.getProposal(roundId, equalScore).score);
+
+        _closeProposalWindow(roundId);
+        uint256 selected = market.finalizeRound(roundId);
+        assertEq(selected, cheaper, "lower reward wins the tie");
+    }
+
+    function test_FinalizeTieBreaksOnEarlierSubmission() public {
+        uint256 roundId = _openRound();
+        (uint256 first,) = _propose(roundId, keeper2, -600, 600, 0);
+        vm.warp(block.timestamp + 10);
+        (uint256 second,) = _propose(roundId, keeper1, -600, 600, 0);
+        assertLt(first, second);
+
+        _closeProposalWindow(roundId);
+        assertEq(market.finalizeRound(roundId), first, "earlier submission wins");
+    }
+
+    function test_FinalizeTieBreaksOnAddressOrder() public {
+        uint256 roundId = _openRound();
+        // Same block: keeper2 (0x2222) submits before keeper1 (0x1111), but same range and reward.
+        _propose(roundId, keeper2, -600, 600, 0);
+        (uint256 second, bool ok) = _propose(roundId, keeper1, -600, 600, 0);
+        assertTrue(ok, "accepted");
+
+        _closeProposalWindow(roundId);
+        uint256 selected = market.finalizeRound(roundId);
+        assertEq(selected, second, "lower address wins the final tie");
+    }
+
+    function test_FinalizeExpiresWhenNothingEligible() public {
+        uint256 roundId = _openRound();
+        _propose(roundId, keeper1, -600, 2400, 0); // rejected
+        _closeProposalWindow(roundId);
+
+        assertEq(market.finalizeRound(roundId), 0, "no winner");
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Expired));
+        assertEq(market.activeRoundOf(activeMandate), 0, "round cleared");
+    }
+
+    function test_FinalizeRejectsProposalsAfterMandateUpdate() public {
+        uint256 roundId = _openRound();
+        (uint256 proposalId,) = _propose(roundId, keeper1, -600, 600, 0);
+
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.cooldownSeconds = 301;
+        vm.prank(lp);
+        mandateRegistry.updateMandate(activeMandate, params);
+
+        _closeProposalWindow(roundId);
+        vm.recordLogs();
+        assertEq(market.finalizeRound(roundId), 0, "stale proposal not selectable");
+        assertEq(
+            uint256(market.getProposal(roundId, proposalId).status),
+            uint256(RebalanceCoordinator.ProposalStatus.Rejected)
+        );
+    }
+
+    function test_FinalizeIsPermissionlessAndOneShot() public {
+        uint256 roundId = _openRound();
+        _propose(roundId, keeper1, -600, 600, 0);
+        _closeProposalWindow(roundId);
+
+        vm.prank(address(0xBEEF));
+        market.finalizeRound(roundId);
+
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.InvalidRoundState.selector, roundId));
+        market.finalizeRound(roundId);
+    }
+
+    // ------------------------------------------------------------------ execution
+
+    function _selectedRound() internal returns (uint256 roundId, uint256 proposalId) {
+        roundId = _openRound();
+        (proposalId,) = _propose(roundId, keeper1, -600, 600, 5e17);
+        _closeProposalWindow(roundId);
+        assertEq(market.finalizeRound(roundId), proposalId);
+    }
+
+    function test_ExecuteProposalMovesRangeThroughVault() public {
+        (uint256 roundId, uint256 proposalId) = _selectedRound();
+        uint256 oldTokenId = managedVault.positionTokenId();
+
+        vm.prank(keeper1);
+        uint256 newTokenId = market.executeProposal(roundId);
+
+        assertTrue(newTokenId != oldTokenId, "new NFT");
+        assertEq(managedVault.positionTokenId(), newTokenId, "vault token id");
+        assertEq(posm.ownerOf(newTokenId), address(managedVault), "vault owns NFT");
+        assertEq(uint256(int256(managedVault.currentTickLower())), uint256(int256(-600)), "new lower");
+        assertEq(uint256(int256(managedVault.currentTickUpper())), uint256(int256(600)), "new upper");
+
+        RebalanceCoordinator.Round memory round = market.getRound(roundId);
+        assertEq(uint256(round.status), uint256(RebalanceCoordinator.RoundStatus.Executed), "round executed");
+        assertEq(market.activeRoundOf(activeMandate), 0, "round cleared");
+        assertEq(
+            uint256(market.getProposal(roundId, proposalId).status),
+            uint256(RebalanceCoordinator.ProposalStatus.Executed)
+        );
+
+        IKeeperRegistry.Keeper memory keeper = keeperRegistry.getKeeper(keeper1);
+        assertEq(uint256(keeper.successfulExecutions), 1, "execution counted");
+        assertEq(keeper.totalRewardsEarned, 5e17, "reward recorded");
+        assertTrue(mandateRegistry.isCooldownActive(activeMandate), "cooldown started");
+    }
+
+    function test_ExecuteOnlyBySelectedKeeper() public {
+        (uint256 roundId,) = _selectedRound();
+
+        vm.prank(keeper2);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.executeProposal(roundId);
+
+        vm.prank(lp);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.executeProposal(roundId);
+    }
+
+    function test_ExecuteRejectsUnselectedRound() public {
+        uint256 roundId = _openRound();
+        _propose(roundId, keeper1, -600, 600, 0);
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.RoundNotSelected.selector, roundId));
+        market.executeProposal(roundId);
+    }
+
+    function test_ExecuteRejectsAfterProposalDeadline() public {
+        (uint256 roundId, uint256 proposalId) = _selectedRound();
+        RebalanceCoordinator.Proposal memory proposal = market.getProposal(roundId, proposalId);
+
+        vm.warp(proposal.deadline + 1);
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.ProposalPastDeadline.selector, proposalId));
+        market.executeProposal(roundId);
+    }
+
+    function test_ExecuteRejectsStaleMandateVersion() public {
+        (uint256 roundId,) = _selectedRound();
+
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.cooldownSeconds = 301;
+        vm.prank(lp);
+        mandateRegistry.updateMandate(activeMandate, params);
+
+        vm.prank(keeper1);
+        vm.expectRevert(
+            abi.encodeWithSelector(RebalanceCoordinator.MandateVersionMismatch.selector, activeMandate, uint32(1))
+        );
+        market.executeProposal(roundId);
+    }
+
+    function test_ExecuteRejectsTickDrift() public {
+        (uint256 roundId,) = _selectedRound();
+
+        // Move the pool to tick 100, beyond the proposal's zero drift budget.
+        mover.move(key, false, -1e18, TickMath.getSqrtPriceAtTick(100));
+
+        vm.prank(keeper1);
+        vm.expectRevert();
+        market.executeProposal(roundId);
+    }
+
+    function test_ExecuteRecordsFailureWithoutMovingFunds() public {
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.maxAmount0 = 1; // mint of the new range will exceed this cap
+        (PositionVault tightVault, bytes32 tightMandate) = _setupManagedVault("tight", params, 600, 1800);
+
+        vm.prank(keeper1);
+        uint256 roundId = market.openRound(tightMandate, 0);
+        (uint256 proposalId,) = _propose(roundId, keeper1, -600, 600, 0);
+        _closeProposalWindow(roundId);
+        market.finalizeRound(roundId);
+
+        uint256 tokenIdBefore = tightVault.positionTokenId();
+        vm.prank(keeper1);
+        uint256 returned = market.executeProposal(roundId);
+
+        assertEq(returned, 0, "no token id on failure");
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Failed));
+        assertEq(
+            uint256(market.getProposal(roundId, proposalId).status), uint256(RebalanceCoordinator.ProposalStatus.Failed)
+        );
+        assertEq(tightVault.positionTokenId(), tokenIdBefore, "position unchanged");
+        assertEq(uint256(keeperRegistry.getKeeper(keeper1).successfulExecutions), 0, "no credit");
+    }
+
+    function test_ExpireSelectedProposalPenalisesKeeper() public {
+        market.setSelectionBond(1e18);
+
+        (uint256 roundId, uint256 proposalId) = _selectedRound();
+        assertEq(market.getRound(roundId).bondLocked, 1e18, "bond locked");
+        assertEq(keeperRegistry.getKeeper(keeper1).lockedStake, 1e18, "locked in registry");
+
+        RebalanceCoordinator.Proposal memory proposal = market.getProposal(roundId, proposalId);
+        vm.warp(proposal.deadline + 1);
+        market.expireSelectedProposal(roundId);
+
+        RebalanceCoordinator.Round memory round = market.getRound(roundId);
+        assertEq(uint256(round.status), uint256(RebalanceCoordinator.RoundStatus.Expired), "expired");
+        assertEq(round.bondLocked, 0, "bond cleared");
+        assertEq(uint256(keeperRegistry.getKeeper(keeper1).expiredCommitments), 1, "expiry counted");
+
+        // 10% penalty on the locked bond, the remainder returned to available stake.
+        IKeeperRegistry.Keeper memory keeper = keeperRegistry.getKeeper(keeper1);
+        assertEq(keeper.lockedStake, 0, "nothing left locked");
+        assertEq(keeper.availableStake, MIN_STAKE - 0.1e18, "penalty applied");
+        assertEq(stakeToken.balanceOf(address(this)), 0.1e18, "penalty recipient");
+    }
+
+    function test_ExpireBeforeDeadlineReverts() public {
+        (uint256 roundId, uint256 proposalId) = _selectedRound();
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.ExecutionWindowOpen.selector, proposalId));
+        market.expireSelectedProposal(roundId);
+    }
+
+    function test_ExecuteReleasesSelectionBond() public {
+        market.setSelectionBond(1e18);
+        (uint256 roundId,) = _selectedRound();
+        assertEq(keeperRegistry.getKeeper(keeper1).lockedStake, 1e18);
+
+        vm.prank(keeper1);
+        market.executeProposal(roundId);
+
+        IKeeperRegistry.Keeper memory keeper = keeperRegistry.getKeeper(keeper1);
+        assertEq(keeper.lockedStake, 0, "bond released");
+        assertEq(keeper.availableStake, MIN_STAKE, "stake restored");
+        assertEq(market.getRound(roundId).bondLocked, 0, "round cleared");
+    }
+
+    function test_CancelRoundFreesBondForOwner() public {
+        market.setSelectionBond(1e18);
+        (uint256 roundId,) = _selectedRound();
+
+        vm.prank(keeper2);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.cancelRound(roundId);
+
+        vm.prank(lp);
+        market.cancelRound(roundId);
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Cancelled));
+        assertEq(keeperRegistry.getKeeper(keeper1).lockedStake, 0, "bond released");
+        assertEq(market.activeRoundOf(activeMandate), 0, "round cleared");
+    }
+
+    function test_CancelOpenRound() public {
+        uint256 roundId = _openRound();
+        market.cancelRound(roundId); // admin
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Cancelled));
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.InvalidRoundState.selector, roundId));
+        market.submitProposal(roundId, _proposalData(-600, 600, 0));
+    }
+
+    // ------------------------------------------------------------------ views and admin
+
+    function test_GetRejectsUnknownIds() public {
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.InvalidRoundState.selector, 99));
+        market.getRound(99);
+
+        uint256 roundId = _openRound();
+        _propose(roundId, keeper1, -600, 600, 0);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.ProposalNotFound.selector, 99));
+        market.getProposal(roundId, 99);
+
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.ProposalNotFound.selector, 1));
+        market.getScoreBreakdown(roundId + 1, 1);
+    }
+
+    function test_AdminConfigurationIsGuarded() public {
+        vm.startPrank(keeper1);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.setExecutionWindow(60);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.setSelectionBond(1);
+        vm.expectRevert(RebalanceCoordinator.Unauthorized.selector);
+        market.setAdmin(address(0xBEEF));
+        vm.stopPrank();
+
+        vm.expectRevert(RebalanceCoordinator.InvalidConfiguration.selector);
+        market.setExecutionWindow(0);
+        vm.expectRevert(RebalanceCoordinator.InvalidConfiguration.selector);
+        market.setExecutionWindow(3_601);
+
+        market.setExecutionWindow(600);
+        assertEq(market.executionWindow(), 600);
+    }
+}

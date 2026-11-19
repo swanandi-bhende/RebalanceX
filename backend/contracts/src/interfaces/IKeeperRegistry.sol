@@ -30,4 +30,14 @@ interface IKeeperRegistry {
 
     /// @notice Available plus locked stake (excludes a pending unstake request).
     function bondableStake(address keeper) external view returns (uint256);
+
+    // ---- protocol-operator surface used by the coordinator ----
+
+    function lockBond(address keeper, uint256 amount) external;
+
+    function releaseBond(address keeper, uint256 amount) external;
+
+    function recordExecution(address keeper, uint256 reward) external;
+
+    function recordExpiry(address keeper, uint256 roundId) external;
 }
