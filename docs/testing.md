@@ -8,10 +8,11 @@ npm run contracts:test                    # default profile
 npm run contracts:test:ir                 # via-IR profile
 forge test --match-contract RebalanceXHookIntegrationTest -vv
 forge test --match-test test_DeploymentEvidence -vv
+forge test --match-path test/PositionVault.t.sol -vv
 ```
 
-Current result: **28 tests passing** (19 unit, 9 integration) under both the default and `--via-ir`
-profiles. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
+Current result: **61 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory) under both
+the default and `--via-ir` profiles, with `forge fmt --check` clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
 ## 1. Mined hook address
@@ -134,7 +135,59 @@ action, non-PoolManager and non-PositionManager callers, unsupported pool, unreg
 unauthorized operations, action/callback mismatch, unknown action byte, malformed hook data, and
 binding of approvals to range and execution id, using `test/mocks/MockAuthorization.sol`.
 
-## 7. Not yet covered
+## 7. PositionVault and PositionVaultFactory (33 tests)
+
+`test/PositionVault.t.sol` deploys the same real stack (PoolManager, Permit2, PositionManager, two
+ERC20s, mined hook at `0x…0A00`) and adds a factory whose `IRebalanceXAuthorization` surface the hook
+uses, so vault calls are authorized end to end rather than by a permissive mock.
+
+Harness: one LP (`0xA11CE`), one coordinator (`0xC00D`), one keeper (`0x4EEB`), mandate
+`keccak256("mandate-alpha")`, pool fee 3000 / spacing 60, range −600…600, liquidity `1e18`.
+
+### Factory (11 tests)
+
+| Test | Asserts |
+| --- | --- |
+| `test_CreateVaultBindsOwnerPoolAndCoordinator` | owner, coordinator, mandate, factory, PositionManager, pool id, pool hook, status `Active` |
+| `test_CreateVaultRegistersVaultAndEmitsVaultCreated` | `VaultCreated` topics and payload, `isRegisteredVault`, `getVault`, `vaultForMandate`, `vaultsOf`, `vaultCount`, `vaultAt` |
+| `test_GetVaultIsOwnerScopedAndCannotBeClaimed` | foreign `getVault` → 0, duplicate mandate → `MandateAlreadyUsed`, foreign pause/exit → `Unauthorized` |
+| `test_CreateVaultRejectsUnsupportedPool` | unregistered pool id reverts |
+| `test_CreateVaultRejectsPoolWithoutRebalanceXHook` | a pool with `hooks = 0` cannot be supported |
+| `test_CreateVaultRejectsZeroMandateAndCoordinator` | `InvalidMandate` |
+| `test_CreateVaultRequiresHookToBeRegistered` | fresh factory with no hook/support rejects the pool |
+| `test_OnlyAdminConfiguresPoolAndHook` | non-admin `setPoolSupport`, `setCreationPaused`, `setHook` revert |
+| `test_HookCanOnlyBeSetOnce` | `HookAlreadySet` |
+| `test_CreationPauseBlocksNewVaultsOnly` | pause blocks creation, existing vault stays usable, unpause creates again |
+| `test_AuthorizationSurfaceOnlyForRegisteredVaults` | idle vault and unknown vault both return false from `isLiquidityOperationAuthorized` |
+
+### Vault (22 tests)
+
+| Area | Tests |
+| --- | --- |
+| Custody | `test_DepositHoldsTokensInVault` (balances move owner → vault only), `test_DepositRejectsNonOwner`, `test_DepositRevertsAfterExit` |
+| NFT ownership | `test_PositionNftIsHeldByVault` (`posm.ownerOf(tokenId) == vault`, liquidity `1e18`, ticks −600/600, cleared execution context), `test_InitializeRejectsSecondCall`, `test_InitializeOnlyOwner`, `test_InitializeRequiresDepositedBalance`, `test_InitializeRejectsMisalignedTicks` |
+| Pause | `test_PauseAndResumeAreOwnerOnly` |
+| Rebalance authorization | `test_ExecuteRebalanceIsCoordinatorOnly` (keeper, LP and factory all `Unauthorized`), `test_RebalanceRevertsWhilePaused`, `test_RebalanceRejectsMisalignedTicks`, `test_StaleExecutionContextCannotBeReplayed` |
+| Real rebalance | `test_RebalanceMovesRangeThroughPoolManager` |
+| Exit | `test_ExitClosesPositionAndKeepsAssetsInVault`, `test_ExitIsAvailableWhilePausedWithoutCoordinator`, `test_ExitRejectsNonOwner`, `test_ExitTwiceReverts`, `test_ExitCallsNoCoordinator` (vault created against a coordinator with no code still exits) |
+| Withdrawal | `test_WithdrawRequiresClosedStatus`, `test_WithdrawPaysOnlyTheOwner`, `test_WithdrawRejectsForeignToken` |
+
+The hook-callback assertions decode `LiquidityModificationAuthorized` from `vm.recordLogs()` and are
+filtered by vault address, so they prove the PoolManager path ran the hook rather than a helper:
+
+| Operation | Hook callbacks observed | Exact legs |
+| --- | --- | --- |
+| `initializePosition` | 1 × `beforeAddLiquidity` | `InitialMint`, −600/600, `+1e18` |
+| `executeRebalance(−120, 120, 2e18)` | 2 × (`beforeRemoveLiquidity` then `beforeAddLiquidity`) | `Rebalance` −600/600 `−1e18`, then `Rebalance` −120/120 `+2e18`, same execution id |
+| `exitPosition` | 1 × `beforeRemoveLiquidity` | `Exit`, −600/600, `−1e18` |
+
+The exit test also asserts that the hook execution id equals the `PositionExited` event's id, that
+the position NFT is burned (`ownerOf` reverts), that both currencies land back in the vault, and that
+the keeper address holds zero tokens. The rebalance test asserts the replaced NFT is burned, the new
+NFT is owned by the vault with the new liquidity and ticks, the execution context is cleared, and both
+currencies remain in vault custody.
+
+## 8. Not yet covered
 
 - Fork test against Base Sepolia deployments (local stack only, by design for this phase).
 - Vault, factory, mandate registry and coordinator — the hook's registry is still a test mock.

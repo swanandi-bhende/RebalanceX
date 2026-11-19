@@ -6,8 +6,9 @@ selected plan during real position changes.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-> **Status:** repository foundation only. Contracts, keepers, API and UI are scaffolded and verified
-> to build; product behaviour is not implemented yet. See [docs/architecture.md](docs/architecture.md).
+> **Status:** hook and vault custody layer implemented and tested against a real local Uniswap v4
+> stack. Mandate registry, coordinator, keepers, API and UI are still scaffolding. See
+> [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -55,7 +56,7 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 | `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
 | `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests: 19 unit + 9 through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
+| `npm run contracts:test` | Foundry tests: 61 total — hook unit, hook integration and vault/factory, all through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
 | `npm run anvil` | Local chain on chain id 84532 |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 
@@ -91,9 +92,19 @@ caller and PositionManager sender, then asks the authorization registry whether 
 
 Execution path: keeper proposal → coordinator validates hard constraints and scores → selected keeper
 calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` with `DECREASE_LIQUIDITY`,
-`TAKE_PAIR`/`SETTLE_PAIR` and `MINT_POSITION` → hook validates vault + execution context → reward paid
-from the LP-funded escrow. The local integration test already runs that PositionManager path against
-a hook deployed at a `HookMiner`-mined `0xA00` address; evidence is in [docs/testing.md](docs/testing.md).
+`MINT_POSITION`, `BURN_POSITION` and `CLOSE_CURRENCY` in one batch → hook validates vault + execution
+context → reward paid from the LP-funded escrow. The local integration tests already run that
+PositionManager path against a hook deployed at a `HookMiner`-mined `0xA00` address; evidence is in
+[docs/testing.md](docs/testing.md).
+
+## Vault custody
+
+`PositionVaultFactory` creates exactly one `PositionVault` per LP mandate and is the registry the hook
+consults. The vault holds the PositionManager NFT and the LP's deposited tokens, pauses and exits on
+the LP's word alone, and only moves the range when its coordinator asks. Each PositionManager call
+opens a short-lived execution context listing the exact legs (ticks + signed delta) that call may
+touch, then clears it, so approvals cannot be replayed. Design and authority table:
+[docs/vault-design.md](docs/vault-design.md).
 
 ## Limitations
 

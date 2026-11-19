@@ -49,8 +49,10 @@ RebalanceX/
 ├── backend/
 │   ├── contracts/                # Foundry workspace
 │   │   ├── src/RebalanceXHook.sol
-│   │   ├── src/interfaces/IRebalanceXAuthorization.sol
-│   │   ├── test/RebalanceXHook.t.sol  test/mocks/MockAuthorization.sol
+│   │   ├── src/PositionVault.sol  src/PositionVaultFactory.sol
+│   │   ├── src/interfaces/{IRebalanceXAuthorization,IPositionVault}.sol
+│   │   ├── test/RebalanceXHook.t.sol  test/RebalanceXHookIntegration.t.sol
+│   │   ├── test/PositionVault.t.sol  test/mocks/MockAuthorization.sol
 │   │   ├── script/               # deployment scripts (empty, phase 3)
 │   │   ├── lib/                  # pinned sources, fetched by contracts:setup, gitignored
 │   │   └── foundry.toml  remappings.txt  foundry.lock
@@ -58,7 +60,7 @@ RebalanceX/
 │   ├── api/src/{config,index}.ts # health probe only
 │   ├── indexer/src/index.ts      # chain-reachability bootstrap
 │   └── tsconfig.base.json
-├── docs/  (PRD, event docs, architecture, hook design, deployment, testing)
+├── docs/  (PRD, event docs, architecture, hook design, vault design, deployment, testing)
 ├── assets/ (agent.txt, diagrams/, screenshots/, demo/)
 ├── .env            # single local config, gitignored
 ├── .env.example    # documented variable list
@@ -151,7 +153,10 @@ Hookathon rules; local Anvil remains the primary demo environment.
    active execution context.
 2. **One vault per mandate, vault owns the NFT.** Keepers never hold LP principal. Position changes
    route through the coordinator → vault → `PositionManager.modifyLiquidities()`. Exit must work
-   without keeper cooperation.
+   without keeper cooperation. `PositionVaultFactory` is the authoritative registry (one vault per
+   globally unique mandate id, owner-scoped lookups), and the vault exposes a short-lived execution
+   context that the factory hands to the hook, so only the legs the vault is actually submitting are
+   ever authorized. Details: [vault-design.md](vault-design.md).
 3. **Contract modules:** `PositionVaultFactory`, `PositionVault`, `MandateRegistry`,
    `KeeperRegistry`, `RebalanceCoordinator`, `RebalanceXHook`, reward escrow. Kept as separate
    files under `src/` with explicit responsibilities; no inheritance cleverness until tests demand it.
@@ -190,8 +195,9 @@ Hookathon rules; local Anvil remains the primary demo environment.
 
 ## 8. Next phases
 
-1. **Contracts:** mandate + keeper registries, vault + factory, coordinator with deterministic
-   scoring, real hook callbacks, HookMiner deployment, integration test that mints → rebalances → exits.
+1. **Contracts:** mandate + keeper registries, coordinator with deterministic scoring, reward escrow.
+   Done: hook with mined `0xA00` address, `PositionVaultFactory` + `PositionVault`, and integration
+   tests that mint → rebalance → exit through a real local PoolManager/PositionManager.
 2. **Keepers:** three strategy agents polling `StateView`, proposing, executing selected rounds.
 3. **Frontend:** wallet connect, LP dashboard, mandate creation, proposal comparison, keeper view —
    built on the tokens already in `globals.css`.
@@ -209,7 +215,7 @@ Verification commands used for this phase:
 
 ```bash
 forge build --root backend/contracts        # compiles against pinned v4-core
-forge test  --root backend/contracts        # 2 tests: permission set, caller guard
+forge test  --root backend/contracts        # 61 tests: hook unit + hook integration + vault/factory
 npm run typecheck --workspaces --if-present # api, indexer, keepers, web
 npm run api                                 # GET /api/health → chainId 84532
 npm run indexer                             # RPC chain id must match CHAIN_ID
