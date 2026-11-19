@@ -38,9 +38,12 @@ Requires Node >= 22.9, Foundry, and Git.
 
 ```bash
 npm install
-git submodule update --init --recursive      # pinned v4 dependencies
-cp .env.example .env                          # single shared env file, never committed
+npm run contracts:setup    # fetch the pinned Uniswap v4 + forge-std sources into backend/contracts/lib
+cp .env.example .env       # single shared env file, never committed
 ```
+
+Third-party sources are fetched on demand and gitignored, so this repository contains only
+RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 
 ## Run
 
@@ -50,8 +53,10 @@ cp .env.example .env                          # single shared env file, never co
 | `npm run api` | Read API, `GET /api/health` on :4000 |
 | `npm run indexer` | Event indexer bootstrap (verifies chain id against RPC) |
 | `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
+| `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests |
+| `npm run contracts:test` | Foundry tests (`contracts:test:ir` for the IR pipeline) |
+| `npm run anvil` | Local chain on chain id 84532 |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 
 Foundry does not read the root `.env`, so deployment commands go through the launcher:
@@ -62,7 +67,8 @@ node run.mjs forge script backend/contracts/script/Deploy.s.sol --root backend/c
 
 ## Pinned Uniswap v4
 
-`v4-periphery` has no git tags, so the pair is pinned by commit (matching periphery's own lockfile):
+`v4-periphery` has no git tags, so the pair is pinned by commit (matching periphery's own lockfile).
+Revisions are recorded in `contracts:setup`; the sources themselves are not committed:
 
 | Dependency | Commit | Version |
 | --- | --- | --- |

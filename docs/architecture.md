@@ -51,7 +51,7 @@ RebalanceX/
 │   │   ├── src/RebalanceXHook.sol
 │   │   ├── test/RebalanceXHook.t.sol
 │   │   ├── script/               # deployment scripts (empty, phase 3)
-│   │   ├── lib/                  # pinned submodules
+│   │   ├── lib/                  # pinned sources, fetched by contracts:setup, gitignored
 │   │   └── foundry.toml  remappings.txt  foundry.lock
 │   ├── keepers/src/index.ts      # alpha/beta/gamma bootstrap
 │   ├── api/src/{config,index}.ts # health probe only
@@ -84,10 +84,13 @@ periphery's own `foundry.lock` defines the authoritative pair.
 | `Uniswap/permit2` | `cc56ad0f3439c502c246fc5cfcc3db92bb8b7219` | — | Same revision periphery pins |
 | `foundry-rs/forge-std` | `f3dae6e6ee381f25eb6a246f7da9b85c91a68219` | 1.17.0 | Test framework |
 
-Installed as git submodules under `backend/contracts/lib/`; the gitlinks are the lock. Fresh clone:
+**No submodules and no vendored copies in git.** The revisions above live in the
+`contracts:setup` script; sources are fetched into `backend/contracts/lib/`, which is gitignored, so
+the repository tree contains RebalanceX code only. `backend/contracts/foundry.lock` records the
+resolved revisions and is committed; `npm run contracts:setup` is idempotent. Fresh clone:
 
 ```bash
-git submodule update --init --recursive
+npm run contracts:setup
 ```
 
 Compiler: `solc 0.8.26`, `evm_version = cancun`, optimizer on with `runs = 44444444`,

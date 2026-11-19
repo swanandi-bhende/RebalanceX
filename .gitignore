@@ -13,6 +13,8 @@ out/
 cache/
 broadcast/
 coverage/
+# third-party sources are fetched by `npm run contracts:setup`, never committed
+backend/contracts/lib/
 
 # Logs / OS
 *.log
