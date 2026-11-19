@@ -49,10 +49,11 @@ RebalanceX/
 ├── backend/
 │   ├── contracts/                # Foundry workspace
 │   │   ├── src/RebalanceXHook.sol
-│   │   ├── src/PositionVault.sol  src/PositionVaultFactory.sol
-│   │   ├── src/interfaces/{IRebalanceXAuthorization,IPositionVault}.sol
+│   │   ├── src/PositionVault.sol  src/PositionVaultFactory.sol  src/MandateRegistry.sol
+│   │   ├── src/interfaces/{IRebalanceXAuthorization,IPositionVault,IMandateRegistry}.sol
 │   │   ├── test/RebalanceXHook.t.sol  test/RebalanceXHookIntegration.t.sol
-│   │   ├── test/PositionVault.t.sol  test/mocks/MockAuthorization.sol
+│   │   ├── test/PositionVault.t.sol  test/MandateRegistry.t.sol
+│   │   ├── test/mocks/MockAuthorization.sol
 │   │   ├── script/               # deployment scripts (empty, phase 3)
 │   │   ├── lib/                  # pinned sources, fetched by contracts:setup, gitignored
 │   │   └── foundry.toml  remappings.txt  foundry.lock
@@ -60,7 +61,7 @@ RebalanceX/
 │   ├── api/src/{config,index}.ts # health probe only
 │   ├── indexer/src/index.ts      # chain-reachability bootstrap
 │   └── tsconfig.base.json
-├── docs/  (PRD, event docs, architecture, hook design, vault design, deployment, testing)
+├── docs/  (PRD, event docs, architecture, hook/vault/mandate design, deployment, testing)
 ├── assets/ (agent.txt, diagrams/, screenshots/, demo/)
 ├── .env            # single local config, gitignored
 ├── .env.example    # documented variable list
@@ -160,6 +161,9 @@ Hookathon rules; local Anvil remains the primary demo environment.
 3. **Contract modules:** `PositionVaultFactory`, `PositionVault`, `MandateRegistry`,
    `KeeperRegistry`, `RebalanceCoordinator`, `RebalanceXHook`, reward escrow. Kept as separate
    files under `src/` with explicit responsibilities; no inheritance cleverness until tests demand it.
+   `MandateRegistry` is the LP rulebook: one mandate per vault, version bumped on every material
+   update, and views (`isRangeAllowed`, `isVersionCurrent`, `canOpenRound`, `isCooldownActive`) that
+   the coordinator must recheck in-transaction. Details: [mandate-design.md](mandate-design.md).
 4. **Hook authorization is delegated, not stored.** The hook is stateless: it verifies the
    PoolManager caller and the PositionManager sender, then asks `IRebalanceXAuthorization` whether
    this exact operation (vault, pool, execution id, ticks, delta) is authorized. Mandate rules and
@@ -215,7 +219,7 @@ Verification commands used for this phase:
 
 ```bash
 forge build --root backend/contracts        # compiles against pinned v4-core
-forge test  --root backend/contracts        # 61 tests: hook unit + hook integration + vault/factory
+forge test  --root backend/contracts        # 99 tests: hook, vault/factory, mandate registry
 npm run typecheck --workspaces --if-present # api, indexer, keepers, web
 npm run api                                 # GET /api/health → chainId 84532
 npm run indexer                             # RPC chain id must match CHAIN_ID

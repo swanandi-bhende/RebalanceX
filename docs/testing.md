@@ -9,10 +9,11 @@ npm run contracts:test:ir                 # via-IR profile
 forge test --match-contract RebalanceXHookIntegrationTest -vv
 forge test --match-test test_DeploymentEvidence -vv
 forge test --match-path test/PositionVault.t.sol -vv
+forge test --match-path test/MandateRegistry.t.sol -vv
 ```
 
-Current result: **61 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory) under both
-the default and `--via-ir` profiles, with `forge fmt --check` clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
+Current result: **99 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory, 38 mandate)
+under both the default and `--via-ir` profiles, with `forge fmt --check` clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
 ## 1. Mined hook address
@@ -187,7 +188,27 @@ the keeper address holds zero tokens. The rebalance test asserts the replaced NF
 NFT is owned by the vault with the new liquidity and ticks, the execution context is cleared, and both
 currencies remain in vault custody.
 
-## 8. Not yet covered
+## 8. MandateRegistry (38 tests)
+
+`test/MandateRegistry.t.sol` reuses the vault harness (real PoolManager/PositionManager, mined hook,
+registered vault) and adds a registry created for the harness vault. Default constraints: widths
+600/1200/2400, centre deviation 300, drift 60, slippage 100 bps, reward cap `1e18`, cooldown 300 s,
+proposal window 600 s, pool tick spacing 60.
+
+| Area | Tests |
+| --- | --- |
+| Creation | full field-by-field `getMandate` check, vault-identity binding (`mandateId`, `poolId`, `tickSpacing`, owner), `MandateCreated` topics and payload, non-owner rejection, unregistered / zero vault, duplicate mandate |
+| Parameter validation | zero and inverted widths, target outside `[min,max]`, width ceiling, slippage > 100 %, deviation ceiling, drift ceiling, zero proposal window, both amount caps zero |
+| Updates | version 1 → 2 and → 3, `isVersionCurrent` flips, `MandateUpdated` event, `NoChange` on identical params, non-owner rejection, allowed while paused, rejected when closed, rejected with invalid params, blocked during active execution |
+| Lifecycle | pause/resume owner-only, wrong-state reverts, close terminal (second close, resume, update all revert), pause and close blocked during active execution, paused/closed cannot open rounds |
+| Range rules | accepts target/min/max widths and exact centre-deviation boundary; rejects below-min and above-max widths, misaligned ticks, inverted/empty ranges, out-of-bounds ticks, deviation over the limit in both directions, paused/closed/unknown mandates; follows updated limits; is a pure view |
+| Cooldown / window | coordinator-only `recordExecution`, cooldown active at 299 s and expired at 300 s, inactive-mandate rejection, proposal deadline and window boundary at exactly `openedAt + 600` |
+| Isolation | two vaults keep independent mandates and statuses; mandate stays readable after the vault exits |
+
+Active-execution guards are exercised with `vm.mockCall` on `vault.activeExecutionId()` returning a
+non-zero id, because the vault's real execution context exists only inside its own transaction.
+
+## 9. Not yet covered
 
 - Fork test against Base Sepolia deployments (local stack only, by design for this phase).
 - Vault, factory, mandate registry and coordinator — the hook's registry is still a test mock.

@@ -6,8 +6,8 @@ selected plan during real position changes.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-> **Status:** hook and vault custody layer implemented and tested against a real local Uniswap v4
-> stack. Mandate registry, coordinator, keepers, API and UI are still scaffolding. See
+> **Status:** hook, vault custody and mandate registry implemented and tested against a real local
+> Uniswap v4 stack. Coordinator, keepers, API and UI are still scaffolding. See
 > [docs/architecture.md](docs/architecture.md).
 
 ## Why
@@ -56,7 +56,7 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 | `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
 | `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests: 61 total — hook unit, hook integration and vault/factory, all through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
+| `npm run contracts:test` | Foundry tests: 99 total — hook, vault/factory and mandate registry, all through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
 | `npm run anvil` | Local chain on chain id 84532 |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 
@@ -96,6 +96,14 @@ calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` wi
 context → reward paid from the LP-funded escrow. The local integration tests already run that
 PositionManager path against a hook deployed at a `HookMiner`-mined `0xA00` address; evidence is in
 [docs/testing.md](docs/testing.md).
+
+## Mandates
+
+`MandateRegistry` stores one LP-owned rulebook per vault: target/min/max range width, maximum centre
+deviation, trigger buffer, tick drift, slippage bound, token caps, reward cap, cooldown and proposal
+window. Material updates bump `mandateVersion`, so proposals bound to an older version stop being
+executable, and updates are refused while the vault is mid-execution. Rules and lifecycle:
+[docs/mandate-design.md](docs/mandate-design.md).
 
 ## Vault custody
 
