@@ -19,8 +19,7 @@ interface IPositionVaultFactory {
     function hook() external view returns (address);
 
     /// @notice LP mandate rulebook a vault consults before minting its initial range.
-    /// @dev Zero when the deployment has no registry configured; the vault then validates the pool's
-    ///      tick spacing and bounds only.
+    /// @dev Never zero for a deployed vault: the factory refuses to create one until this is set.
     function mandateRegistry() external view returns (address);
 }
 

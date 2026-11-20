@@ -87,7 +87,9 @@ the coordinator can evaluate any number of proposals in a round.
 containment are measured from a round's reference tick, which does not exist until the vault already
 holds a position, so they are enforced on proposals rather than on the position that establishes the
 starting range. An active mandate is still required — a paused, closed or unknown mandate rejects the
-initial mint.
+initial mint. `PositionVaultFactory.createVault` reverts `MandateRegistryNotSet` until the factory's
+`mandateRegistry` is configured, so every deployed vault performs this check; there is no
+zero-registry path that skips it.
 
 ## 6. Cooldown and proposal window
 

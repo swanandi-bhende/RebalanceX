@@ -45,9 +45,10 @@ There is no admin, owner-upgrade or arbitrary-call entrypoint on the vault, and 
   itself in the same transaction, and `isRegisteredVault` is what the hook trusts.
 - `VaultCreated(mandateId, owner, vault)` is emitted on creation; `PoolSupportUpdated`,
   `HookUpdated` and `MandateRegistryUpdated` record configuration changes.
-- **mandate registry is wired once** — `setMandateRegistry` (admin, one-shot) tells the factory which
-  `MandateRegistry` vaults must consult before minting their first range. Vaults read the value at
-  initialization time, so a registry configured after vault creation still applies.
+- **mandate registry is required** — `setMandateRegistry` (admin, one-shot) tells the factory which
+  `MandateRegistry` every vault consults before minting its first range. `createVault` reverts
+  `MandateRegistryNotSet` until it is set, so no vault can exist in a deployment where the initial-range
+  mandate check would be skipped.
 
 Emergency control is limited to `setCreationPaused(true)`: no new vaults, existing custody untouched.
 
@@ -105,8 +106,8 @@ one-shot mint. In order it:
 5. validates the range against the LP mandate through `factory.mandateRegistry()`:
    `isInitialRangeAllowed` requires an active mandate for this vault and a width inside
    `[minWidth, maxWidth]` (`RangeOutsideMandate`). Centre deviation and containment are round-relative
-   and are enforced on proposals, not on the position that establishes the starting range. A deployment
-   with no registry configured skips this step and validates ticks only;
+   and are enforced on proposals, not on the position that establishes the starting range. The factory
+   refuses to create a vault without a registry, so this step always runs — there is no bypass;
 6. opens the `InitialMint` execution context with exactly one leg — the submitted range and
    `+liquidity` — so the hook authorizes this and only this add;
 7. calls `PositionManager.modifyLiquidities(MINT_POSITION + CLOSE_CURRENCY ×2, deadline)` with

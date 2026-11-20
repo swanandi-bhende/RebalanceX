@@ -509,12 +509,12 @@ contract PositionVault is IPositionVault {
     /// @dev The first range must fit the mandate's static rules: an active mandate for this vault,
     ///      in-bounds and spacing-aligned ticks, and a width inside `[minWidth, maxWidth]`. Centre
     ///      deviation and containment need a round reference tick, so they apply to proposals rather
-    ///      than to the position that establishes the starting range. Vaults whose factory has no
-    ///      mandate registry configured validate ticks, bounds and spacing only.
+    ///      than to the position that establishes the starting range.
+    ///      The factory refuses to create a vault until its mandate registry is set, so the check is
+    ///      always performed and cannot be skipped by a zero-registry deployment.
     function _requireMandateRange(int24 tickLower, int24 tickUpper) private view {
-        address registry = IPositionVaultFactory(factory).mandateRegistry();
-        if (registry == address(0)) return;
-        if (!IMandateRegistry(registry).isInitialRangeAllowed(mandateId, tickLower, tickUpper)) {
+        if (!IMandateRegistry(IPositionVaultFactory(factory).mandateRegistry())
+                .isInitialRangeAllowed(mandateId, tickLower, tickUpper)) {
             revert RangeOutsideMandate();
         }
     }

@@ -9,6 +9,8 @@ import {Currency} from "v4-core/src/types/Currency.sol";
 import {BalanceDelta} from "v4-core/src/types/BalanceDelta.sol";
 import {SwapParams} from "v4-core/src/types/PoolOperation.sol";
 import {TickMath} from "v4-core/src/libraries/TickMath.sol";
+import {SqrtPriceMath} from "v4-core/src/libraries/SqrtPriceMath.sol";
+import {StateLibrary} from "v4-core/src/libraries/StateLibrary.sol";
 
 import {RebalanceXVaultHarness} from "./PositionVault.t.sol";
 import {PositionVault} from "../src/PositionVault.sol";
@@ -19,6 +21,7 @@ import {ScoringLib} from "../src/libraries/ScoringLib.sol";
 import {IMandateRegistry} from "../src/interfaces/IMandateRegistry.sol";
 import {IKeeperRegistry} from "../src/interfaces/IKeeperRegistry.sol";
 import {IPositionVault} from "../src/interfaces/IPositionVault.sol";
+import {LiquidityAction} from "../src/interfaces/IRebalanceXAuthorization.sol";
 
 interface IERC20Move {
     function transfer(address to, uint256 amount) external returns (bool);
@@ -74,6 +77,9 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
     bytes32 constant REASON_CONTAINMENT = keccak256("TICK_CONTAINMENT");
 
     event ProposalSelected(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper, uint256 score);
+    bytes32 constant COORDINATOR_EXECUTED_SIG =
+        keccak256("RebalanceExecuted(bytes32,uint256,address,uint256,uint256,int24,int24)");
+    bytes32 constant KEEPER_PAID_SIG = keccak256("KeeperRewardPaid(address,bytes32,uint256)");
     event KeeperRewardPaid(address indexed keeper, bytes32 indexed mandateId, uint256 amount);
     event RewardEscrowRefunded(bytes32 indexed mandateId, address indexed lp, uint256 amount);
 
@@ -98,8 +104,6 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         rewardToken = new MockERC20("Reward Token", "RWD", 18);
         keeperRegistry = new KeeperRegistry(address(stakeToken), MIN_STAKE, 1 days, 1_000, address(this));
         escrow = new RewardEscrow(address(rewardToken), address(mandateRegistry));
-        // Vaults validate their initial range against the mandate from here on.
-        factory.setMandateRegistry(address(mandateRegistry));
         market = new RebalanceCoordinator(
             address(mandateRegistry), address(keeperRegistry), address(escrow), address(manager)
         );
@@ -293,9 +297,8 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
     }
 
     function test_OpenRoundRejectsForeignVault() public {
-        // The harness vault's coordinator is 0xC00D, not this market.
-        vm.prank(lp);
-        bytes32 id = mandateRegistry.createMandate(address(vault), _defaultParams());
+        // The harness vault's coordinator is 0xC00D, not this market; its mandate already exists.
+        bytes32 id = mandateRegistry.mandateForVault(address(vault));
         assertEq(id, vault.mandateId());
 
         vm.prank(keeper1);
@@ -751,6 +754,184 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         assertEq(escrow.escrowOf(activeMandate), 5e17, "unused escrow stays with the LP");
     }
 
+    /// @dev Finds the first log from `emitter` with the given topic0.
+    function _findLog(Vm.Log[] memory logs, address emitter, bytes32 topic0)
+        internal
+        pure
+        returns (Vm.Log memory found, bool ok)
+    {
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter == emitter && logs[i].topics[0] == topic0) return (logs[i], true);
+        }
+    }
+
+    /// @dev Underlying token value of a range at the pool's 1:1 setup price, used to prove the
+    ///      migration moved principal between the vault's cash and its position without losing any.
+    function _positionValue(int24 tickLower, int24 tickUpper, uint128 liquidity)
+        internal
+        pure
+        returns (uint256 amount0, uint256 amount1)
+    {
+        uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
+        uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
+        if (SQRT_PRICE_1_1 <= sqrtLower) {
+            amount0 = SqrtPriceMath.getAmount0Delta(sqrtLower, sqrtUpper, liquidity, false);
+        } else if (SQRT_PRICE_1_1 >= sqrtUpper) {
+            amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, sqrtUpper, liquidity, false);
+        } else {
+            amount0 = SqrtPriceMath.getAmount0Delta(SQRT_PRICE_1_1, sqrtUpper, liquidity, false);
+            amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, SQRT_PRICE_1_1, liquidity, false);
+        }
+    }
+
+    /// @dev Checks the vault-side migration event without inflating the test's stack frame.
+    function _assertVaultExecutionEvent(Vm.Log[] memory logs, uint256 oldId, uint256 newId, uint128 liquidity)
+        internal
+        view
+    {
+        (Vm.Log memory entry, bool found) = _findLog(logs, address(managedVault), REBALANCE_EXECUTED_SIG);
+        assertTrue(found, "vault RebalanceExecuted");
+        assertEq(entry.topics[1], activeMandate, "vault event mandate");
+        (uint256 evOld, uint256 evNew, int24 evLower, int24 evUpper, uint128 evLiquidity) =
+            abi.decode(entry.data, (uint256, uint256, int24, int24, uint128));
+        assertEq(evOld, oldId, "event old id");
+        assertEq(evNew, newId, "event new id");
+        assertEq(uint256(int256(evLower)), uint256(int256(-600)), "event lower");
+        assertEq(uint256(int256(evUpper)), uint256(int256(600)), "event upper");
+        assertEq(evLiquidity, liquidity, "event liquidity");
+    }
+
+    /// @dev Checks the coordinator-side migration event without inflating the test's stack frame.
+    function _assertCoordinatorExecutionEvent(Vm.Log[] memory logs, uint256 roundId, uint256 oldId, uint256 newId)
+        internal
+        view
+    {
+        (Vm.Log memory entry, bool found) = _findLog(logs, address(market), COORDINATOR_EXECUTED_SIG);
+        assertTrue(found, "coordinator RebalanceExecuted");
+        assertEq(entry.topics[1], activeMandate, "coordinator event mandate");
+        assertEq(uint256(entry.topics[2]), roundId, "coordinator event round");
+        assertEq(address(uint160(uint256(entry.topics[3]))), keeper1, "coordinator event keeper");
+        (uint256 mOld, uint256 mNew, int24 mLower, int24 mUpper) =
+            abi.decode(entry.data, (uint256, uint256, int24, int24));
+        assertEq(mOld, oldId, "coordinator event old id");
+        assertEq(mNew, newId, "coordinator event new id");
+        assertEq(uint256(int256(mLower)), uint256(int256(-600)), "coordinator event lower");
+        assertEq(uint256(int256(mUpper)), uint256(int256(600)), "coordinator event upper");
+    }
+
+    /// @notice Full migration sequence, verified through the real PoolManager and PositionManager.
+    function test_ExecuteIsAtomicMigrationThroughPositionManager() public {
+        (uint256 roundId, uint256 proposalId) = _selectedRound();
+        uint256 oldTokenId = managedVault.positionTokenId();
+        uint128 liquidity = managedVault.positionLiquidity();
+        uint256 vault0Before = token0.balanceOf(address(managedVault));
+        uint256 vault1Before = token1.balanceOf(address(managedVault));
+        assertEq(posm.ownerOf(oldTokenId), address(managedVault), "vault held the old NFT");
+
+        vm.recordLogs();
+        vm.prank(keeper1);
+        uint256 newTokenId = market.executeProposal(roundId);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        // 9-13. One batched PositionManager call: remove old range, add new range, both authorized by
+        // the hook with a single execution context.
+        HookCall[] memory calls = _hookCallsFrom(logs, address(managedVault));
+        assertEq(calls.length, 2, "remove + add legs");
+        assertEq(calls[0].action, uint8(LiquidityAction.Rebalance), "remove action");
+        assertEq(uint256(int256(calls[0].tickLower)), uint256(int256(600)), "old lower");
+        assertEq(uint256(int256(calls[0].tickUpper)), uint256(int256(1800)), "old upper");
+        assertEq(calls[0].liquidityDelta, -int256(uint256(liquidity)), "old liquidity removed");
+        assertEq(calls[1].action, uint8(LiquidityAction.Rebalance), "add action");
+        assertEq(uint256(int256(calls[1].tickLower)), uint256(int256(-600)), "new lower");
+        assertEq(uint256(int256(calls[1].tickUpper)), uint256(int256(600)), "new upper");
+        assertEq(calls[1].liquidityDelta, int256(uint256(liquidity)), "liquidity re-minted");
+        assertEq(calls[0].executionId, calls[1].executionId, "one execution id");
+        assertEq(calls[0].poolId, bytes32(keccak256(abi.encode(key))), "same pool");
+
+        // 14. Old NFT burned, replacement minted to and recorded by the vault.
+        assertTrue(newTokenId != oldTokenId, "new token id");
+        vm.expectRevert();
+        posm.ownerOf(oldTokenId);
+        assertEq(posm.ownerOf(newTokenId), address(managedVault), "vault owns replacement");
+        assertEq(managedVault.positionTokenId(), newTokenId, "token id recorded");
+        assertEq(uint256(int256(managedVault.currentTickLower())), uint256(int256(-600)), "lower recorded");
+        assertEq(uint256(int256(managedVault.currentTickUpper())), uint256(int256(600)), "upper recorded");
+        assertEq(managedVault.activeExecutionId(), bytes32(0), "context closed");
+
+        // 15-17. Round executed, keeper credited and paid, cooldown started.
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Executed));
+        assertEq(
+            uint256(market.getProposal(roundId, proposalId).status),
+            uint256(RebalanceCoordinator.ProposalStatus.Executed)
+        );
+        IKeeperRegistry.Keeper memory keeper = keeperRegistry.getKeeper(keeper1);
+        assertEq(uint256(keeper.successfulExecutions), 1, "reputation counted");
+        assertEq(keeper.totalRewardsEarned, 5e17, "reward recorded");
+        assertEq(rewardToken.balanceOf(keeper1), 5e17, "keeper paid from escrow");
+        assertTrue(mandateRegistry.isCooldownActive(activeMandate), "cooldown started");
+
+        // 18. Both events, with the same ids.
+        _assertVaultExecutionEvent(logs, oldTokenId, newTokenId, liquidity);
+        _assertCoordinatorExecutionEvent(logs, roundId, oldTokenId, newTokenId);
+        (, bool foundPaid) = _findLog(logs, address(escrow), KEEPER_PAID_SIG);
+        assertTrue(foundPaid, "KeeperRewardPaid");
+
+        // LP principal stays in vault custody: cash plus the new position is worth what the vault
+        // held before the migration (rounding favours the pool by at most a couple of wei).
+        (uint256 old0, uint256 old1) = _positionValue(600, 1800, liquidity);
+        (uint256 new0, uint256 new1) = _positionValue(-600, 600, liquidity);
+        assertApproxEqAbs(token0.balanceOf(address(managedVault)) + new0, vault0Before + old0, 2, "token0 conserved");
+        assertApproxEqAbs(token1.balanceOf(address(managedVault)) + new1, vault1Before + old1, 2, "token1 conserved");
+        assertEq(token0.balanceOf(keeper1), 0, "keeper never receives tokens");
+
+        vm.prank(lp);
+        managedVault.exitPosition(0, 0, _deadline());
+        assertEq(uint256(managedVault.status()), uint256(IPositionVault.Status.Closed), "LP exit after migration");
+    }
+
+    function test_ExecuteRejectsCooldownRecordedAfterRoundOpened() public {
+        (uint256 roundId,) = _selectedRound();
+
+        // Another execution lands while the round is waiting: the cooldown must stop this one.
+        vm.prank(address(market));
+        mandateRegistry.recordExecution(activeMandate);
+
+        uint256 tokenIdBefore = managedVault.positionTokenId();
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.CooldownActive.selector, activeMandate));
+        market.executeProposal(roundId);
+
+        assertEq(managedVault.positionTokenId(), tokenIdBefore, "position untouched");
+        assertEq(rewardToken.balanceOf(keeper1), 0, "no reward");
+    }
+
+    function test_ExecuteRejectsTriggerNoLongerMet() public {
+        // The round must survive a 600-tick move back to the middle of the range (601 ticks from the
+        // reference tick once rounding is accounted for), so the drift budget covers it.
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.maxTickDrift = 1200;
+        (PositionVault calmVault, bytes32 calmMandate) = _setupManagedVault("calm-exec", params, -600, 600);
+
+        // Open the round while the price sits at the range edge, so the trigger is met.
+        mover.move(key, false, -1e20, TickMath.getSqrtPriceAtTick(600));
+        (, int24 openTick,,) = StateLibrary.getSlot0(IPoolManager(address(manager)), key.toId());
+        vm.prank(keeper1);
+        uint256 roundId = market.openRound(calmMandate, openTick);
+        int24 lower = (openTick / 60) * 60 - 300;
+        _proposeWithDrift(roundId, keeper1, lower, lower + 600, 5e17, 1200);
+        _closeProposalWindow(roundId);
+        market.finalizeRound(roundId);
+
+        // Price returns to the middle of the range: the trigger is gone at execution time.
+        mover.move(key, true, -1e20, TickMath.getSqrtPriceAtTick(0));
+        (, int24 executionTick,,) = StateLibrary.getSlot0(IPoolManager(address(manager)), key.toId());
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.TriggerNotMet.selector, executionTick));
+        market.executeProposal(roundId);
+        assertEq(uint256(calmVault.status()), uint256(IPositionVault.Status.Active), "position untouched");
+    }
+
     function test_ExecuteOnlyBySelectedKeeper() public {
         (uint256 roundId,) = _selectedRound();
 
@@ -822,6 +1003,8 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         market.finalizeRound(roundId);
 
         uint256 tokenIdBefore = tightVault.positionTokenId();
+        uint256 balance0Before = token0.balanceOf(address(tightVault));
+        uint256 balance1Before = token1.balanceOf(address(tightVault));
         vm.prank(keeper1);
         uint256 returned = market.executeProposal(roundId);
 
@@ -830,7 +1013,13 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         assertEq(
             uint256(market.getProposal(roundId, proposalId).status), uint256(RebalanceCoordinator.ProposalStatus.Failed)
         );
+        // The batched PositionManager call reverted as a whole: old position and balances intact.
         assertEq(tightVault.positionTokenId(), tokenIdBefore, "position unchanged");
+        assertEq(posm.ownerOf(tokenIdBefore), address(tightVault), "old NFT still held");
+        assertEq(posm.getPositionLiquidity(tokenIdBefore), LIQUIDITY, "old liquidity intact");
+        assertEq(uint256(int256(tightVault.currentTickLower())), uint256(int256(600)), "old lower intact");
+        assertEq(token0.balanceOf(address(tightVault)), balance0Before, "token0 unchanged");
+        assertEq(token1.balanceOf(address(tightVault)), balance1Before, "token1 unchanged");
         assertEq(uint256(keeperRegistry.getKeeper(keeper1).successfulExecutions), 0, "no credit");
 
         // Requirement: a reverted execution pays nothing and is not slashed.

@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result: **190 tests passing** (19 hook unit, 9 hook integration, 38 vault/factory, 39 mandate,
-35 keeper, 50 coordinator) under both the default and `--via-ir` profiles, with `forge fmt --check`
+Current result: **200 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+35 keeper, 53 coordinator) under both the default and `--via-ir` profiles, with `forge fmt --check`
 clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
@@ -139,18 +139,18 @@ action, non-PoolManager and non-PositionManager callers, unsupported pool, unreg
 unauthorized operations, action/callback mismatch, unknown action byte, malformed hook data, and
 binding of approvals to range and execution id, using `test/mocks/MockAuthorization.sol`.
 
-## 7. PositionVault and PositionVaultFactory (38 tests)
+## 7. PositionVault and PositionVaultFactory (39 tests)
 
 `test/PositionVault.t.sol` deploys the same real stack (PoolManager, Permit2, PositionManager, two
 ERC20s, mined hook at `0x…0A00`) and adds a factory whose `IRebalanceXAuthorization` surface the hook
 uses, so vault calls are authorized end to end rather than by a permissive mock.
 
 Harness: one LP (`0xA11CE`), one coordinator (`0xC00D`), one keeper (`0x4EEB`), mandate
-`keccak256("mandate-alpha")`, a `MandateRegistry` (not wired into the factory by default, so the
-shared vault keeps initializing without one), pool fee 3000 / spacing 60, range −600…600,
+`keccak256("mandate-alpha")`, a `MandateRegistry` wired into the factory before any vault exists, with
+the vault's mandate created before the initial mint, pool fee 3000 / spacing 60, range −600…600,
 liquidity `1e18`.
 
-### Factory (12 tests)
+### Factory (13 tests)
 
 | Test | Asserts |
 | --- | --- |
@@ -161,10 +161,11 @@ liquidity `1e18`.
 | `test_CreateVaultRejectsPoolWithoutRebalanceXHook` | a pool with `hooks = 0` cannot be supported |
 | `test_CreateVaultRejectsZeroMandateAndCoordinator` | `InvalidMandate` |
 | `test_CreateVaultRequiresHookToBeRegistered` | fresh factory with no hook/support rejects the pool |
+| `test_CreateVaultRequiresMandateRegistry` | `createVault` reverts `MandateRegistryNotSet` while the registry is unset, then succeeds once it is configured |
 | `test_OnlyAdminConfiguresPoolAndHook` | non-admin `setPoolSupport`, `setCreationPaused`, `setHook` revert |
 | `test_HookCanOnlyBeSetOnce` | `HookAlreadySet` |
 | `test_CreationPauseBlocksNewVaultsOnly` | pause blocks creation, existing vault stays usable, unpause creates again |
-| `test_MandateRegistryCanOnlyBeSetOnce` | registry unset by default, admin sets it once, second set and zero address revert |
+| `test_MandateRegistryCanOnlyBeSetOnce` | the harness registry is already set before any vault exists, a second set reverts `MandateRegistryAlreadySet`, zero address reverts `InvalidConfiguration` |
 | `test_AuthorizationSurfaceOnlyForRegisteredVaults` | idle vault and unknown vault both return false from `isLiquidityOperationAuthorized` |
 
 ### Vault (26 tests)
@@ -195,7 +196,7 @@ the keeper address holds zero tokens. The rebalance test asserts the replaced NF
 NFT is owned by the vault with the new liquidity and ticks, the execution context is cleared, and both
 currencies remain in vault custody.
 
-## 8. MandateRegistry (38 tests)
+## 8. MandateRegistry (45 tests)
 
 `test/MandateRegistry.t.sol` reuses the vault harness (real PoolManager/PositionManager, mined hook,
 registered vault) and adds a registry created for the harness vault. Default constraints: widths
@@ -209,6 +210,7 @@ proposal window 600 s, pool tick spacing 60.
 | Updates | version 1 → 2 and → 3, `isVersionCurrent` flips, `MandateUpdated` event, `NoChange` on identical params, non-owner rejection, allowed while paused, rejected when closed, rejected with invalid params, blocked during active execution |
 | Lifecycle | pause/resume owner-only, wrong-state reverts, close terminal (second close, resume, update all revert), pause and close blocked during active execution, paused/closed cannot open rounds |
 | Range rules | accepts target/min/max widths and exact centre-deviation boundary; rejects below-min and above-max widths, misaligned ticks, inverted/empty ranges, out-of-bounds ticks, deviation over the limit in both directions, paused/closed/unknown mandates; follows updated limits; is a pure view |
+| Initial range | `isInitialRangeAllowed` called directly on the registry: accepts target/min/max widths and an off-centre range (no round reference exists yet), rejects width violations, misaligned/inverted/empty ranges and out-of-bounds ticks, rejects paused/closed/unknown mandates, follows updated width limits |
 | Cooldown / window | coordinator-only `recordExecution`, cooldown active at 299 s and expired at 300 s, inactive-mandate rejection, proposal deadline and window boundary at exactly `openedAt + 600` |
 | Isolation | two vaults keep independent mandates and statuses; mandate stays readable after the vault exits |
 
@@ -234,7 +236,7 @@ non-zero id, because the vault's real execution context exists only inside its o
 `successRateBps` is asserted to be 6666 after two successes and one expiry, which also demonstrates
 that the value is derived from counters rather than stored.
 
-## 10. RebalanceCoordinator (50 tests)
+## 10. RebalanceCoordinator (53 tests)
 
 `test/RebalanceCoordinator.t.sol` adds a coordinator, a mandate registry and a keeper registry to the
 v4 harness, creates a second vault whose `coordinator` is the coordinator contract, and opens a
@@ -248,7 +250,7 @@ A small `PriceMover` contract performs real PoolManager swaps when a test needs 
 | Constraint rejections | width, spacing, inverted ticks, reward cap, drift cap, centre deviation — each asserts the `ProposalRejected` reason code, that the proposal is stored as `Rejected` with score 0 and still counted toward the cap; tick containment rejection and acceptance |
 | Scoring | penalty components for exact width, a 120-tick width delta and max reward at the default 25/25/50 ppm weights; LP-chosen mandate weights change the score (0/20/80 case); public `computeScore` arithmetic, weight-sum and weight-cap validation, out-of-range component rejection; stored weights and score unchanged after a mandate update; determinism across callers |
 | Finalisation | window must be closed, lowest score selected with `ProposalSelected` topics, reward tie-break, earlier-submission tie-break, keeper address tie-break, proposal-id tie-break for one keeper in one block, no-eligible → `Expired`, stale mandate version rejects proposals at finalisation, permissionless and one-shot |
-| Execution | range migrated through the vault (new NFT owned by vault, ticks updated), keeper execution counter and reward recorded, keeper paid from escrow with the unused balance left for the LP, mandate cooldown starts, selected-keeper-only, unselected round rejected, deadline passed, stale mandate version, tick drift after a real swap, vault-call failure → `Failed` with position unchanged, no reward, bond released without penalty |
+| Execution | `test_ExecuteIsAtomicMigrationThroughPositionManager` (one batched PositionManager call: the hook sees exactly the remove and add legs under one execution id, old NFT burned, new NFT owned and recorded with its ticks, both `RebalanceExecuted` events and `KeeperRewardPaid`, keeper counters and cooldown, cash + position value conserved for both currencies, LP can still exit), range migrated through the vault (new NFT owned by vault, ticks updated), keeper execution counter and reward recorded, keeper paid from escrow with the unused balance left for the LP, mandate cooldown starts, selected-keeper-only, unselected round rejected, deadline passed, stale mandate version, tick drift after a real swap, cooldown recorded after the round opened → `CooldownActive`, trigger no longer met at the live tick → `TriggerNotMet`, vault-call failure → `Failed` with the old NFT, its liquidity and both balances unchanged, no reward, bond released without penalty |
 | Rewards | `test_ExecutePaysKeeperFromEscrow` (keeper token balance, escrow debit, escrow and coordinator `totalRewardsPaid`, keeper registry total, deposit/paid/refunded accounting), `test_OpenRoundRequiresFundedEscrow` (unfunded → `RewardEscrowUnderfunded`, partial funding still rejects, topping up to the cap opens the round), `test_EscrowRejectsPayoutAboveBalance` (insufficient escrow and a non-coordinator caller), `test_RewardCannotBePaidTwice` (escrow rejects a replayed round id, coordinator cannot execute the round twice, paid once), `test_CloseMandateRefundsEscrowToLp` (refund refused before closure and for non-LP callers, remainder paid after `closeMandate`, double refund reverts) |
 | Bonds | selection bond locked at finalisation and released on execution, expiry applies the 10 % objective penalty and returns the remainder, cancellation by LP releases the bond, non-owner cancellation rejected |
 | Views/admin | unknown round/proposal revert, score breakdown lookup guards, admin-only configuration with execution-window bounds |

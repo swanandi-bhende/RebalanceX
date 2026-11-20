@@ -328,8 +328,8 @@ contract RebalanceCoordinator {
     }
 
     /// @notice Execute the selected proposal through the vault.
-    /// @dev Only the selected keeper may call it, and every mandate, tick, drift and version
-    ///      condition is rechecked here rather than trusted from proposal time.
+    /// @dev Only the selected keeper may call it, and every mandate, cooldown, trigger, tick, drift
+    ///      and version condition is rechecked here rather than trusted from proposal time.
     function executeProposal(uint256 roundId) external returns (uint256 newTokenId) {
         Round storage round = _rounds[roundId];
         if (round.status != RoundStatus.Selected) revert RoundNotSelected(roundId);
@@ -541,6 +541,13 @@ contract RebalanceCoordinator {
         }
         if (mandate.requireTickContainment && (currentTick < proposal.tickLower || currentTick > proposal.tickUpper)) {
             revert RangeOutsideMandate();
+        }
+
+        // The trigger and cooldown are rechecked against the live tick: a round can become stale
+        // while proposals are collected, and an execution recorded in between must block this one.
+        if (MANDATE_REGISTRY.isCooldownActive(round.mandateId)) revert CooldownActive(round.mandateId);
+        if (!_triggerMet(IPositionVault(round.vault), mandate.triggerBufferTicks, currentTick)) {
+            revert TriggerNotMet(currentTick);
         }
     }
 

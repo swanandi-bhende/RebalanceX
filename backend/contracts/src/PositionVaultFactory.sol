@@ -26,6 +26,7 @@ contract PositionVaultFactory is IPositionVaultFactory, IRebalanceXAuthorization
     error UnsupportedPool(PoolId poolId);
     error UnsupportedHook(address hook);
     error HookAlreadySet();
+    error MandateRegistryNotSet();
     error MandateRegistryAlreadySet();
     error VaultCreationPaused();
 
@@ -84,6 +85,8 @@ contract PositionVaultFactory is IPositionVaultFactory, IRebalanceXAuthorization
     {
         if (creationPaused) revert VaultCreationPaused();
         if (mandateId == bytes32(0) || coordinator == address(0)) revert InvalidMandate();
+        // No vault can exist without a rulebook, so the initial-range check can never be skipped.
+        if (mandateRegistry == address(0)) revert MandateRegistryNotSet();
         if (_mandateVault[mandateId] != address(0)) revert MandateAlreadyUsed(mandateId);
         if (!_supportedPools[PoolId.unwrap(key.toId())]) revert UnsupportedPool(key.toId());
         if (hook == address(0) || address(key.hooks) != hook) revert UnsupportedHook(address(key.hooks));
@@ -176,8 +179,9 @@ contract PositionVaultFactory is IPositionVaultFactory, IRebalanceXAuthorization
         emit PoolSupportUpdated(key.toId(), supported);
     }
 
-    /// @notice Set the mandate registry once, so vaults can validate their initial range against the
-    ///         LP's rulebook. Vaults created earlier read the value at initialization time.
+    /// @notice Set the mandate registry once, before any vault is created, so every vault validates
+    ///         its initial range against the LP's rulebook.
+    /// @dev `createVault` reverts until this is set; there is no zero-registry deployment mode.
     function setMandateRegistry(address registry_) external onlyAdmin {
         if (registry_ == address(0)) revert InvalidConfiguration();
         if (mandateRegistry != address(0)) revert MandateRegistryAlreadySet();

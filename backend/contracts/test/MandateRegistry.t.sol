@@ -467,6 +467,64 @@ contract MandateRegistryTest is RebalanceXVaultHarness {
         assertEq(registry.getMandate(mandateId).version, versionBefore, "version untouched");
     }
 
+    // ------------------------------------------------------------------ initial range rules
+
+    function test_IsInitialRangeAllowedAcceptsStaticRules() public view {
+        assertTrue(registry.isInitialRangeAllowed(mandateId, -600, 600), "target width");
+        assertTrue(registry.isInitialRangeAllowed(mandateId, -300, 300), "min width boundary");
+        assertTrue(registry.isInitialRangeAllowed(mandateId, -1200, 1200), "max width boundary");
+        // Centre deviation and containment are round-relative, so no reference tick applies here.
+        assertTrue(registry.isInitialRangeAllowed(mandateId, 4980, 6180), "off-centre range allowed");
+    }
+
+    function test_IsInitialRangeAllowedRejectsWidthOutsideBounds() public view {
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -300, 240), "540 < minWidth");
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -1260, 1260), "2520 > maxWidth");
+    }
+
+    function test_IsInitialRangeAllowedRejectsMisalignedOrInvertedRange() public view {
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -601, 600), "misaligned lower");
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -600, 601), "misaligned upper");
+        assertFalse(registry.isInitialRangeAllowed(mandateId, 600, -600), "inverted");
+        assertFalse(registry.isInitialRangeAllowed(mandateId, 600, 600), "empty");
+    }
+
+    function test_IsInitialRangeAllowedRejectsOutOfBoundsTicks() public view {
+        assertFalse(
+            registry.isInitialRangeAllowed(mandateId, TickMath.MIN_TICK - 60, TickMath.MIN_TICK), "below min tick"
+        );
+        assertFalse(
+            registry.isInitialRangeAllowed(mandateId, TickMath.MAX_TICK, TickMath.MAX_TICK + 60), "above max tick"
+        );
+    }
+
+    function test_IsInitialRangeAllowedRespectsStatus() public {
+        assertTrue(registry.isInitialRangeAllowed(mandateId, -600, 600));
+
+        vm.prank(lp);
+        registry.pauseMandate(mandateId);
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -600, 600), "paused");
+
+        vm.prank(lp);
+        registry.resumeMandate(mandateId);
+        vm.prank(lp);
+        registry.closeMandate(mandateId);
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -600, 600), "closed");
+        assertFalse(registry.isInitialRangeAllowed(keccak256("nope"), -600, 600), "unknown");
+    }
+
+    function test_IsInitialRangeAllowedFollowsUpdatedLimits() public {
+        assertFalse(registry.isInitialRangeAllowed(mandateId, -1800, 1800), "3600 outside default max");
+
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.maxWidth = 6600;
+        vm.prank(lp);
+        registry.updateMandate(mandateId, params);
+
+        assertTrue(registry.isInitialRangeAllowed(mandateId, -1800, 1800), "now allowed");
+        assertEq(uint256(registry.getMandate(mandateId).version), 2);
+    }
+
     // ------------------------------------------------------------------ cooldown and proposal window
 
     function test_RecordExecutionOnlyCoordinator() public {

@@ -96,6 +96,8 @@ abstract contract RebalanceXVaultHarness is Test {
         assertEq(address(hook), minedAddress, "hook not at mined address");
 
         factory.setHook(address(hook));
+        // A vault cannot be created without a mandate rulebook.
+        factory.setMandateRegistry(address(mandateRegistry));
 
         key = PoolKey({
             currency0: Currency.wrap(address(token0)),
@@ -108,6 +110,8 @@ abstract contract RebalanceXVaultHarness is Test {
         manager.initialize(key, SQRT_PRICE_1_1);
 
         vault = _createVault(lp, mandateId);
+        // The mandate must exist before the first range is minted.
+        _createMandate(vault, _defaultMandateParams());
 
         token0.mint(lp, DEPOSIT * 10);
         token1.mint(lp, DEPOSIT * 10);
@@ -327,9 +331,28 @@ contract PositionVaultFactoryTest is RebalanceXVaultHarness {
 
     function test_CreateVaultRequiresHookToBeRegistered() public {
         PositionVaultFactory fresh = new PositionVaultFactory(address(manager), address(posm), address(permit2));
+        fresh.setMandateRegistry(address(mandateRegistry));
         vm.prank(lp);
         vm.expectRevert(abi.encodeWithSelector(PositionVaultFactory.UnsupportedPool.selector, key.toId()));
         fresh.createVault(key, keccak256("fresh"), coordinator);
+    }
+
+    function test_CreateVaultRequiresMandateRegistry() public {
+        PositionVaultFactory fresh = new PositionVaultFactory(address(manager), address(posm), address(permit2));
+        fresh.setHook(address(hook));
+        fresh.setPoolSupport(key, true);
+        assertEq(fresh.mandateRegistry(), address(0), "registry unset");
+
+        // The initial-range mandate check is not optional: no registry, no vault.
+        vm.prank(lp);
+        vm.expectRevert(PositionVaultFactory.MandateRegistryNotSet.selector);
+        fresh.createVault(key, keccak256("no-registry"), coordinator);
+
+        fresh.setMandateRegistry(address(mandateRegistry));
+        vm.prank(lp);
+        PositionVault created = fresh.createVault(key, keccak256("no-registry"), coordinator);
+        assertEq(fresh.mandateRegistry(), address(mandateRegistry), "registry used by the vault");
+        assertEq(created.factory(), address(fresh), "vault created once configured");
     }
 
     function test_OnlyAdminConfiguresPoolAndHook() public {
@@ -351,10 +374,7 @@ contract PositionVaultFactoryTest is RebalanceXVaultHarness {
     }
 
     function test_MandateRegistryCanOnlyBeSetOnce() public {
-        assertEq(factory.mandateRegistry(), address(0), "unset by default");
-
-        factory.setMandateRegistry(address(mandateRegistry));
-        assertEq(factory.mandateRegistry(), address(mandateRegistry), "registry set");
+        assertEq(factory.mandateRegistry(), address(mandateRegistry), "set by the harness before any vault");
 
         vm.expectRevert(PositionVaultFactory.MandateRegistryAlreadySet.selector);
         factory.setMandateRegistry(address(mandateRegistry));
@@ -475,8 +495,6 @@ contract PositionVaultTest is RebalanceXVaultHarness {
     // ------------------------------------------------------------------ mandate-validated initial range
 
     function test_InitializeRequiresActiveMandate() public {
-        factory.setMandateRegistry(address(mandateRegistry));
-
         PositionVault fresh = _createVault(lp, keccak256("no-mandate"));
         vm.startPrank(lp);
         token0.approve(address(fresh), type(uint256).max);
@@ -490,8 +508,6 @@ contract PositionVaultTest is RebalanceXVaultHarness {
     }
 
     function test_InitializeRejectsRangeOutsideMandate() public {
-        factory.setMandateRegistry(address(mandateRegistry));
-
         PositionVault fresh = _createVault(lp, keccak256("mandate-range"));
         bytes32 id = _createMandate(fresh, _defaultMandateParams());
         assertTrue(mandateRegistry.isInitialRangeAllowed(id, TICK_LOWER, TICK_UPPER), "range fits the mandate");
@@ -515,8 +531,6 @@ contract PositionVaultTest is RebalanceXVaultHarness {
     }
 
     function test_InitializeRejectsPausedMandate() public {
-        factory.setMandateRegistry(address(mandateRegistry));
-
         PositionVault fresh = _createVault(lp, keccak256("paused-mandate"));
         bytes32 id = _createMandate(fresh, _defaultMandateParams());
         vm.prank(lp);
@@ -532,8 +546,6 @@ contract PositionVaultTest is RebalanceXVaultHarness {
     }
 
     function test_InitializeRecordsTokenIdTicksAndReconcilesBalances() public {
-        factory.setMandateRegistry(address(mandateRegistry));
-
         PositionVault fresh = _createVault(lp, keccak256("reconcile"));
         _createMandate(fresh, _defaultMandateParams());
 
@@ -829,6 +841,7 @@ contract PositionVaultTest is RebalanceXVaultHarness {
     function test_ExitCallsNoCoordinator() public {
         // A coordinator with no code proves the exit path never calls back into it.
         PositionVault noKeeperVault = _createVault(lp, keccak256("no-keeper"));
+        _createMandate(noKeeperVault, _defaultMandateParams());
         vm.startPrank(lp);
         token0.approve(address(noKeeperVault), type(uint256).max);
         token1.approve(address(noKeeperVault), type(uint256).max);

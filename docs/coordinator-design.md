@@ -99,21 +99,34 @@ lower keeper address → lower proposal id (a total order, so iteration order ne
 
 ## 5. Execution
 
-`executeProposal(roundId)` rechecks, in the executing transaction:
+`executeProposal(roundId)` rechecks, in order, in the executing transaction:
 
-1. caller is the selected keeper;
-2. the proposal deadline has not passed;
-3. the mandate is still active and its version still matches (`MandateVersionMismatch` otherwise);
-4. the vault still points at this coordinator;
-5. the range still passes `isRangeAllowed` at the round reference tick;
-6. the reward still fits the mandate cap;
-7. the live tick has not drifted more than the proposal's `maxTickDrift`;
-8. containment still holds when configured.
+1. the round is `Selected`, so a proposal can execute at most once;
+2. caller is the selected keeper (`Unauthorized` otherwise);
+3. the execution deadline (`round.executionDeadline`) has not passed;
+4. the mandate is still active and its version still matches (`MandateVersionMismatch` otherwise);
+5. the vault still points at this coordinator;
+6. the range still passes `isRangeAllowed` at the round reference tick;
+7. the reward still fits the mandate cap;
+8. the live tick is re-read and has not drifted more than the proposal's `maxTickDrift`;
+9. containment still holds when configured;
+10. the mandate cooldown is clear (`CooldownActive`) and the rebalance trigger still holds at the
+    live tick (`TriggerNotMet`) — a round can go stale while proposals are collected, and an
+    execution recorded in between must block this one.
 
 It then builds the vault request: same liquidity, the proposal's range, token maxima from the mandate,
 and minimum amounts out derived from the *current* value of the old position reduced by
 `maxSlippageBps` (`LiquidityMathLib`, from `PoolManager.getSlot0`). It also requires the mandate's
 escrow to cover the requested reward before the vault is touched, so a rebalance cannot land unpaid.
+
+The vault is the only contract that calls PositionManager. `executeRebalance` opens the execution
+context with exactly two legs — remove the old range, add the new range — and makes a single
+`modifyLiquidities` call: `DECREASE_LIQUIDITY` → `MINT_POSITION` → `BURN_POSITION` →
+`CLOSE_CURRENCY` ×2. The decrease collects principal and fees and enforces the coordinator's
+`amount0Min`/`amount1Min`; the mint enforces `amount0Max`/`amount1Max`; RebalanceXHook authorizes each
+leg against the context, and every settlement pays the vault, never a keeper-chosen address. Because
+the sequence is one call, a failure anywhere reverts the entire migration. The vault then requires
+the new NFT to be owned by it, records the new token id and ticks, and closes the context.
 
 The vault call is wrapped in `try/catch`:
 
