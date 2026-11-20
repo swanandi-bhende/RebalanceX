@@ -14,9 +14,10 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result: **200 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
-35 keeper, 53 coordinator) under both the default and `--via-ir` profiles, with `forge fmt --check`
-clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
+Current result: **215 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+35 keeper, 56 coordinator, 12 security) under both the default and `--via-ir` profiles, with
+`forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
+[security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
 ## 1. Mined hook address
@@ -236,7 +237,7 @@ non-zero id, because the vault's real execution context exists only inside its o
 `successRateBps` is asserted to be 6666 after two successes and one expiry, which also demonstrates
 that the value is derived from counters rather than stored.
 
-## 10. RebalanceCoordinator (53 tests)
+## 10. RebalanceCoordinator (56 tests)
 
 `test/RebalanceCoordinator.t.sol` adds a coordinator, a mandate registry and a keeper registry to the
 v4 harness, creates a second vault whose `coordinator` is the coordinator contract, and opens a
@@ -253,13 +254,46 @@ A small `PriceMover` contract performs real PoolManager swaps when a test needs 
 | Execution | `test_ExecuteIsAtomicMigrationThroughPositionManager` (one batched PositionManager call: the hook sees exactly the remove and add legs under one execution id, old NFT burned, new NFT owned and recorded with its ticks, both `RebalanceExecuted` events and `KeeperRewardPaid`, keeper counters and cooldown, cash + position value conserved for both currencies, LP can still exit), range migrated through the vault (new NFT owned by vault, ticks updated), keeper execution counter and reward recorded, keeper paid from escrow with the unused balance left for the LP, mandate cooldown starts, selected-keeper-only, unselected round rejected, deadline passed, stale mandate version, tick drift after a real swap, cooldown recorded after the round opened → `CooldownActive`, trigger no longer met at the live tick → `TriggerNotMet`, vault-call failure → `Failed` with the old NFT, its liquidity and both balances unchanged, no reward, bond released without penalty |
 | Rewards | `test_ExecutePaysKeeperFromEscrow` (keeper token balance, escrow debit, escrow and coordinator `totalRewardsPaid`, keeper registry total, deposit/paid/refunded accounting), `test_OpenRoundRequiresFundedEscrow` (unfunded → `RewardEscrowUnderfunded`, partial funding still rejects, topping up to the cap opens the round), `test_EscrowRejectsPayoutAboveBalance` (insufficient escrow and a non-coordinator caller), `test_RewardCannotBePaidTwice` (escrow rejects a replayed round id, coordinator cannot execute the round twice, paid once), `test_CloseMandateRefundsEscrowToLp` (refund refused before closure and for non-LP callers, remainder paid after `closeMandate`, double refund reverts) |
 | Bonds | selection bond locked at finalisation and released on execution, expiry applies the 10 % objective penalty and returns the remainder, cancellation by LP releases the bond, non-owner cancellation rejected |
+| Replay / expiry / pause | `test_DuplicateProposalCannotExecuteTwice` (identical proposal stored twice, earlier id wins the tie, one payout, duplicate never selected), `test_ExpiredSelectionCannotExecuteOrPay` (after `expireSelectedProposal` the round cannot execute and the escrow is intact), `test_PausedVaultFailsExecutionWithoutPayingKeeper` (a pause between selection and execution fails the round with no payout, bond released, and the LP can still exit) |
 | Views/admin | unknown round/proposal revert, score breakdown lookup guards, admin-only configuration with execution-window bounds |
 
-## 11. Not yet covered
+## 11. Security (12 tests)
+
+`test/Security.t.sol` reuses the real-stack harness and adds adversarial tokens, an LP contract that
+can be re-entered, and pools whose currencies misbehave. Every case runs through the actual
+PoolManager / PositionManager path; the forged and malformed payloads are submitted to
+`PositionManager.modifyLiquidities` itself, not to the hook directly.
+
+| Test | Asserts |
+| --- | --- |
+| `test_DepositRevertsWhenTokenReturnsFalse` | a token returning `false` fails the deposit with `PositionManagerCallFailed`; the LP keeps its balance |
+| `test_DepositRevertsWhenTokenTransferReverts` | a reverting transfer is also a hard failure, balances untouched |
+| `test_ReentrantTokenCannotReenterDeposit` | a token callback re-enters `deposit` as the owner; `nonReentrant` rejects it and the outer deposit settles exactly once |
+| `test_ReentrantTokenCannotReenterWithdrawal` | the same guard on `withdrawAll`; the vault ends empty and the LP receives the proceeds (within 1 wei of rounding) |
+| `test_UnexpectedBalancesStayInVaultAndReachTheLp` | tokens sent straight to the vault survive a migration untouched and are paid to the LP on exit; the keeper gets nothing |
+| `test_RebalanceRevertsWhenMinOutNotMet` | a minimum-out above the real proceeds reverts the batch; old NFT, liquidity and context unchanged |
+| `test_RebalanceRevertsWhenMaxInExceeded` | a maximum-in below the mint requirement reverts; both balances unchanged |
+| `test_InitialMintRevertsWhenMaxInExceeded` | the same cap on the first mint; nothing minted, still `Initializing` |
+| `test_ExecutionContextsAreUniqueAndCannotBeReplayed` | two migrations get different execution ids; a consumed leg is not authorized afterwards |
+| `test_MalformedHookDataIsRejectedThroughPositionManager` | 97-byte hookData cannot mint through the real PositionManager |
+| `test_ForgedExecutionContextIsRejectedThroughPositionManager` | a well-formed but forged execution id cannot mint to an outside address |
+| `test_RemoveLiquidityWithoutContextIsRejected` | an outside caller cannot decrease the vault's position liquidity |
+
+Gas snapshot (`forge test --gas-report`, optimizer runs 44,444,444, no IR): `executeRebalance`
+12 calls, 23,247 min / 285,698 avg / 410,915 median / 520,151 max; `initializePosition` 228 calls,
+23,201 min / 610,677 max; `exitPosition` 16 calls, 221,105 min / 295,281 max; `withdrawAll` 5 calls,
+21,333 min / 81,144 max; `executeProposal` 20 calls, 23,795 min / 683,532 max. Test-level gas for the
+full migration is ~1.8M including the harness and event decoding.
+
+## 12. Not yet covered
 
 - Fork test against Base Sepolia deployments (local stack only, by design for this phase).
-- Vault, factory, mandate registry and coordinator — the hook's registry is still a test mock.
+- Hook unit and hook integration suites still gate on `MockAuthorization`; the real
+  factory → vault authorization path is covered by the vault, mandate, coordinator and security
+  suites, not by those two.
 - Production deployment: the script must use `HookMiner` with the CREATE2 deployer
   `0x4e59b44847b379578588920cA78FbF26c0B4956C` instead of the test contract, then pass the mined
   salt to `forge script`.
-- Gas measurement of a full rebalance (decrease + mint in one `modifyLiquidities` batch).
+- Fee-on-transfer, rebasing and ERC777-style tokens are out of scope; the vault assumes standard
+  ERC20 semantics (see [security.md](security.md) §5).
+- No `invariant_*` fuzzing campaign; the properties are asserted per test scenario.

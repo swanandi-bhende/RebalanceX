@@ -1102,6 +1102,82 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         market.submitProposal(roundId, _proposalData(-600, 600, 0));
     }
 
+    function test_DuplicateProposalCannotExecuteTwice() public {
+        uint256 roundId = _openRound();
+        RebalanceCoordinator.ProposalData memory data = RebalanceCoordinator.ProposalData({
+            tickLower: -600,
+            tickUpper: 600,
+            maxTickDrift: 0,
+            requestedReward: 5e17,
+            deadline: uint64(block.timestamp + 900)
+        });
+
+        vm.prank(keeper1);
+        (uint256 first,) = market.submitProposal(roundId, data);
+        vm.prank(keeper1);
+        (uint256 second,) = market.submitProposal(roundId, data);
+        assertTrue(second > first, "duplicate stored separately");
+
+        _closeProposalWindow(roundId);
+        assertEq(market.finalizeRound(roundId), first, "earlier duplicate wins the tie");
+
+        vm.prank(keeper1);
+        market.executeProposal(roundId);
+        assertEq(rewardToken.balanceOf(keeper1), 5e17, "paid once");
+        assertEq(escrow.escrowOf(activeMandate), 5e17, "escrow debited once");
+
+        // The executed round cannot be executed again, and the duplicate is never selected.
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.RoundNotSelected.selector, roundId));
+        market.executeProposal(roundId);
+        assertEq(
+            uint256(market.getProposal(roundId, second).status),
+            uint256(RebalanceCoordinator.ProposalStatus.Submitted),
+            "duplicate left unselected"
+        );
+        assertEq(uint256(keeperRegistry.getKeeper(keeper1).successfulExecutions), 1, "one credit");
+    }
+
+    function test_PausedVaultFailsExecutionWithoutPayingKeeper() public {
+        (uint256 roundId,) = _selectedRound();
+        uint256 tokenIdBefore = managedVault.positionTokenId();
+
+        vm.prank(lp);
+        managedVault.pauseManagement();
+
+        vm.prank(keeper1);
+        uint256 returned = market.executeProposal(roundId);
+
+        assertEq(returned, 0, "no token id on failure");
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Failed));
+        assertEq(managedVault.positionTokenId(), tokenIdBefore, "position unchanged");
+        assertEq(rewardToken.balanceOf(keeper1), 0, "no reward");
+        assertEq(escrow.escrowOf(activeMandate), 1e18, "escrow intact");
+        assertEq(uint256(keeperRegistry.getKeeper(keeper1).successfulExecutions), 0, "no credit");
+        assertEq(keeperRegistry.getKeeper(keeper1).lockedStake, 0, "bond released");
+
+        // The LP's independent exit still works while management is paused.
+        vm.prank(lp);
+        managedVault.exitPosition(0, 0, _deadline());
+        assertEq(uint256(managedVault.status()), uint256(IPositionVault.Status.Closed), "LP exit");
+    }
+
+    function test_ExpiredSelectionCannotExecuteOrPay() public {
+        (uint256 roundId, uint256 proposalId) = _selectedRound();
+        RebalanceCoordinator.Proposal memory proposal = market.getProposal(roundId, proposalId);
+
+        vm.warp(proposal.deadline + 1);
+        market.expireSelectedProposal(roundId);
+
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.RoundNotSelected.selector, roundId));
+        market.executeProposal(roundId);
+
+        assertEq(rewardToken.balanceOf(keeper1), 0, "expired keeper earns nothing");
+        assertEq(escrow.escrowOf(activeMandate), 1e18, "escrow intact");
+        assertEq(uint256(market.getRound(roundId).status), uint256(RebalanceCoordinator.RoundStatus.Expired));
+    }
+
     // ------------------------------------------------------------------ reward escrow
 
     function test_ExecutePaysKeeperFromEscrow() public {

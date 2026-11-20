@@ -517,10 +517,8 @@ contract RebalanceCoordinator {
         if (uint256(mandate.status) != uint256(IMandateRegistry.MandateStatus.Active)) {
             revert MandateInactive(round.mandateId);
         }
-        if (
-            mandate.version != proposal.mandateVersion
-                || !MANDATE_REGISTRY.isVersionCurrent(round.mandateId, proposal.mandateVersion)
-        ) {
+        // isVersionCurrent covers both the stored version and the mandate status.
+        if (!MANDATE_REGISTRY.isVersionCurrent(round.mandateId, proposal.mandateVersion)) {
             revert MandateVersionMismatch(round.mandateId, proposal.mandateVersion);
         }
         if (IPositionVault(round.vault).coordinator() != address(this)) revert Unauthorized();

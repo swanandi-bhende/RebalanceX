@@ -154,3 +154,16 @@ the locked bond before the remainder is released.
 - Frontend quote simulation; keepers compute proposals offchain.
 - Commit-reveal proposals — copy-cat proposals are handled only by the documented tie-breakers.
 - Multi-position mandates; the coordinator assumes the vault's single position.
+
+## 8. Bytecode size and library policy
+
+`RebalanceCoordinator` compiles to 23,739 B of runtime bytecode against the 24,576 B EIP-170 limit —
+837 B of headroom — with scoring (`ScoringLib`) and liquidity maths (`LiquidityMathLib`) already
+linked as public libraries. That margin is adequate for the current feature set, so no further
+extraction is needed now.
+
+If new coordinator logic is added, extract `_submissionFault` and `_recheckExecution` into a linked
+proposal-validation library first: they are the two largest self-contained blocks and only need the
+`IMandateRegistry` / `IPositionVault` interfaces plus a small parameter struct. Check headroom before
+and after with `forge build --sizes`, and keep the library in `src/libraries/` so Foundry links it
+automatically in tests and deployments.
