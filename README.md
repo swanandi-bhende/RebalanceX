@@ -100,11 +100,15 @@ PositionManager path against a hook deployed at a `HookMiner`-mined `0xA00` addr
 ## Proposals and selection
 
 `RebalanceCoordinator` runs one round per mandate. Keepers submit candidate ranges and rewards; hard
-constraints are filtered first, then survivors get a deterministic integer score (`widthPenalty * 1 +
-centerPenalty * 1 + rewardPenalty * 2`, lower is better) with documented tie-breakers. The selected
-keeper is the only one who can execute, and the coordinator rechecks mandate version, range, reward,
-tick drift and containment before calling the vault. Round states: `OPEN → SELECTED → EXECUTED`, plus
-`EXPIRED`, `CANCELLED` and `FAILED`. Design: [docs/coordinator-design.md](docs/coordinator-design.md).
+constraints are filtered first, then survivors get a deterministic integer score
+`(widthPenalty × widthWeight + centerPenalty × centerWeight + rewardPenalty × rewardWeight) / 1e6`,
+lower is better. Weights are LP mandate parameters in parts per million that sum to 1 000 000 with an
+80 % per-weight cap; no APR, forecast or keeper yield claim feeds the score. Ties break on lower
+reward, then earlier submission, then keeper address, then proposal id. The selected keeper is the
+only one who can execute, and the coordinator rechecks mandate version, range, reward, tick drift and
+containment before calling the vault. Round states: `OPEN → SELECTED → EXECUTED`, plus `EXPIRED`,
+`CANCELLED` and `FAILED`. Design: [docs/coordinator-design.md](docs/coordinator-design.md), scoring:
+[docs/scoring.md](docs/scoring.md).
 
 ## Keepers
 

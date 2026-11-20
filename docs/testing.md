@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result: **175 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory, 38 mandate,
-35 keeper, 41 coordinator) under both the default and `--via-ir` profiles, with `forge fmt --check`
+Current result: **180 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory, 39 mandate,
+35 keeper, 45 coordinator) under both the default and `--via-ir` profiles, with `forge fmt --check`
 clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
@@ -230,7 +230,7 @@ non-zero id, because the vault's real execution context exists only inside its o
 `successRateBps` is asserted to be 6666 after two successes and one expiry, which also demonstrates
 that the value is derived from counters rather than stored.
 
-## 10. RebalanceCoordinator (41 tests)
+## 10. RebalanceCoordinator (45 tests)
 
 `test/RebalanceCoordinator.t.sol` adds a coordinator, a mandate registry and a keeper registry to the
 v4 harness, creates a second vault whose `coordinator` is the coordinator contract, and opens a
@@ -242,8 +242,8 @@ A small `PriceMover` contract performs real PoolManager swaps when a test needs 
 | Round opening | mandate snapshot stored (vault, pool id, reference tick, version, deadline, status), permissionless open, stale reference tick rejected, trigger-not-met rejected, second round rejected, paused mandate, active cooldown, foreign vault (different coordinator), vault without a position |
 | Submission | scored proposal fields, ineligible/unjailed keeper rejection, closed window, round not open, 16-proposal cap, deadline bounds |
 | Constraint rejections | width, spacing, inverted ticks, reward cap, drift cap, centre deviation — each asserts the `ProposalRejected` reason code, that the proposal is stored as `Rejected` with score 0 and still counted toward the cap; tick containment rejection and acceptance |
-| Scoring | component values for exact width, 120-tick width delta and max reward (weights 1/1/2), determinism across callers, score read from storage |
-| Finalisation | window must be closed, lowest score selected with `ProposalSelected` topics, reward tie-break, earlier-submission tie-break, keeper address tie-break, no-eligible → `Expired`, stale mandate version rejects proposals at finalisation, permissionless and one-shot |
+| Scoring | penalty components for exact width, a 120-tick width delta and max reward at the default 25/25/50 ppm weights; LP-chosen mandate weights change the score (0/20/80 case); public `computeScore` arithmetic, weight-sum and weight-cap validation, out-of-range component rejection; stored weights and score unchanged after a mandate update; determinism across callers |
+| Finalisation | window must be closed, lowest score selected with `ProposalSelected` topics, reward tie-break, earlier-submission tie-break, keeper address tie-break, proposal-id tie-break for one keeper in one block, no-eligible → `Expired`, stale mandate version rejects proposals at finalisation, permissionless and one-shot |
 | Execution | range migrated through the vault (new NFT owned by vault, ticks updated), keeper execution counter and reward recorded, mandate cooldown starts, selected-keeper-only, unselected round rejected, deadline passed, stale mandate version, tick drift after a real swap, vault-call failure → `Failed` with position unchanged |
 | Bonds | selection bond locked at finalisation and released on execution, expiry applies the 10 % objective penalty and returns the remainder, cancellation by LP releases the bond, non-owner cancellation rejected |
 | Views/admin | unknown round/proposal revert, score breakdown lookup guards, admin-only configuration with execution-window bounds |

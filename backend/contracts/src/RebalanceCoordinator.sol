@@ -79,6 +79,9 @@ contract RebalanceCoordinator {
         uint256 widthPenalty;
         uint256 centerPenalty;
         uint256 rewardPenalty;
+        uint32 widthWeight;
+        uint32 centerWeight;
+        uint32 rewardWeight;
         ProposalStatus status;
     }
 
@@ -97,6 +100,8 @@ contract RebalanceCoordinator {
         uint256 widthWeight;
         uint256 centerWeight;
         uint256 rewardWeight;
+        /// @dev Parts-per-million scale the weights are expressed in.
+        uint256 weightScale;
         uint256 score;
     }
 
@@ -122,6 +127,8 @@ contract RebalanceCoordinator {
     error TickSpacingMismatch(int24 tickSpacing);
     error RewardLimitExceeded(uint256 requested, uint256 maximum);
     error SlippageLimitExceeded();
+    error InvalidScoringWeights();
+    error InvalidScoreComponent();
 
     event RoundOpened(uint256 indexed roundId, bytes32 indexed mandateId, int24 referenceTick, uint64 proposalDeadline);
     event ProposalSubmitted(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper);
@@ -143,13 +150,12 @@ contract RebalanceCoordinator {
     event SelectionBondUpdated(uint256 amount);
     event AdminUpdated(address indexed admin);
 
-    /// @dev Fixed-point scale for every score component.
+    /// @dev Fixed-point scale for every penalty component: each penalty is in [0, SCORE_SCALE].
     uint256 private constant SCORE_SCALE = 1e18;
-    /// @dev Reward matters to the LP, so it carries double weight. Documented constants: the score
-    ///      is bounded by (1 + 1 + 2) * SCORE_SCALE.
-    uint256 private constant WIDTH_WEIGHT = 1;
-    uint256 private constant CENTER_WEIGHT = 1;
-    uint256 private constant REWARD_WEIGHT = 2;
+    /// @dev Weights are parts per million of the total and must sum to exactly this value.
+    uint32 private constant WEIGHT_SCALE = 1_000_000;
+    /// @dev No single weight may exceed 80% of the total.
+    uint32 private constant MAX_WEIGHT = 800_000;
     uint32 private constant MAX_PROPOSALS_PER_ROUND = 16;
     uint32 private constant MAX_EXECUTION_WINDOW = 1 hours;
 
@@ -278,6 +284,9 @@ contract RebalanceCoordinator {
             return (proposalId, false);
         }
 
+        proposal.widthWeight = mandate.widthWeight;
+        proposal.centerWeight = mandate.centerWeight;
+        proposal.rewardWeight = mandate.rewardWeight;
         (proposal.widthPenalty, proposal.centerPenalty, proposal.rewardPenalty, proposal.score) =
             _score(mandate, round.referenceTick, data.tickLower, data.tickUpper, data.requestedReward);
         proposal.status = ProposalStatus.Submitted;
@@ -425,9 +434,10 @@ contract RebalanceCoordinator {
             widthPenalty: proposal.widthPenalty,
             centerPenalty: proposal.centerPenalty,
             rewardPenalty: proposal.rewardPenalty,
-            widthWeight: WIDTH_WEIGHT,
-            centerWeight: CENTER_WEIGHT,
-            rewardWeight: REWARD_WEIGHT,
+            widthWeight: proposal.widthWeight,
+            centerWeight: proposal.centerWeight,
+            rewardWeight: proposal.rewardWeight,
+            weightScale: WEIGHT_SCALE,
             score: proposal.score
         });
     }
@@ -605,14 +615,17 @@ contract RebalanceCoordinator {
         }
     }
 
-    /// @dev Tie-breakers, in order: lower score, lower reward, earlier submission, then keeper address.
+    /// @dev Tie-breakers, in order: lower score, lower reward, earlier submission, keeper address,
+    ///      then proposal id. The last two make the ordering total even for one keeper submitting in
+    ///      the same block, so the winner never depends on array iteration order.
     function _isBetter(Proposal storage candidate, Proposal storage incumbent) private view returns (bool) {
         if (candidate.score != incumbent.score) return candidate.score < incumbent.score;
         if (candidate.requestedReward != incumbent.requestedReward) {
             return candidate.requestedReward < incumbent.requestedReward;
         }
         if (candidate.submittedAt != incumbent.submittedAt) return candidate.submittedAt < incumbent.submittedAt;
-        return candidate.keeper < incumbent.keeper;
+        if (candidate.keeper != incumbent.keeper) return candidate.keeper < incumbent.keeper;
+        return candidate.proposalId < incumbent.proposalId;
     }
 
     function _lockBond(address keeper) private returns (bool) {
@@ -637,21 +650,84 @@ contract RebalanceCoordinator {
         int24 tickUpper,
         uint256 requestedReward
     ) private pure returns (uint256 widthPenalty, uint256 centerPenalty, uint256 rewardPenalty, uint256 score) {
-        int256 width = int256(tickUpper) - int256(tickLower);
-        int256 widthDelta = width - int256(uint256(mandate.targetWidth));
-        if (widthDelta < 0) widthDelta = -widthDelta;
-        widthPenalty = (uint256(widthDelta) * SCORE_SCALE) / uint256(mandate.maxWidth);
+        widthPenalty = _widthPenalty(mandate, tickLower, tickUpper);
+        centerPenalty = _centerPenalty(mandate, referenceTick, tickLower, tickUpper);
+        rewardPenalty = _rewardPenalty(requestedReward, mandate.maxKeeperReward);
+        score = _weightedScore(widthPenalty, centerPenalty, rewardPenalty, mandate);
+    }
 
-        int256 center = (int256(tickLower) + int256(tickUpper)) / 2;
-        int256 deviation = center - int256(referenceTick);
+    /// @dev |proposedWidth − targetWidth| * SCORE_SCALE / maxWidth, in [0, SCORE_SCALE].
+    function _widthPenalty(IMandateRegistry.Mandate memory mandate, int24 tickLower, int24 tickUpper)
+        private
+        pure
+        returns (uint256)
+    {
+        int256 delta = (int256(tickUpper) - int256(tickLower)) - int256(uint256(mandate.targetWidth));
+        if (delta < 0) delta = -delta;
+        // |width − target| ≤ maxWidth ≤ 1.8e6 ticks, so the product is far below 2^256.
+        return (uint256(delta) * SCORE_SCALE) / uint256(mandate.maxWidth);
+    }
+
+    /// @dev |proposedCentre − referenceTick| * SCORE_SCALE / maxCenterDeviation, in [0, SCORE_SCALE].
+    function _centerPenalty(
+        IMandateRegistry.Mandate memory mandate,
+        int24 referenceTick,
+        int24 tickLower,
+        int24 tickUpper
+    ) private pure returns (uint256) {
+        if (mandate.maxCenterDeviation == 0) return 0;
+        int256 deviation = (int256(tickLower) + int256(tickUpper)) / 2 - int256(referenceTick);
         if (deviation < 0) deviation = -deviation;
-        centerPenalty = mandate.maxCenterDeviation == 0
-            ? 0
-            : (uint256(deviation) * SCORE_SCALE) / uint256(mandate.maxCenterDeviation);
+        // deviation ≤ maxCenterDeviation ≤ 5e5, so the product is far below 2^256.
+        return (uint256(deviation) * SCORE_SCALE) / uint256(mandate.maxCenterDeviation);
+    }
 
-        rewardPenalty = mandate.maxKeeperReward == 0 ? 0 : (requestedReward * SCORE_SCALE) / mandate.maxKeeperReward;
+    /// @dev requestedReward * SCORE_SCALE / maxKeeperReward, in [0, SCORE_SCALE].
+    function _rewardPenalty(uint256 requestedReward, uint256 maxKeeperReward) private pure returns (uint256) {
+        return maxKeeperReward == 0 ? 0 : FullMath.mulDiv(requestedReward, SCORE_SCALE, maxKeeperReward);
+    }
 
-        score = widthPenalty * WIDTH_WEIGHT + centerPenalty * CENTER_WEIGHT + rewardPenalty * REWARD_WEIGHT;
+    function _weightedScore(
+        uint256 widthPenalty,
+        uint256 centerPenalty,
+        uint256 rewardPenalty,
+        IMandateRegistry.Mandate memory mandate
+    ) private pure returns (uint256) {
+        return computeScore(
+            widthPenalty, centerPenalty, rewardPenalty, mandate.widthWeight, mandate.centerWeight, mandate.rewardWeight
+        );
+    }
+
+    /// @notice Weighted integer score of normalised penalty components. Lower is better.
+    /// @dev Pure and caller-independent: the same components and weights always yield the same
+    ///      score. Penalties are bounded to SCORE_SCALE and weights to MAX_WEIGHT with a fixed sum,
+    ///      so the score is bounded by SCORE_SCALE and the arithmetic cannot overflow.
+    function computeScore(
+        uint256 widthPenalty,
+        uint256 centerPenalty,
+        uint256 rewardPenalty,
+        uint32 widthWeight,
+        uint32 centerWeight,
+        uint32 rewardWeight
+    ) public pure returns (uint256) {
+        _validateWeights(widthWeight, centerWeight, rewardWeight);
+        if (widthPenalty > SCORE_SCALE || centerPenalty > SCORE_SCALE || rewardPenalty > SCORE_SCALE) {
+            revert InvalidScoreComponent();
+        }
+
+        // Every penalty is at most 1e18 and every weight at most 8e5, so each product is at most
+        // 8e23 and the sum at most 2.4e24: checked arithmetic cannot overflow here.
+        uint256 weighted = widthPenalty * widthWeight + centerPenalty * centerWeight + rewardPenalty * rewardWeight;
+        return weighted / WEIGHT_SCALE;
+    }
+
+    function _validateWeights(uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight) private pure {
+        if (widthWeight > MAX_WEIGHT || centerWeight > MAX_WEIGHT || rewardWeight > MAX_WEIGHT) {
+            revert InvalidScoringWeights();
+        }
+        if (uint256(widthWeight) + centerWeight + rewardWeight != uint256(WEIGHT_SCALE)) {
+            revert InvalidScoringWeights();
+        }
     }
 
     function _triggerMet(IPositionVault vault, uint24 buffer, int24 currentTick) private view returns (bool) {

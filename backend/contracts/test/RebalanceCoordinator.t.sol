@@ -131,7 +131,10 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
             maxAmount1: uint128(DEPOSIT),
             maxKeeperReward: 1e18,
             cooldownSeconds: 300,
-            proposalWindowSeconds: 600
+            proposalWindowSeconds: 600,
+            widthWeight: 250_000,
+            centerWeight: 250_000,
+            rewardWeight: 500_000
         });
     }
 
@@ -478,18 +481,80 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         assertEq(exactBreakdown.centerPenalty, 0, "exact center");
         assertEq(exactBreakdown.rewardPenalty, 0, "no reward");
         assertEq(exactBreakdown.score, 0, "best score");
-        assertEq(exactBreakdown.widthWeight, 1);
-        assertEq(exactBreakdown.centerWeight, 1);
-        assertEq(exactBreakdown.rewardWeight, 2);
+        assertEq(exactBreakdown.widthWeight, 250_000, "width weight");
+        assertEq(exactBreakdown.centerWeight, 250_000, "centre weight");
+        assertEq(exactBreakdown.rewardWeight, 500_000, "reward weight");
+        assertEq(exactBreakdown.weightScale, 1e6, "weights are ppm");
 
         RebalanceCoordinator.ScoreBreakdown memory offsetBreakdown = market.getScoreBreakdown(roundId, offset);
         assertEq(offsetBreakdown.widthPenalty, (120 * 1e18) / 2400, "width penalty");
         assertEq(offsetBreakdown.centerPenalty, 0, "offset centered at zero");
-        assertEq(offsetBreakdown.score, offsetBreakdown.widthPenalty, "width-only score");
+        assertEq(offsetBreakdown.score, 12_500_000_000_000_000, "width penalty at 25%");
 
         RebalanceCoordinator.ScoreBreakdown memory rewardBreakdown = market.getScoreBreakdown(roundId, reward);
         assertEq(rewardBreakdown.rewardPenalty, 1e18, "full reward penalty");
-        assertEq(rewardBreakdown.score, 2e18, "reward weighted twice");
+        assertEq(rewardBreakdown.score, 5e17, "reward penalty at 50%");
+    }
+
+    function test_ScoreUsesMandateWeights() public {
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.widthWeight = 0;
+        params.centerWeight = 200_000;
+        params.rewardWeight = 800_000;
+        (, bytes32 weightedMandate) = _setupManagedVault("weighted", params, 600, 1800);
+
+        vm.prank(keeper1);
+        uint256 roundId = market.openRound(weightedMandate, 0);
+
+        (uint256 id, bool ok) = _propose(roundId, keeper1, -600, 600, 1e18);
+        assertTrue(ok, "accepted");
+
+        RebalanceCoordinator.ScoreBreakdown memory breakdown = market.getScoreBreakdown(roundId, id);
+        assertEq(breakdown.widthPenalty, 0, "exact width");
+        assertEq(breakdown.centerPenalty, 0, "exact centre");
+        assertEq(breakdown.rewardPenalty, 1e18, "max reward");
+        assertEq(breakdown.widthWeight, 0, "width ignored by LP");
+        assertEq(breakdown.centerWeight, 200_000, "centre weight");
+        assertEq(breakdown.rewardWeight, 800_000, "reward weight");
+        assertEq(breakdown.score, 8e17, "reward applied at 80%");
+    }
+
+    function test_ComputeScoreValidatesWeightsAndComponents() public {
+        assertEq(market.computeScore(0, 0, 0, 250_000, 250_000, 500_000), 0, "zero score");
+        assertEq(market.computeScore(1e18, 0, 0, 250_000, 250_000, 500_000), 2.5e17, "width at 25%");
+        assertEq(market.computeScore(0, 1e18, 0, 250_000, 250_000, 500_000), 2.5e17, "centre at 25%");
+        assertEq(market.computeScore(0, 0, 1e18, 250_000, 250_000, 500_000), 5e17, "reward at 50%");
+
+        // Weights must sum to exactly 1e6.
+        vm.expectRevert(RebalanceCoordinator.InvalidScoringWeights.selector);
+        market.computeScore(0, 0, 0, 500_000, 500_000, 500_000);
+
+        // No single weight may exceed 80% even when the sum is correct.
+        vm.expectRevert(RebalanceCoordinator.InvalidScoringWeights.selector);
+        market.computeScore(0, 0, 0, 800_001, 199_999, 0);
+
+        // Penalties are normalised to 1e18 and cannot exceed it.
+        vm.expectRevert(RebalanceCoordinator.InvalidScoreComponent.selector);
+        market.computeScore(1e18 + 1, 0, 0, 250_000, 250_000, 500_000);
+    }
+
+    function test_ScoreSnapshotIsImmutableAfterMandateUpdate() public {
+        uint256 roundId = _openRound();
+        (uint256 id,) = _propose(roundId, keeper1, -540, 540, 2e17);
+
+        RebalanceCoordinator.ScoreBreakdown memory before = market.getScoreBreakdown(roundId, id);
+
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        params.widthWeight = 0;
+        params.centerWeight = 300_000;
+        params.rewardWeight = 700_000;
+        vm.prank(lp);
+        mandateRegistry.updateMandate(activeMandate, params);
+
+        RebalanceCoordinator.ScoreBreakdown memory afterUpdate = market.getScoreBreakdown(roundId, id);
+        assertEq(afterUpdate.score, before.score, "score is fixed at submission");
+        assertEq(afterUpdate.widthWeight, 250_000, "weights captured from the mandate");
+        assertEq(afterUpdate.widthPenalty, before.widthPenalty, "component unchanged");
     }
 
     function test_ScoreIsDeterministicAcrossCallers() public {
@@ -534,7 +599,8 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
 
     function test_FinalizeTieBreaksOnReward() public {
         uint256 roundId = _openRound();
-        // Width delta 120 costs 5e16; an exact-width proposal costs 2 * reward, so reward 2.5e16 ties.
+        // Width delta 120 costs 5e16 * 25% = 1.25e16; an exact-width proposal pays reward * 50%, so
+        // a 2.5e16 reward also scores 1.25e16.
         (uint256 cheaper,) = _propose(roundId, keeper2, -540, 540, 0);
         (uint256 equalScore,) = _propose(roundId, keeper1, -600, 600, 25_000_000_000_000_000);
         assertEq(market.getProposal(roundId, cheaper).score, market.getProposal(roundId, equalScore).score);
@@ -565,6 +631,16 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         _closeProposalWindow(roundId);
         uint256 selected = market.finalizeRound(roundId);
         assertEq(selected, second, "lower address wins the final tie");
+    }
+
+    function test_FinalizeTieBreaksOnProposalIdForSameKeeper() public {
+        uint256 roundId = _openRound();
+        (uint256 first,) = _propose(roundId, keeper1, -600, 600, 0);
+        (uint256 second,) = _propose(roundId, keeper1, -600, 600, 0);
+        assertEq(market.getProposal(roundId, first).submittedAt, market.getProposal(roundId, second).submittedAt);
+
+        _closeProposalWindow(roundId);
+        assertEq(market.finalizeRound(roundId), first, "earlier proposal id wins the total order");
     }
 
     function test_FinalizeExpiresWhenNothingEligible() public {

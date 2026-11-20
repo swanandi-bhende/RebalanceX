@@ -40,6 +40,9 @@ contract MandateRegistry is IMandateRegistry {
     uint256 private constant MAX_WIDTH = uint256(int256(TickMath.MAX_TICK) - int256(TickMath.MIN_TICK));
     uint256 private constant MAX_DEVIATION = 500_000;
     uint16 private constant MAX_SLIPPAGE_BPS = 10_000;
+    /// @dev Must match RebalanceCoordinator.WEIGHT_SCALE / MAX_WEIGHT; the coordinator revalidates.
+    uint32 private constant WEIGHT_SCALE = 1_000_000;
+    uint32 private constant MAX_WEIGHT = 800_000;
 
     IPositionVaultFactory public immutable FACTORY;
 
@@ -237,6 +240,12 @@ contract MandateRegistry is IMandateRegistry {
         if (params.maxSlippageBps > MAX_SLIPPAGE_BPS) revert InvalidMandate();
         if (params.maxAmount0 == 0 && params.maxAmount1 == 0) revert InvalidMandate();
         if (params.proposalWindowSeconds == 0) revert InvalidMandate();
+        if (params.widthWeight > MAX_WEIGHT || params.centerWeight > MAX_WEIGHT || params.rewardWeight > MAX_WEIGHT) {
+            revert InvalidMandate();
+        }
+        if (uint256(params.widthWeight) + params.centerWeight + params.rewardWeight != WEIGHT_SCALE) {
+            revert InvalidMandate();
+        }
     }
 
     function _rangeAllowed(Mandate storage mandate, int24 referenceTick, int24 tickLower, int24 tickUpper)
@@ -275,6 +284,9 @@ contract MandateRegistry is IMandateRegistry {
         mandate.maxKeeperReward = params.maxKeeperReward;
         mandate.cooldownSeconds = params.cooldownSeconds;
         mandate.proposalWindowSeconds = params.proposalWindowSeconds;
+        mandate.widthWeight = params.widthWeight;
+        mandate.centerWeight = params.centerWeight;
+        mandate.rewardWeight = params.rewardWeight;
     }
 
     function _isSameParams(Mandate storage mandate, MandateParams calldata params) private view returns (bool) {
@@ -285,6 +297,8 @@ contract MandateRegistry is IMandateRegistry {
             && mandate.maxSlippageBps == params.maxSlippageBps && mandate.maxAmount0 == params.maxAmount0
             && mandate.maxAmount1 == params.maxAmount1 && mandate.maxKeeperReward == params.maxKeeperReward
             && mandate.cooldownSeconds == params.cooldownSeconds
-            && mandate.proposalWindowSeconds == params.proposalWindowSeconds;
+            && mandate.proposalWindowSeconds == params.proposalWindowSeconds
+            && mandate.widthWeight == params.widthWeight && mandate.centerWeight == params.centerWeight
+            && mandate.rewardWeight == params.rewardWeight;
     }
 }

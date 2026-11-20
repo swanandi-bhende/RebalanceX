@@ -62,7 +62,7 @@ RebalanceX/
 │   ├── api/src/{config,index}.ts # health probe only
 │   ├── indexer/src/index.ts      # chain-reachability bootstrap
 │   └── tsconfig.base.json
-├── docs/  (PRD, architecture, hook/vault/mandate/keeper/coordinator design, deployment, testing)
+├── docs/  (PRD, architecture, hook/vault/mandate/keeper/coordinator design, scoring, deployment, testing)
 ├── assets/ (agent.txt, diagrams/, screenshots/, demo/)
 ├── .env            # single local config, gitignored
 ├── .env.example    # documented variable list
@@ -170,7 +170,8 @@ Hookathon rules; local Anvil remains the primary demo environment.
    slashing. Details: [keeper-design.md](keeper-design.md).
    `RebalanceCoordinator` owns the round state machine (OPEN → SELECTED → EXECUTED, plus EXPIRED,
    CANCELLED, FAILED), hard-filters proposals, scores them with fixed integer weights, and is the only
-   caller of a vault's `executeRebalance`. Details: [coordinator-design.md](coordinator-design.md).
+   caller of a vault's `executeRebalance`. Details: [coordinator-design.md](coordinator-design.md); the
+   score formula and its bounds: [scoring.md](scoring.md).
 4. **Hook authorization is delegated, not stored.** The hook is stateless: it verifies the
    PoolManager caller and the PositionManager sender, then asks `IRebalanceXAuthorization` whether
    this exact operation (vault, pool, execution id, ticks, delta) is authorized. Mandate rules and

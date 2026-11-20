@@ -74,23 +74,28 @@ Rejected proposals still count toward the per-round cap, which bounds gas and st
 
 ## 4. Score
 
-Lower is better. All components are integers scaled by `1e18`:
+Lower is better. Each penalty is an integer scaled by `1e18`; the weights are LP mandate parameters in
+parts per million and must sum to exactly `1_000_000`, with no single weight above `800_000` (80 %).
 
 ```
 widthPenalty  = |proposedWidth − targetWidth| * 1e18 / maxWidth
 centerPenalty = |proposedCenter − referenceTick| * 1e18 / maxCenterDeviation
 rewardPenalty = requestedReward * 1e18 / maxKeeperReward
 
-score = widthPenalty * 1 + centerPenalty * 1 + rewardPenalty * 2
+score = (widthPenalty * widthWeight + centerPenalty * centerWeight + rewardPenalty * rewardWeight) / 1e6
 ```
 
-Weight constants `WIDTH_WEIGHT = 1`, `CENTER_WEIGHT = 1`, `REWARD_WEIGHT = 2` are fixed in the
-contract; the maximum possible score is `4e18`. When `maxCenterDeviation` or `maxKeeperReward` is
-zero, the corresponding penalty is zero (a zero reward cap only admits zero-reward proposals).
-`getScoreBreakdown` returns each component, each weight and the total.
+Each penalty is bounded by `1e18`, so the score is bounded by `1e18`. The weights are validated when
+the mandate is created or updated and again in `computeScore`, a public pure function the tests and
+offchain callers use to reproduce a score. When `maxCenterDeviation` or `maxKeeperReward` is zero,
+the corresponding penalty is zero (a zero reward cap only admits zero-reward proposals). The weights
+in force at submission are copied into the proposal, so `getScoreBreakdown` stays reproducible after a
+mandate update.
+
+Full formula, constants and a worked example: [scoring.md](scoring.md).
 
 **Tie-breakers**, applied in order: lower score → lower requested reward → earlier submission →
-lower keeper address.
+lower keeper address → lower proposal id (a total order, so iteration order never decides).
 
 ## 5. Execution
 

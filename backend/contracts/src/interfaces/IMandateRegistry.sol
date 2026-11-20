@@ -27,6 +27,11 @@ interface IMandateRegistry {
         uint256 maxKeeperReward;
         uint32 cooldownSeconds;
         uint32 proposalWindowSeconds;
+        /// @dev Score weights in parts per million. They must sum to 1_000_000 and none may exceed
+        ///      800_000, so no single term can dominate the deterministic score.
+        uint32 widthWeight;
+        uint32 centerWeight;
+        uint32 rewardWeight;
     }
 
     struct Mandate {
@@ -48,6 +53,9 @@ interface IMandateRegistry {
         uint256 maxKeeperReward;
         uint32 cooldownSeconds;
         uint32 proposalWindowSeconds;
+        uint32 widthWeight;
+        uint32 centerWeight;
+        uint32 rewardWeight;
         uint32 version;
         MandateStatus status;
         uint64 createdAt;

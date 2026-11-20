@@ -39,7 +39,10 @@ contract MandateRegistryTest is RebalanceXVaultHarness {
             maxAmount1: uint128(DEPOSIT),
             maxKeeperReward: 1e18,
             cooldownSeconds: 300,
-            proposalWindowSeconds: 600
+            proposalWindowSeconds: 600,
+            widthWeight: 250_000,
+            centerWeight: 250_000,
+            rewardWeight: 500_000
         });
     }
 
@@ -164,6 +167,20 @@ contract MandateRegistryTest is RebalanceXVaultHarness {
         params = _defaultParams();
         params.maxWidth = 1_800_000;
         _expectInvalidParams("width-overflow", params);
+    }
+
+    function test_CreateMandateRejectsInvalidWeights() public {
+        IMandateRegistry.MandateParams memory params = _defaultParams();
+        // Weights must sum to exactly 1e6.
+        params.widthWeight = 400_000;
+        _expectInvalidParams("weight-sum", params);
+
+        // A single weight above 80% is rejected even when the sum is correct.
+        params = _defaultParams();
+        params.widthWeight = 100_000;
+        params.centerWeight = 0;
+        params.rewardWeight = 900_000;
+        _expectInvalidParams("weight-max", params);
     }
 
     function test_CreateMandateRejectsOtherInvalidParams() public {

@@ -40,6 +40,7 @@ non-owner, an unregistered vault, or a vault id mismatch all revert.
 | `requireTickContainment` | when true, the live tick must sit inside a proposed range at submission and execution |
 | `cooldownSeconds` | minimum gap between recorded executions |
 | `proposalWindowSeconds` | how long a round accepts proposals |
+| `widthWeight`, `centerWeight`, `rewardWeight` | score weights in parts per million; must sum to 1 000 000 and each is capped at 800 000 |
 | `version` | starts at 1, increments on every material update |
 | `status` | `Active` / `Paused` / `Closed` |
 | `createdAt`, `updatedAt`, `lastExecutedAt` | timestamps for the indexer and cooldown |
