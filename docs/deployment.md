@@ -130,7 +130,11 @@ Fallbacks: Unichain Sepolia (1301) and Ethereum Sepolia (11155111), both officia
 
 1. Deploy `RebalanceXHook` with `HookMiner`-mined address (flags `1 << 11 | 1 << 9`), verify
    `getHookPermissions()` matches the mined bits.
-2. Deploy registries, vault implementation/factory, coordinator, reward escrow.
+2. Deploy registries, the vault factory and the reward escrow, then the coordinator with
+   `(mandateRegistry, keeperRegistry, rewardEscrow, poolManager)` — the escrow address is a constructor
+   argument, so it must exist first. The escrow takes the reward token and the mandate registry.
+   The coordinator and escrow are linked against `ScoringLib` and `LiquidityMathLib`, which the
+   deployment artefact records; deploy those libraries first or let the toolchain link them.
 3. Initialize the pool with the hook in its `PoolKey` (a hook cannot be attached later).
 4. Seed test tokens and liquidity.
 5. Record every address, chain id, deployer and transaction hash in `.env` and the README.

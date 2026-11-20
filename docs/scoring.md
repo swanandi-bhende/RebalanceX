@@ -41,10 +41,16 @@ score = (widthPenalty * widthWeight
 | maximum score | `1e18` | `sum(penalty * weight) / WEIGHT_SCALE` with weights summing to `1e6` | implied by the two bounds above |
 
 Because each penalty is normalised into `[0, 1e18]` and the weights sum to `1e6`, the score is always
-in `[0, 1e18]`. Every multiplication is done with `FullMath.mulDiv` (512-bit intermediate, reverts
-rather than wrapping), and `computeScore` rejects a component above `SCORE_SCALE`, so no input can
-overflow. Penalties truncate toward zero, so a sub-`1e-18` relative difference is the only rounding
-effect and it is identical for every caller.
+in `[0, 1e18]`. Width and centre penalties multiply two operands bounded by the mandate validation
+(≤ `1.8e6` ticks and ≤ `5e5` ticks against `1e18`), so plain checked arithmetic cannot overflow; the
+reward penalty uses `FullMath.mulDiv` (512-bit intermediate) because `maxKeeperReward` is an unbounded
+`uint256`. `computeScore` also rejects a component above `SCORE_SCALE`, so no input can overflow.
+Penalties truncate toward zero, so a sub-`1e-18` relative difference is the only rounding effect and it
+is identical for every caller.
+
+The arithmetic lives in [ScoringLib](../backend/contracts/src/libraries/ScoringLib.sol), a linked pure
+library; `RebalanceCoordinator.computeScore` is a thin wrapper so tests and offchain callers keep one
+entry point.
 
 ## 3. Weights are LP parameters, validated twice
 
@@ -56,8 +62,8 @@ Validation rules, enforced at both layers:
 
 | Rule | `MandateRegistry` | `RebalanceCoordinator` |
 | --- | --- | --- |
-| each weight ≤ `MAX_WEIGHT` | `_validateParams` → `InvalidMandate` | `_validateWeights` → `InvalidScoringWeights` |
-| sum == `WEIGHT_SCALE` | `_validateParams` → `InvalidMandate` | `_validateWeights` → `InvalidScoringWeights` |
+| each weight ≤ `MAX_WEIGHT` | `_validateParams` → `InvalidMandate` | `computeScore` → `InvalidScoringWeights` |
+| sum == `WEIGHT_SCALE` | `_validateParams` → `InvalidMandate` | `computeScore` → `InvalidScoringWeights` |
 | each penalty ≤ `SCORE_SCALE` | n/a | `computeScore` → `InvalidScoreComponent` |
 
 The registry rejects bad weights when a mandate is created or updated, so a round can never be scored

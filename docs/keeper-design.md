@@ -73,7 +73,7 @@ except the penalty path, and none can edit a keeper's counters.
 ## 5. Out of scope
 
 - Proposal submission, scoring and selection (`RebalanceCoordinator`).
-- Reward escrow and payout mechanics.
+- Reward escrow and payout mechanics (`RewardEscrow`; see [escrow-design.md](escrow-design.md)).
 - Slashing for anything other than an objective expiry; there is deliberately no strategy-quality
   judgement onchain.
 - Multiple collateral assets or per-mandate bonds. One registry, one stake token, and one bond per

@@ -97,4 +97,4 @@ the coordinator can evaluate any number of proposals in a round.
 - Enforcing `maxTickDrift`, `maxAmount0/1`, `maxSlippageBps`, `maxKeeperReward` at execution: the
   values are stored here and must be rechecked by the coordinator in the executing transaction, next
   to the vault call.
-- Reward escrow accounting.
+- Reward escrow accounting — that belongs to `RewardEscrow` (see [escrow-design.md](escrow-design.md)).

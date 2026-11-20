@@ -160,7 +160,7 @@ Hookathon rules; local Anvil remains the primary demo environment.
    context that the factory hands to the hook, so only the legs the vault is actually submitting are
    ever authorized. Details: [vault-design.md](vault-design.md).
 3. **Contract modules:** `PositionVaultFactory`, `PositionVault`, `MandateRegistry`,
-   `KeeperRegistry`, `RebalanceCoordinator`, `RebalanceXHook`, reward escrow. Kept as separate
+   `KeeperRegistry`, `RebalanceCoordinator`, `RewardEscrow`, `RebalanceXHook`. Kept as separate
    files under `src/` with explicit responsibilities; no inheritance cleverness until tests demand it.
    `MandateRegistry` is the LP rulebook: one mandate per vault, version bumped on every material
    update, and views (`isRangeAllowed`, `isVersionCurrent`, `canOpenRound`, `isCooldownActive`) that
@@ -172,6 +172,12 @@ Hookathon rules; local Anvil remains the primary demo environment.
    CANCELLED, FAILED), hard-filters proposals, scores them with fixed integer weights, and is the only
    caller of a vault's `executeRebalance`. Details: [coordinator-design.md](coordinator-design.md); the
    score formula and its bounds: [scoring.md](scoring.md).
+   `RewardEscrow` custodies one reward token per deployment with a balance per mandate: the LP funds it
+   to the mandate's reward cap before a round opens, the coordinator pays the selected keeper once per
+   round after a successful execution, and the LP reclaims the remainder after closing the mandate.
+   Failed, expired and cancelled rounds pay nothing. Details: [escrow-design.md](escrow-design.md).
+   The scoring and liquidity math live in linked libraries (`ScoringLib`, `LiquidityMathLib`) so the
+   coordinator stays within the EIP-170 size limit (23,425 bytes, 1,151 bytes of headroom).
 4. **Hook authorization is delegated, not stored.** The hook is stateless: it verifies the
    PoolManager caller and the PositionManager sender, then asks `IRebalanceXAuthorization` whether
    this exact operation (vault, pool, execution id, ticks, delta) is authorized. Mandate rules and
@@ -207,7 +213,7 @@ Hookathon rules; local Anvil remains the primary demo environment.
 
 ## 8. Next phases
 
-1. **Contracts:** reward escrow remains. Done: hook with a mined `0xA00` address,
+1. **Contracts:** done — hook with a mined `0xA00` address,
    `PositionVaultFactory` + `PositionVault`, `MandateRegistry`, `KeeperRegistry`, and
    `RebalanceCoordinator` with deterministic scoring and a full round state machine, all tested
    through a real local PoolManager/PositionManager (mint → propose → select → rebalance → exit).

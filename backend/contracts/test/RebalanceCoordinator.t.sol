@@ -15,6 +15,8 @@ import {PositionVault} from "../src/PositionVault.sol";
 import {MandateRegistry} from "../src/MandateRegistry.sol";
 import {KeeperRegistry} from "../src/KeeperRegistry.sol";
 import {RebalanceCoordinator} from "../src/RebalanceCoordinator.sol";
+import {RewardEscrow} from "../src/RewardEscrow.sol";
+import {ScoringLib} from "../src/libraries/ScoringLib.sol";
 import {IMandateRegistry} from "../src/interfaces/IMandateRegistry.sol";
 import {IKeeperRegistry} from "../src/interfaces/IKeeperRegistry.sol";
 import {IPositionVault} from "../src/interfaces/IPositionVault.sol";
@@ -73,10 +75,14 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
     bytes32 constant REASON_CONTAINMENT = keccak256("TICK_CONTAINMENT");
 
     event ProposalSelected(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper, uint256 score);
+    event KeeperRewardPaid(address indexed keeper, bytes32 indexed mandateId, uint256 amount);
+    event RewardEscrowRefunded(bytes32 indexed mandateId, address indexed lp, uint256 amount);
 
     MockERC20 stakeToken;
+    MockERC20 rewardToken;
     MandateRegistry mandateRegistry;
     KeeperRegistry keeperRegistry;
+    RewardEscrow escrow;
     RebalanceCoordinator market;
     PriceMover mover;
 
@@ -91,10 +97,15 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         super.setUp();
 
         stakeToken = new MockERC20("Stake Token", "STK", 18);
+        rewardToken = new MockERC20("Reward Token", "RWD", 18);
         keeperRegistry = new KeeperRegistry(address(stakeToken), MIN_STAKE, 1 days, 1_000, address(this));
         mandateRegistry = new MandateRegistry(address(factory));
-        market = new RebalanceCoordinator(address(mandateRegistry), address(keeperRegistry), address(manager));
+        escrow = new RewardEscrow(address(rewardToken), address(mandateRegistry));
+        market = new RebalanceCoordinator(
+            address(mandateRegistry), address(keeperRegistry), address(escrow), address(manager)
+        );
         keeperRegistry.setOperator(address(market), true);
+        rewardToken.mint(lp, 100e18);
         mover = new PriceMover(IPoolManager(address(manager)));
 
         token0.mint(address(mover), 1e21);
@@ -138,8 +149,9 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         });
     }
 
-    /// @dev New vault (coordinator = this coordinator) with an open position and its mandate.
-    function _setupManagedVault(
+    /// @dev New vault (coordinator = this coordinator) with an open position and its mandate, but no
+    ///      reward escrow funding.
+    function _createManagedVault(
         string memory seed,
         IMandateRegistry.MandateParams memory params,
         int24 tickLower,
@@ -154,6 +166,23 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         created.initializePosition(tickLower, tickUpper, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
         mandateId = mandateRegistry.createMandate(address(created), params);
         vm.stopPrank();
+    }
+
+    /// @dev Managed vault whose escrow is funded for the mandate's full reward cap, ready for orders.
+    function _setupManagedVault(
+        string memory seed,
+        IMandateRegistry.MandateParams memory params,
+        int24 tickLower,
+        int24 tickUpper
+    ) internal returns (PositionVault created, bytes32 mandateId) {
+        (created, mandateId) = _createManagedVault(seed, params, tickLower, tickUpper);
+
+        if (params.maxKeeperReward != 0) {
+            vm.startPrank(lp);
+            rewardToken.approve(address(escrow), type(uint256).max);
+            escrow.deposit(mandateId, params.maxKeeperReward);
+            vm.stopPrank();
+        }
     }
 
     function _openRound() internal returns (uint256 roundId) {
@@ -526,15 +555,15 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         assertEq(market.computeScore(0, 0, 1e18, 250_000, 250_000, 500_000), 5e17, "reward at 50%");
 
         // Weights must sum to exactly 1e6.
-        vm.expectRevert(RebalanceCoordinator.InvalidScoringWeights.selector);
+        vm.expectRevert(ScoringLib.InvalidScoringWeights.selector);
         market.computeScore(0, 0, 0, 500_000, 500_000, 500_000);
 
         // No single weight may exceed 80% even when the sum is correct.
-        vm.expectRevert(RebalanceCoordinator.InvalidScoringWeights.selector);
+        vm.expectRevert(ScoringLib.InvalidScoringWeights.selector);
         market.computeScore(0, 0, 0, 800_001, 199_999, 0);
 
         // Penalties are normalised to 1e18 and cannot exceed it.
-        vm.expectRevert(RebalanceCoordinator.InvalidScoreComponent.selector);
+        vm.expectRevert(ScoringLib.InvalidScoreComponent.selector);
         market.computeScore(1e18 + 1, 0, 0, 250_000, 250_000, 500_000);
     }
 
@@ -717,6 +746,9 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         assertEq(uint256(keeper.successfulExecutions), 1, "execution counted");
         assertEq(keeper.totalRewardsEarned, 5e17, "reward recorded");
         assertTrue(mandateRegistry.isCooldownActive(activeMandate), "cooldown started");
+
+        assertEq(rewardToken.balanceOf(keeper1), 5e17, "keeper paid from escrow");
+        assertEq(escrow.escrowOf(activeMandate), 5e17, "unused escrow stays with the LP");
     }
 
     function test_ExecuteOnlyBySelectedKeeper() public {
@@ -777,13 +809,15 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
     }
 
     function test_ExecuteRecordsFailureWithoutMovingFunds() public {
+        market.setSelectionBond(1e18);
+
         IMandateRegistry.MandateParams memory params = _defaultParams();
         params.maxAmount0 = 1; // mint of the new range will exceed this cap
         (PositionVault tightVault, bytes32 tightMandate) = _setupManagedVault("tight", params, 600, 1800);
 
         vm.prank(keeper1);
         uint256 roundId = market.openRound(tightMandate, 0);
-        (uint256 proposalId,) = _propose(roundId, keeper1, -600, 600, 0);
+        (uint256 proposalId,) = _propose(roundId, keeper1, -600, 600, 5e17);
         _closeProposalWindow(roundId);
         market.finalizeRound(roundId);
 
@@ -798,6 +832,13 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         );
         assertEq(tightVault.positionTokenId(), tokenIdBefore, "position unchanged");
         assertEq(uint256(keeperRegistry.getKeeper(keeper1).successfulExecutions), 0, "no credit");
+
+        // Requirement: a reverted execution pays nothing and is not slashed.
+        assertEq(rewardToken.balanceOf(keeper1), 0, "no reward on failure");
+        assertEq(escrow.escrowOf(tightMandate), 1e18, "escrow untouched");
+        assertEq(market.totalRewardsPaid(), 0, "nothing paid");
+        assertEq(keeperRegistry.getKeeper(keeper1).lockedStake, 0, "bond released");
+        assertEq(keeperRegistry.getKeeper(keeper1).availableStake, MIN_STAKE, "no penalty for a revert");
     }
 
     function test_ExpireSelectedProposalPenalisesKeeper() public {
@@ -821,6 +862,10 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         assertEq(keeper.lockedStake, 0, "nothing left locked");
         assertEq(keeper.availableStake, MIN_STAKE - 0.1e18, "penalty applied");
         assertEq(stakeToken.balanceOf(address(this)), 0.1e18, "penalty recipient");
+
+        // Expiry is a missed-commitment penalty only: no reward leaves the escrow.
+        assertEq(escrow.escrowOf(activeMandate), 1e18, "escrow intact");
+        assertEq(rewardToken.balanceOf(keeper1), 0, "expired keeper earns nothing");
     }
 
     function test_ExpireBeforeDeadlineReverts() public {
@@ -866,6 +911,124 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         vm.prank(keeper1);
         vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.InvalidRoundState.selector, roundId));
         market.submitProposal(roundId, _proposalData(-600, 600, 0));
+    }
+
+    // ------------------------------------------------------------------ reward escrow
+
+    function test_ExecutePaysKeeperFromEscrow() public {
+        (uint256 roundId,) = _selectedRound();
+
+        vm.expectEmit(true, true, false, true);
+        emit KeeperRewardPaid(keeper1, activeMandate, 5e17);
+
+        vm.prank(keeper1);
+        market.executeProposal(roundId);
+
+        assertEq(rewardToken.balanceOf(keeper1), 5e17, "keeper paid");
+        assertEq(rewardToken.balanceOf(address(escrow)), 5e17, "escrow debited");
+        assertEq(escrow.escrowOf(activeMandate), 5e17, "mandate escrow balance");
+        assertEq(escrow.totalRewardsPaid(), 5e17, "escrow total rewards");
+        assertEq(market.totalRewardsPaid(), 5e17, "coordinator total rewards");
+        assertEq(keeperRegistry.getKeeper(keeper1).totalRewardsEarned, 5e17, "keeper total rewards");
+
+        RewardEscrow.Account memory account = escrow.accountOf(activeMandate);
+        assertEq(account.totalDeposited, 1e18, "LP funded the cap");
+        assertEq(account.totalPaid, 5e17, "paid once");
+        assertEq(account.totalRefunded, 0, "nothing refunded yet");
+    }
+
+    function test_OpenRoundRequiresFundedEscrow() public {
+        (, bytes32 unfunded) = _createManagedVault("unfunded", _defaultParams(), 600, 1800);
+        assertEq(escrow.escrowOf(unfunded), 0, "no funding");
+
+        vm.prank(keeper1);
+        vm.expectRevert(RebalanceCoordinator.RewardEscrowUnderfunded.selector);
+        market.openRound(unfunded, 0);
+
+        // Funding less than the mandate cap is still not enough.
+        vm.startPrank(lp);
+        rewardToken.approve(address(escrow), type(uint256).max);
+        escrow.deposit(unfunded, 5e17);
+        vm.stopPrank();
+
+        vm.prank(keeper1);
+        vm.expectRevert(RebalanceCoordinator.RewardEscrowUnderfunded.selector);
+        market.openRound(unfunded, 0);
+
+        // Topping up to the cap unblocks the round.
+        vm.prank(lp);
+        escrow.deposit(unfunded, 5e17);
+        vm.prank(keeper1);
+        market.openRound(unfunded, 0);
+        assertEq(market.activeRoundOf(unfunded) != 0, true, "round opened once funded");
+    }
+
+    function test_EscrowRejectsPayoutAboveBalance() public {
+        (, bytes32 unfunded) = _createManagedVault("unfunded-payout", _defaultParams(), 600, 1800);
+
+        vm.prank(address(market));
+        vm.expectRevert(abi.encodeWithSelector(RewardEscrow.InsufficientEscrow.selector, 0, 1e18));
+        escrow.payKeeper(unfunded, 1, keeper1, 1e18);
+
+        // Only the mandate's coordinator may pay at all.
+        vm.prank(keeper1);
+        vm.expectRevert(RewardEscrow.Unauthorized.selector);
+        escrow.payKeeper(activeMandate, 1, keeper1, 1);
+    }
+
+    function test_RewardCannotBePaidTwice() public {
+        (uint256 roundId,) = _selectedRound();
+
+        vm.prank(keeper1);
+        market.executeProposal(roundId);
+        assertEq(rewardToken.balanceOf(keeper1), 5e17, "paid");
+
+        // The escrow refuses a second claim for the same round even from the coordinator.
+        vm.prank(address(market));
+        vm.expectRevert(abi.encodeWithSelector(RewardEscrow.RewardAlreadyPaid.selector, roundId));
+        escrow.payKeeper(activeMandate, roundId, keeper1, 5e17);
+
+        // And the coordinator refuses to execute the round again.
+        vm.prank(keeper1);
+        vm.expectRevert(abi.encodeWithSelector(RebalanceCoordinator.RoundNotSelected.selector, roundId));
+        market.executeProposal(roundId);
+
+        assertEq(rewardToken.balanceOf(keeper1), 5e17, "still paid once");
+        assertTrue(escrow.rewardPaid(roundId), "round marked paid");
+    }
+
+    function test_CloseMandateRefundsEscrowToLp() public {
+        (uint256 roundId,) = _selectedRound();
+        vm.prank(keeper1);
+        market.executeProposal(roundId);
+
+        vm.prank(lp);
+        vm.expectRevert(abi.encodeWithSelector(RewardEscrow.MandateNotClosed.selector, activeMandate));
+        escrow.refund(activeMandate);
+
+        vm.prank(lp);
+        mandateRegistry.closeMandate(activeMandate);
+
+        vm.prank(keeper2);
+        vm.expectRevert(RewardEscrow.Unauthorized.selector);
+        escrow.refund(activeMandate);
+
+        uint256 lpBefore = rewardToken.balanceOf(lp);
+        vm.expectEmit(true, true, false, true);
+        emit RewardEscrowRefunded(activeMandate, lp, 5e17);
+
+        vm.prank(lp);
+        uint256 refunded = escrow.refund(activeMandate);
+
+        assertEq(refunded, 5e17, "unused escrow refunded");
+        assertEq(rewardToken.balanceOf(lp), lpBefore + 5e17, "LP receives the remainder");
+        assertEq(escrow.escrowOf(activeMandate), 0, "escrow drained");
+        assertEq(escrow.totalRewardsPaid(), 5e17, "paid rewards unaffected");
+        assertEq(escrow.accountOf(activeMandate).totalRefunded, 5e17, "refund accounted");
+
+        vm.prank(lp);
+        vm.expectRevert(RewardEscrow.ZeroAmount.selector);
+        escrow.refund(activeMandate);
     }
 
     // ------------------------------------------------------------------ views and admin

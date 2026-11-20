@@ -26,11 +26,11 @@ NONE ──openRound──► OPEN ──finalizeRound(winner)──► SELECTED
 
 | Transition | Who | Preconditions |
 | --- | --- | --- |
-| `openRound` | anyone | mandate active, vault idle and pointed at this coordinator, live position, no active round, cooldown elapsed, **and** the trigger is met |
+| `openRound` | anyone | mandate active, vault idle and pointed at this coordinator, live position, no active round, cooldown elapsed, reward escrow funded to `maxKeeperReward`, **and** the trigger is met |
 | `submitProposal` | eligible keeper | round open, inside the proposal window, under the 16-proposal cap |
 | `finalizeRound` | anyone | proposal window closed; deterministic selection |
-| `executeProposal` | selected keeper only | before the proposal deadline; every mandate/tick/drift check repeated |
-| `expireSelectedProposal` | anyone | after the proposal deadline |
+| `executeProposal` | selected keeper only | before `round.executionDeadline`; every mandate/tick/drift check repeated |
+| `expireSelectedProposal` | anyone | after `round.executionDeadline` |
 | `cancelRound` | mandate owner or admin | round open or selected |
 
 `activeRoundOf(mandateId)` holds the one non-terminal round for a mandate, so two rounds can never
@@ -112,17 +112,19 @@ lower keeper address → lower proposal id (a total order, so iteration order ne
 
 It then builds the vault request: same liquidity, the proposal's range, token maxima from the mandate,
 and minimum amounts out derived from the *current* value of the old position reduced by
-`maxSlippageBps`. Amounts are computed from `PoolManager.getSlot0` with `FullMath`.
+`maxSlippageBps` (`LiquidityMathLib`, from `PoolManager.getSlot0`). It also requires the mandate's
+escrow to cover the requested reward before the vault is touched, so a rebalance cannot land unpaid.
 
 The vault call is wrapped in `try/catch`:
 
-- **success** → round `Executed`, proposal `Executed`, keeper `recordExecution` (counter + reward
-  amount), mandate `recordExecution` (starts the cooldown), bond released, `RebalanceExecuted` emitted;
-- **vault revert** → round `Failed`, proposal `Failed`, bond released, no counters credited. The
-  revert was atomic, so the position and balances are untouched.
+- **success** → round `Executed`, proposal `Executed`, bond released, `recordExecution` in the keeper
+  registry (counter + reward) and in the mandate registry (starts the cooldown), reward paid from the
+  LP-funded escrow, `KeeperRewardPaid` and `RebalanceExecuted` emitted;
+- **vault revert** → round `Failed`, proposal `Failed`, bond released with no penalty, no counters
+  credited and no reward paid. The revert was atomic, so the position and balances are untouched.
 
-Reward *payment* is out of scope: the coordinator records the amount in the keeper registry and emits
-the execution. Escrow and payout belong to the separate reward module.
+Reward payment is in scope here and lives in [RewardEscrow](escrow-design.md), which pays once per
+round id, only to the selected keeper, only after the vault call succeeded.
 
 ## 6. Selection bond
 
@@ -134,7 +136,8 @@ the locked bond before the remainder is released.
 
 ## 7. Out of scope
 
-- Reward escrow, payout and LP funding of rewards.
+- Multiple reward tokens, streaming rewards or per-proposal reservations — see
+  [escrow-design.md](escrow-design.md) for what the escrow does enforce.
 - Frontend quote simulation; keepers compute proposals offchain.
 - Commit-reveal proposals — copy-cat proposals are handled only by the documented tie-breakers.
 - Multi-position mandates; the coordinator assumes the vault's single position.

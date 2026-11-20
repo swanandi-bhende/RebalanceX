@@ -7,12 +7,13 @@ import {Currency} from "v4-core/src/types/Currency.sol";
 import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
 import {StateLibrary} from "v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "v4-core/src/libraries/TickMath.sol";
-import {FullMath} from "v4-core/src/libraries/FullMath.sol";
-import {FixedPoint96} from "v4-core/src/libraries/FixedPoint96.sol";
 
+import {LiquidityMathLib} from "./libraries/LiquidityMathLib.sol";
+import {ScoringLib} from "./libraries/ScoringLib.sol";
 import {IMandateRegistry} from "./interfaces/IMandateRegistry.sol";
 import {IKeeperRegistry} from "./interfaces/IKeeperRegistry.sol";
 import {IPositionVault} from "./interfaces/IPositionVault.sol";
+import {IRewardEscrow} from "./interfaces/IRewardEscrow.sol";
 import {PositionVault} from "./PositionVault.sol";
 
 /// @title RebalanceCoordinator
@@ -127,8 +128,7 @@ contract RebalanceCoordinator {
     error TickSpacingMismatch(int24 tickSpacing);
     error RewardLimitExceeded(uint256 requested, uint256 maximum);
     error SlippageLimitExceeded();
-    error InvalidScoringWeights();
-    error InvalidScoreComponent();
+    error RewardEscrowUnderfunded();
 
     event RoundOpened(uint256 indexed roundId, bytes32 indexed mandateId, int24 referenceTick, uint64 proposalDeadline);
     event ProposalSubmitted(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper);
@@ -150,12 +150,6 @@ contract RebalanceCoordinator {
     event SelectionBondUpdated(uint256 amount);
     event AdminUpdated(address indexed admin);
 
-    /// @dev Fixed-point scale for every penalty component: each penalty is in [0, SCORE_SCALE].
-    uint256 private constant SCORE_SCALE = 1e18;
-    /// @dev Weights are parts per million of the total and must sum to exactly this value.
-    uint32 private constant WEIGHT_SCALE = 1_000_000;
-    /// @dev No single weight may exceed 80% of the total.
-    uint32 private constant MAX_WEIGHT = 800_000;
     uint32 private constant MAX_PROPOSALS_PER_ROUND = 16;
     uint32 private constant MAX_EXECUTION_WINDOW = 1 hours;
 
@@ -172,6 +166,7 @@ contract RebalanceCoordinator {
 
     IMandateRegistry public immutable MANDATE_REGISTRY;
     IKeeperRegistry public immutable KEEPER_REGISTRY;
+    IRewardEscrow public immutable REWARD_ESCROW;
     IPoolManager public immutable POOL_MANAGER;
 
     address public admin;
@@ -180,6 +175,8 @@ contract RebalanceCoordinator {
 
     uint256 public roundCount;
     uint256 public proposalCount;
+    /// @notice Rewards paid to keepers through the escrow since deployment.
+    uint256 public totalRewardsPaid;
 
     mapping(uint256 => Round) private _rounds;
     mapping(uint256 => Proposal) private _proposals;
@@ -191,13 +188,17 @@ contract RebalanceCoordinator {
         _;
     }
 
-    constructor(address mandateRegistry, address keeperRegistry, address poolManager) {
-        if (mandateRegistry == address(0) || keeperRegistry == address(0) || poolManager == address(0)) {
+    constructor(address mandateRegistry, address keeperRegistry, address rewardEscrow, address poolManager) {
+        if (
+            mandateRegistry == address(0) || keeperRegistry == address(0) || rewardEscrow == address(0)
+                || poolManager == address(0)
+        ) {
             revert InvalidConfiguration();
         }
 
         MANDATE_REGISTRY = IMandateRegistry(mandateRegistry);
         KEEPER_REGISTRY = IKeeperRegistry(keeperRegistry);
+        REWARD_ESCROW = IRewardEscrow(rewardEscrow);
         POOL_MANAGER = IPoolManager(poolManager);
         admin = msg.sender;
         executionWindow = 30 minutes;
@@ -223,6 +224,11 @@ contract RebalanceCoordinator {
         if (vault.positionLiquidity() == 0) revert RangeOutsideMandate();
         if (!MANDATE_REGISTRY.canOpenRound(mandateId)) revert MandateInactive(mandateId);
         if (MANDATE_REGISTRY.isCooldownActive(mandateId)) revert CooldownActive(mandateId);
+        // The LP funds escrow before the round opens, so every reward the round can select is
+        // already backed when proposals arrive.
+        if (mandate.maxKeeperReward != 0 && REWARD_ESCROW.escrowOf(mandateId) < mandate.maxKeeperReward) {
+            revert RewardEscrowUnderfunded();
+        }
 
         int24 currentTick = _currentTick(mandate.poolId);
         if (referenceTick != currentTick) revert TriggerNotMet(currentTick);
@@ -330,36 +336,49 @@ contract RebalanceCoordinator {
 
         Proposal storage proposal = _proposals[round.selectedProposalId];
         if (msg.sender != proposal.keeper) revert Unauthorized();
-        if (block.timestamp > proposal.deadline) revert ProposalPastDeadline(proposal.proposalId);
+        if (block.timestamp > round.executionDeadline) revert ProposalPastDeadline(proposal.proposalId);
 
         IMandateRegistry.Mandate memory mandate = MANDATE_REGISTRY.getMandate(round.mandateId);
         _recheckExecution(round, proposal, mandate);
 
+        // Checked before the vault is touched, so an underfunded escrow can never leave a rebalanced
+        // position with an unpaid keeper.
+        uint256 reward = proposal.requestedReward;
+        if (REWARD_ESCROW.escrowOf(round.mandateId) < reward) revert RewardEscrowUnderfunded();
+
         IPositionVault.RebalanceRequest memory request = _buildRequest(round, proposal, mandate);
         uint256 oldTokenId = IPositionVault(round.vault).positionTokenId();
 
-        try PositionVault(round.vault).executeRebalance(request, proposal.deadline) returns (uint256 tokenId) {
+        try PositionVault(round.vault).executeRebalance(request, round.executionDeadline) returns (uint256 tokenId) {
             newTokenId = tokenId;
-            round.status = RoundStatus.Executed;
-            proposal.status = ProposalStatus.Executed;
-            delete _activeRoundOfMandate[round.mandateId];
-
-            _releaseBond(round, proposal.keeper);
-            KEEPER_REGISTRY.recordExecution(proposal.keeper, proposal.requestedReward);
-            MANDATE_REGISTRY.recordExecution(round.mandateId);
-
-            emit RebalanceExecuted(
-                round.mandateId, roundId, proposal.keeper, oldTokenId, tokenId, proposal.tickLower, proposal.tickUpper
-            );
         } catch {
             // The vault call reverted atomically, so position and balances are unchanged. Record the
-            // failure and free the bond; the keeper keeps its history but earns nothing.
+            // failure and free the bond; the keeper keeps its history but earns nothing and is not
+            // penalised, because a revert is not a missed commitment.
             round.status = RoundStatus.Failed;
             proposal.status = ProposalStatus.Failed;
             delete _activeRoundOfMandate[round.mandateId];
             _releaseBond(round, proposal.keeper);
             emit RoundFailed(roundId);
+            return 0;
         }
+
+        round.status = RoundStatus.Executed;
+        proposal.status = ProposalStatus.Executed;
+        delete _activeRoundOfMandate[round.mandateId];
+
+        _releaseBond(round, proposal.keeper);
+        KEEPER_REGISTRY.recordExecution(proposal.keeper, reward);
+        MANDATE_REGISTRY.recordExecution(round.mandateId);
+
+        if (reward != 0) {
+            totalRewardsPaid += reward;
+            REWARD_ESCROW.payKeeper(round.mandateId, roundId, proposal.keeper, reward);
+        }
+
+        emit RebalanceExecuted(
+            round.mandateId, roundId, proposal.keeper, oldTokenId, newTokenId, proposal.tickLower, proposal.tickUpper
+        );
     }
 
     /// @notice Mark a selected round expired after its execution deadline, applying the objective
@@ -369,7 +388,7 @@ contract RebalanceCoordinator {
         if (round.status != RoundStatus.Selected) revert RoundNotSelected(roundId);
 
         Proposal storage proposal = _proposals[round.selectedProposalId];
-        if (block.timestamp <= proposal.deadline) revert ExecutionWindowOpen(proposal.proposalId);
+        if (block.timestamp <= round.executionDeadline) revert ExecutionWindowOpen(proposal.proposalId);
 
         round.status = RoundStatus.Expired;
         proposal.status = ProposalStatus.Expired;
@@ -437,7 +456,7 @@ contract RebalanceCoordinator {
             widthWeight: proposal.widthWeight,
             centerWeight: proposal.centerWeight,
             rewardWeight: proposal.rewardWeight,
-            weightScale: WEIGHT_SCALE,
+            weightScale: ScoringLib.WEIGHT_SCALE,
             score: proposal.score
         });
     }
@@ -548,37 +567,14 @@ contract RebalanceCoordinator {
         });
     }
 
-    /// @dev Token amounts returned by removing `liquidity` from [tickLower, tickUpper] at the current
-    ///      price. Used only to derive LP-configured minimum amounts out.
+    /// @dev Token amounts backing the old position, used to derive LP-configured minimum amounts out.
     function _decreaseProceeds(bytes32 poolId, int24 tickLower, int24 tickUpper, uint128 liquidity)
         private
         view
         returns (uint256 amount0, uint256 amount1)
     {
         (uint160 sqrtPriceX96,,,) = POOL_MANAGER.getSlot0(PoolId.wrap(poolId));
-        uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
-        uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
-        return _amountsForLiquidity(sqrtPriceX96, sqrtLower, sqrtUpper, liquidity);
-    }
-
-    function _amountsForLiquidity(uint160 sqrtPriceX96, uint160 sqrtLower, uint160 sqrtUpper, uint128 liquidity)
-        private
-        pure
-        returns (uint256 amount0, uint256 amount1)
-    {
-        if (sqrtLower > sqrtUpper) (sqrtLower, sqrtUpper) = (sqrtUpper, sqrtLower);
-
-        if (sqrtPriceX96 <= sqrtLower) {
-            amount0 = FullMath.mulDiv(uint256(liquidity) << FixedPoint96.RESOLUTION, sqrtUpper - sqrtLower, sqrtUpper)
-                / sqrtLower;
-        } else if (sqrtPriceX96 < sqrtUpper) {
-            amount0 = FullMath.mulDiv(
-                    uint256(liquidity) << FixedPoint96.RESOLUTION, sqrtUpper - sqrtPriceX96, sqrtUpper
-                ) / sqrtPriceX96;
-            amount1 = FullMath.mulDiv(liquidity, sqrtPriceX96 - sqrtLower, FixedPoint96.Q96);
-        } else {
-            amount1 = FullMath.mulDiv(liquidity, sqrtUpper - sqrtLower, FixedPoint96.Q96);
-        }
+        return LiquidityMathLib.amountsForLiquidity(sqrtPriceX96, tickLower, tickUpper, liquidity);
     }
 
     function _selectBest(Round storage round) private returns (uint256 bestId) {
@@ -649,59 +645,26 @@ contract RebalanceCoordinator {
         int24 tickLower,
         int24 tickUpper,
         uint256 requestedReward
-    ) private pure returns (uint256 widthPenalty, uint256 centerPenalty, uint256 rewardPenalty, uint256 score) {
-        widthPenalty = _widthPenalty(mandate, tickLower, tickUpper);
-        centerPenalty = _centerPenalty(mandate, referenceTick, tickLower, tickUpper);
-        rewardPenalty = _rewardPenalty(requestedReward, mandate.maxKeeperReward);
-        score = _weightedScore(widthPenalty, centerPenalty, rewardPenalty, mandate);
-    }
-
-    /// @dev |proposedWidth − targetWidth| * SCORE_SCALE / maxWidth, in [0, SCORE_SCALE].
-    function _widthPenalty(IMandateRegistry.Mandate memory mandate, int24 tickLower, int24 tickUpper)
-        private
-        pure
-        returns (uint256)
-    {
-        int256 delta = (int256(tickUpper) - int256(tickLower)) - int256(uint256(mandate.targetWidth));
-        if (delta < 0) delta = -delta;
-        // |width − target| ≤ maxWidth ≤ 1.8e6 ticks, so the product is far below 2^256.
-        return (uint256(delta) * SCORE_SCALE) / uint256(mandate.maxWidth);
-    }
-
-    /// @dev |proposedCentre − referenceTick| * SCORE_SCALE / maxCenterDeviation, in [0, SCORE_SCALE].
-    function _centerPenalty(
-        IMandateRegistry.Mandate memory mandate,
-        int24 referenceTick,
-        int24 tickLower,
-        int24 tickUpper
-    ) private pure returns (uint256) {
-        if (mandate.maxCenterDeviation == 0) return 0;
-        int256 deviation = (int256(tickLower) + int256(tickUpper)) / 2 - int256(referenceTick);
-        if (deviation < 0) deviation = -deviation;
-        // deviation ≤ maxCenterDeviation ≤ 5e5, so the product is far below 2^256.
-        return (uint256(deviation) * SCORE_SCALE) / uint256(mandate.maxCenterDeviation);
-    }
-
-    /// @dev requestedReward * SCORE_SCALE / maxKeeperReward, in [0, SCORE_SCALE].
-    function _rewardPenalty(uint256 requestedReward, uint256 maxKeeperReward) private pure returns (uint256) {
-        return maxKeeperReward == 0 ? 0 : FullMath.mulDiv(requestedReward, SCORE_SCALE, maxKeeperReward);
-    }
-
-    function _weightedScore(
-        uint256 widthPenalty,
-        uint256 centerPenalty,
-        uint256 rewardPenalty,
-        IMandateRegistry.Mandate memory mandate
-    ) private pure returns (uint256) {
-        return computeScore(
-            widthPenalty, centerPenalty, rewardPenalty, mandate.widthWeight, mandate.centerWeight, mandate.rewardWeight
+    ) private pure returns (uint256, uint256, uint256, uint256) {
+        return ScoringLib.score(
+            ScoringLib.Input({
+                referenceTick: referenceTick,
+                tickLower: tickLower,
+                tickUpper: tickUpper,
+                requestedReward: requestedReward,
+                targetWidth: mandate.targetWidth,
+                maxWidth: mandate.maxWidth,
+                maxCenterDeviation: mandate.maxCenterDeviation,
+                maxKeeperReward: mandate.maxKeeperReward,
+                widthWeight: mandate.widthWeight,
+                centerWeight: mandate.centerWeight,
+                rewardWeight: mandate.rewardWeight
+            })
         );
     }
 
     /// @notice Weighted integer score of normalised penalty components. Lower is better.
-    /// @dev Pure and caller-independent: the same components and weights always yield the same
-    ///      score. Penalties are bounded to SCORE_SCALE and weights to MAX_WEIGHT with a fixed sum,
-    ///      so the score is bounded by SCORE_SCALE and the arithmetic cannot overflow.
+    /// @dev Thin wrapper over the pure scoring library, kept for tests and offchain callers.
     function computeScore(
         uint256 widthPenalty,
         uint256 centerPenalty,
@@ -710,24 +673,9 @@ contract RebalanceCoordinator {
         uint32 centerWeight,
         uint32 rewardWeight
     ) public pure returns (uint256) {
-        _validateWeights(widthWeight, centerWeight, rewardWeight);
-        if (widthPenalty > SCORE_SCALE || centerPenalty > SCORE_SCALE || rewardPenalty > SCORE_SCALE) {
-            revert InvalidScoreComponent();
-        }
-
-        // Every penalty is at most 1e18 and every weight at most 8e5, so each product is at most
-        // 8e23 and the sum at most 2.4e24: checked arithmetic cannot overflow here.
-        uint256 weighted = widthPenalty * widthWeight + centerPenalty * centerWeight + rewardPenalty * rewardWeight;
-        return weighted / WEIGHT_SCALE;
-    }
-
-    function _validateWeights(uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight) private pure {
-        if (widthWeight > MAX_WEIGHT || centerWeight > MAX_WEIGHT || rewardWeight > MAX_WEIGHT) {
-            revert InvalidScoringWeights();
-        }
-        if (uint256(widthWeight) + centerWeight + rewardWeight != uint256(WEIGHT_SCALE)) {
-            revert InvalidScoringWeights();
-        }
+        return ScoringLib.computeScore(
+            widthPenalty, centerPenalty, rewardPenalty, widthWeight, centerWeight, rewardWeight
+        );
     }
 
     function _triggerMet(IPositionVault vault, uint24 buffer, int24 currentTick) private view returns (bool) {

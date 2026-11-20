@@ -118,6 +118,16 @@ a cooldown. Execution, expiry and reward counters can only be written by operato
 keeper cannot edit its own reputation; the only penalty is an objective expiry charge on locked bond,
 capped and paid to a fixed recipient. Details: [docs/keeper-design.md](docs/keeper-design.md).
 
+## Rewards and escrow
+
+`RewardEscrow` holds one reward token per deployment and a separate balance per mandate. The LP funds
+it up to the mandate's reward cap before a round opens — the coordinator refuses to open an unfunded
+round — and the selected keeper is paid only after a successful rebalance, in the same transaction.
+The escrow accepts one payout per round id, so a reward cannot be claimed twice; failed, expired and
+cancelled rounds pay nothing; and the LP reclaims the unused balance after closing the mandate.
+Expiring a selected keeper requires a provably missed `executionDeadline` and charges a fixed,
+capped percentage of the locked bond only. Design: [docs/escrow-design.md](docs/escrow-design.md).
+
 ## Mandates
 
 `MandateRegistry` stores one LP-owned rulebook per vault: target/min/max range width, maximum centre
