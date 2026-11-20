@@ -140,7 +140,10 @@ executable, and updates are refused while the vault is mid-execution. Rules and 
 
 `PositionVaultFactory` creates exactly one `PositionVault` per LP mandate and is the registry the hook
 consults. The vault holds the PositionManager NFT and the LP's deposited tokens, pauses and exits on
-the LP's word alone, and only moves the range when its coordinator asks. Each PositionManager call
+the LP's word alone, and only moves the range when its coordinator asks. The LP mints the first range
+through the official `PositionManager.modifyLiquidities()` path (`MINT_POSITION` + `CLOSE_CURRENCY`
+after a mandate check on width bounds); the NFT is minted to the vault, its id and ticks are recorded,
+and unused deposit stays in the vault. Each PositionManager call
 opens a short-lived execution context listing the exact legs (ticks + signed delta) that call may
 touch, then clears it, so approvals cannot be replayed. Design and authority table:
 [docs/vault-design.md](docs/vault-design.md).

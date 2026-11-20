@@ -10,6 +10,7 @@ import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol"
 
 import {LiquidityAction, LiquidityOperation} from "./interfaces/IRebalanceXAuthorization.sol";
 import {IPositionVault, IPositionVaultFactory} from "./interfaces/IPositionVault.sol";
+import {IMandateRegistry} from "./interfaces/IMandateRegistry.sol";
 
 /// @dev The only PositionManager surface this vault uses. Kept minimal so the vault cannot reach
 ///      unrelated periphery entrypoints.
@@ -59,6 +60,7 @@ contract PositionVault is IPositionVault {
     error UnsupportedToken();
     error DeadlineTooLong();
     error PositionManagerCallFailed();
+    error RangeOutsideMandate();
     error Reentrancy();
 
     event Deposited(address indexed owner, uint256 amount0, uint256 amount1);
@@ -208,6 +210,7 @@ contract PositionVault is IPositionVault {
         _validateRange(tickLower, tickUpper);
         _requireBalance(_poolKey.currency0, amount0Max);
         _requireBalance(_poolKey.currency1, amount1Max);
+        _requireMandateRange(tickLower, tickUpper);
 
         bytes32 executionId = _openExecution(LiquidityAction.InitialMint);
         _addLeg(tickLower, tickUpper, int256(uint256(liquidity)));
@@ -502,6 +505,19 @@ contract PositionVault is IPositionVault {
     }
 
     // ------------------------------------------------------------------ validation and asset movement
+
+    /// @dev The first range must fit the mandate's static rules: an active mandate for this vault,
+    ///      in-bounds and spacing-aligned ticks, and a width inside `[minWidth, maxWidth]`. Centre
+    ///      deviation and containment need a round reference tick, so they apply to proposals rather
+    ///      than to the position that establishes the starting range. Vaults whose factory has no
+    ///      mandate registry configured validate ticks, bounds and spacing only.
+    function _requireMandateRange(int24 tickLower, int24 tickUpper) private view {
+        address registry = IPositionVaultFactory(factory).mandateRegistry();
+        if (registry == address(0)) return;
+        if (!IMandateRegistry(registry).isInitialRangeAllowed(mandateId, tickLower, tickUpper)) {
+            revert RangeOutsideMandate();
+        }
+    }
 
     function _validateRange(int24 tickLower, int24 tickUpper) private view {
         if (tickLower >= tickUpper) revert InvalidTickRange();

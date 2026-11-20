@@ -43,8 +43,11 @@ There is no admin, owner-upgrade or arbitrary-call entrypoint on the vault, and 
   it; for anyone else it returns `address(0)`. `vaultsOf(owner)` is likewise per-owner.
 - **registry is authoritative** — the vault constructor requires `msg.sender == factory`, registers
   itself in the same transaction, and `isRegisteredVault` is what the hook trusts.
-- `VaultCreated(mandateId, owner, vault)` is emitted on creation; `PoolSupportUpdated` and
-  `HookUpdated` record configuration changes.
+- `VaultCreated(mandateId, owner, vault)` is emitted on creation; `PoolSupportUpdated`,
+  `HookUpdated` and `MandateRegistryUpdated` record configuration changes.
+- **mandate registry is wired once** — `setMandateRegistry` (admin, one-shot) tells the factory which
+  `MandateRegistry` vaults must consult before minting their first range. Vaults read the value at
+  initialization time, so a registry configured after vault creation still applies.
 
 Emergency control is limited to `setCreationPaused(true)`: no new vaults, existing custody untouched.
 
@@ -87,6 +90,36 @@ which is exactly what happens after a partial migration.
 | Flow | Actions |
 | --- | --- |
 | `initializePosition` | `MINT_POSITION` → `CLOSE_CURRENCY` ×2 |
+
+### Initial position creation
+
+`initializePosition(tickLower, tickUpper, liquidity, amount0Max, amount1Max, deadline)` is the LP's
+one-shot mint. In order it:
+
+1. requires `status == Initializing` and no recorded token id (`AlreadyInitialized` on a second call);
+2. requires non-zero liquidity;
+3. validates the range against the pool: `tickLower < tickUpper`, both inside tick math bounds, and
+   both aligned to `poolKey.tickSpacing` (`InvalidTickRange` / `TickSpacingMismatch`);
+4. requires the vault to already hold at least `amount0Max` / `amount1Max` of each pool currency, so the
+   mint can always settle (`InsufficientDeposit`);
+5. validates the range against the LP mandate through `factory.mandateRegistry()`:
+   `isInitialRangeAllowed` requires an active mandate for this vault and a width inside
+   `[minWidth, maxWidth]` (`RangeOutsideMandate`). Centre deviation and containment are round-relative
+   and are enforced on proposals, not on the position that establishes the starting range. A deployment
+   with no registry configured skips this step and validates ticks only;
+6. opens the `InitialMint` execution context with exactly one leg — the submitted range and
+   `+liquidity` — so the hook authorizes this and only this add;
+7. calls `PositionManager.modifyLiquidities(MINT_POSITION + CLOSE_CURRENCY ×2, deadline)` with
+   `owner = address(this)`; the vault pays through Permit2 and any refund comes back to the vault;
+8. reads `nextTokenId()` before the call, then requires the vault to own the minted NFT and the
+   PositionManager to report exactly `liquidity`;
+9. records `positionTokenId`, `currentTickLower`, `currentTickUpper`, `positionLiquidity`, flips status
+   to `Active`, closes the execution context and emits `PositionInitialized`.
+
+Unused deposit stays in the vault: `MINT_POSITION` consumes only the amounts the range needs at the
+current price, `CLOSE_CURRENCY` settles the debit from the vault's balance, and nothing else moves. The
+reconciliation test asserts `vault balance == deposit − position amounts` for both currencies and that
+the LP's outflow equals the deposit exactly.
 | `executeRebalance` | `DECREASE_LIQUIDITY(old)` → `MINT_POSITION(new)` → `BURN_POSITION(old)` → `CLOSE_CURRENCY` ×2 |
 | `exitPosition` | `DECREASE_LIQUIDITY` → `BURN_POSITION` → `CLOSE_CURRENCY` ×2 |
 
@@ -110,8 +143,8 @@ Notes that were verified against the pinned periphery 1.0.4 source:
 - **No arbitrary call.** The vault's raw `call` usage is limited to `transfer`, `transferFrom` and
   `approve` on the two pool currencies. PositionManager interaction is funnelled through a single
   private `_modifyLiquidities` helper.
-- **No keeper payment path.** Rewards belong to the future escrow module; the vault has no function
-  that takes a payee.
+- **No keeper payment path.** Rewards are paid by `RewardEscrow` (see [escrow-design.md](escrow-design.md));
+  the vault has no function that takes a payee.
 - **Exit is unconditional.** `exitPosition` requires only `msg.sender == owner` and a live position.
   It works while management is paused, with the coordinator absent or non-existent, and with no
   keeper online. There is no timelock, review step or admin gate.
@@ -133,9 +166,12 @@ require `Closed`.
 
 ## 8. Deliberately out of scope for this phase
 
-- Mandate constraints (width bounds, max centre deviation, cooldown, max keeper reward) live in the
-  upcoming `MandateRegistry`; the vault currently validates ticks, spacing, ranges and liquidity only.
-- The coordinator is a constructor argument, not a registered contract. Once `RebalanceCoordinator`
-  exists, the factory should pass its address and record it.
+- Round-relative mandate rules at initial mint. Width bounds and the existence of an active mandate are
+  checked before the first mint; centre deviation, containment, cooldown and the reward cap only make
+  sense once the coordinator is running rounds, so they live there (see
+  [coordinator-design.md](coordinator-design.md)).
+- The coordinator is a constructor argument, not a registered contract: the factory does not verify it.
+  Enforcing that binding belongs to `MandateRegistry.createMandate`, which requires the vault to be a
+  registered factory vault.
 - Reward escrow and keeper bonds.
 - Multiple positions per vault or externally-created position NFTs.

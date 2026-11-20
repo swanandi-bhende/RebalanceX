@@ -153,9 +153,11 @@ Hookathon rules; local Anvil remains the primary demo environment.
    and `beforeRemoveLiquidity` (bits 11 and 9). Monitoring and transaction initiation belong to the
    keeper agents; the hook validates that a liquidity change belongs to a registered vault with an
    active execution context.
-2. **One vault per mandate, vault owns the NFT.** Keepers never hold LP principal. Position changes
-   route through the coordinator → vault → `PositionManager.modifyLiquidities()`. Exit must work
-   without keeper cooperation. `PositionVaultFactory` is the authoritative registry (one vault per
+2. **One vault per mandate, vault owns the NFT.** Keepers never hold LP principal. The LP's first
+   range is minted through the official `PositionManager.modifyLiquidities()` path after the vault
+   checks the range against the mandate's static rules, and the vault records the returned token id
+   and ticks while unused deposit stays in custody. Position changes route through the coordinator →
+   vault → `PositionManager.modifyLiquidities()`. Exit must work without keeper cooperation. `PositionVaultFactory` is the authoritative registry (one vault per
    globally unique mandate id, owner-scoped lookups), and the vault exposes a short-lived execution
    context that the factory hands to the hook, so only the legs the vault is actually submitting are
    ever authorized. Details: [vault-design.md](vault-design.md).

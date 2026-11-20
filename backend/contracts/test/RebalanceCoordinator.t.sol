@@ -12,7 +12,6 @@ import {TickMath} from "v4-core/src/libraries/TickMath.sol";
 
 import {RebalanceXVaultHarness} from "./PositionVault.t.sol";
 import {PositionVault} from "../src/PositionVault.sol";
-import {MandateRegistry} from "../src/MandateRegistry.sol";
 import {KeeperRegistry} from "../src/KeeperRegistry.sol";
 import {RebalanceCoordinator} from "../src/RebalanceCoordinator.sol";
 import {RewardEscrow} from "../src/RewardEscrow.sol";
@@ -80,7 +79,6 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
 
     MockERC20 stakeToken;
     MockERC20 rewardToken;
-    MandateRegistry mandateRegistry;
     KeeperRegistry keeperRegistry;
     RewardEscrow escrow;
     RebalanceCoordinator market;
@@ -99,8 +97,9 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         stakeToken = new MockERC20("Stake Token", "STK", 18);
         rewardToken = new MockERC20("Reward Token", "RWD", 18);
         keeperRegistry = new KeeperRegistry(address(stakeToken), MIN_STAKE, 1 days, 1_000, address(this));
-        mandateRegistry = new MandateRegistry(address(factory));
         escrow = new RewardEscrow(address(rewardToken), address(mandateRegistry));
+        // Vaults validate their initial range against the mandate from here on.
+        factory.setMandateRegistry(address(mandateRegistry));
         market = new RebalanceCoordinator(
             address(mandateRegistry), address(keeperRegistry), address(escrow), address(manager)
         );
@@ -160,11 +159,12 @@ contract RebalanceCoordinatorTest is RebalanceXVaultHarness {
         created = _createVault(lp, keccak256(bytes(seed)), address(market));
 
         vm.startPrank(lp);
+        // The mandate must exist before the first range is minted, so the vault can validate it.
+        mandateId = mandateRegistry.createMandate(address(created), params);
         token0.approve(address(created), type(uint256).max);
         token1.approve(address(created), type(uint256).max);
         created.deposit(DEPOSIT, DEPOSIT);
         created.initializePosition(tickLower, tickUpper, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
-        mandateId = mandateRegistry.createMandate(address(created), params);
         vm.stopPrank();
     }
 

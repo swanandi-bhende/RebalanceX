@@ -16,13 +16,17 @@ import {IPositionDescriptor} from "v4-periphery/src/interfaces/IPositionDescript
 import {IWETH9} from "v4-periphery/src/interfaces/external/IWETH9.sol";
 import {Actions} from "v4-periphery/src/libraries/Actions.sol";
 import {HookMiner} from "v4-periphery/test/shared/HookMiner.sol";
+import {TickMath} from "v4-core/src/libraries/TickMath.sol";
+import {SqrtPriceMath} from "v4-core/src/libraries/SqrtPriceMath.sol";
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 
 import {RebalanceXHook} from "../src/RebalanceXHook.sol";
 import {PositionVault} from "../src/PositionVault.sol";
 import {PositionVaultFactory} from "../src/PositionVaultFactory.sol";
+import {MandateRegistry} from "../src/MandateRegistry.sol";
 import {IPositionVault} from "../src/interfaces/IPositionVault.sol";
+import {IMandateRegistry} from "../src/interfaces/IMandateRegistry.sol";
 import {LiquidityAction, LiquidityOperation} from "../src/interfaces/IRebalanceXAuthorization.sol";
 
 /// @notice Shared real-v4 harness: PoolManager, Permit2, PositionManager, two ERC20s, mined hook,
@@ -52,6 +56,7 @@ abstract contract RebalanceXVaultHarness is Test {
 
     PositionVaultFactory factory;
     RebalanceXHook hook;
+    MandateRegistry mandateRegistry;
     PositionVault vault;
     PoolKey key;
 
@@ -82,6 +87,7 @@ abstract contract RebalanceXVaultHarness is Test {
         (token0, token1) = address(tokenA) < address(tokenB) ? (tokenA, tokenB) : (tokenB, tokenA);
 
         factory = new PositionVaultFactory(address(manager), address(posm), address(permit2));
+        mandateRegistry = new MandateRegistry(address(factory));
 
         bytes memory constructorArgs = abi.encode(address(manager), address(posm), address(factory));
         (address minedAddress, bytes32 minedSalt) =
@@ -127,6 +133,37 @@ abstract contract RebalanceXVaultHarness is Test {
 
     function _deadline() internal view returns (uint64) {
         return uint64(block.timestamp + 60);
+    }
+
+    /// @dev Mandate that accepts the harness's 1200-tick range centred on the reference tick.
+    function _defaultMandateParams() internal pure returns (IMandateRegistry.MandateParams memory) {
+        return IMandateRegistry.MandateParams({
+            requireTickContainment: false,
+            targetWidth: 1200,
+            minWidth: 600,
+            maxWidth: 2400,
+            maxCenterDeviation: 300,
+            triggerBufferTicks: 120,
+            maxTickDrift: 60,
+            maxSlippageBps: 100,
+            maxAmount0: uint128(DEPOSIT),
+            maxAmount1: uint128(DEPOSIT),
+            maxKeeperReward: 1e18,
+            cooldownSeconds: 300,
+            proposalWindowSeconds: 600,
+            widthWeight: 250_000,
+            centerWeight: 250_000,
+            rewardWeight: 500_000
+        });
+    }
+
+    /// @dev Create the LP mandate for a vault, as the LP would before minting its first range.
+    function _createMandate(PositionVault target, IMandateRegistry.MandateParams memory params)
+        internal
+        returns (bytes32)
+    {
+        vm.prank(lp);
+        return mandateRegistry.createMandate(address(target), params);
     }
 
     function _rebalanceRequest(int24 lower, int24 upper, uint128 liquidity)
@@ -303,12 +340,27 @@ contract PositionVaultFactoryTest is RebalanceXVaultHarness {
         factory.setCreationPaused(true);
         vm.expectRevert(PositionVaultFactory.Unauthorized.selector);
         factory.setHook(address(0xF00D));
+        vm.expectRevert(PositionVaultFactory.Unauthorized.selector);
+        factory.setMandateRegistry(address(mandateRegistry));
         vm.stopPrank();
     }
 
     function test_HookCanOnlyBeSetOnce() public {
         vm.expectRevert(PositionVaultFactory.HookAlreadySet.selector);
         factory.setHook(address(0xF00D));
+    }
+
+    function test_MandateRegistryCanOnlyBeSetOnce() public {
+        assertEq(factory.mandateRegistry(), address(0), "unset by default");
+
+        factory.setMandateRegistry(address(mandateRegistry));
+        assertEq(factory.mandateRegistry(), address(mandateRegistry), "registry set");
+
+        vm.expectRevert(PositionVaultFactory.MandateRegistryAlreadySet.selector);
+        factory.setMandateRegistry(address(mandateRegistry));
+
+        vm.expectRevert(PositionVaultFactory.InvalidConfiguration.selector);
+        factory.setMandateRegistry(address(0));
     }
 
     function test_CreationPauseBlocksNewVaultsOnly() public {
@@ -418,6 +470,133 @@ contract PositionVaultTest is RebalanceXVaultHarness {
         vm.expectRevert(PositionVault.InvalidTickRange.selector);
         fresh.initializePosition(600, 600, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
         vm.stopPrank();
+    }
+
+    // ------------------------------------------------------------------ mandate-validated initial range
+
+    function test_InitializeRequiresActiveMandate() public {
+        factory.setMandateRegistry(address(mandateRegistry));
+
+        PositionVault fresh = _createVault(lp, keccak256("no-mandate"));
+        vm.startPrank(lp);
+        token0.approve(address(fresh), type(uint256).max);
+        token1.approve(address(fresh), type(uint256).max);
+        fresh.deposit(DEPOSIT, DEPOSIT);
+
+        // No mandate exists for this vault, so its first range cannot be validated.
+        vm.expectRevert(PositionVault.RangeOutsideMandate.selector);
+        fresh.initializePosition(TICK_LOWER, TICK_UPPER, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
+        vm.stopPrank();
+    }
+
+    function test_InitializeRejectsRangeOutsideMandate() public {
+        factory.setMandateRegistry(address(mandateRegistry));
+
+        PositionVault fresh = _createVault(lp, keccak256("mandate-range"));
+        bytes32 id = _createMandate(fresh, _defaultMandateParams());
+        assertTrue(mandateRegistry.isInitialRangeAllowed(id, TICK_LOWER, TICK_UPPER), "range fits the mandate");
+
+        vm.startPrank(lp);
+        token0.approve(address(fresh), type(uint256).max);
+        token1.approve(address(fresh), type(uint256).max);
+        fresh.deposit(DEPOSIT, DEPOSIT);
+
+        // Narrower than minWidth.
+        vm.expectRevert(PositionVault.RangeOutsideMandate.selector);
+        fresh.initializePosition(-60, 60, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
+
+        // Wider than maxWidth.
+        vm.expectRevert(PositionVault.RangeOutsideMandate.selector);
+        fresh.initializePosition(-1800, 1800, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
+        vm.stopPrank();
+
+        assertEq(fresh.positionTokenId(), 0, "nothing minted");
+        assertEq(uint256(fresh.status()), uint256(IPositionVault.Status.Initializing), "still initializing");
+    }
+
+    function test_InitializeRejectsPausedMandate() public {
+        factory.setMandateRegistry(address(mandateRegistry));
+
+        PositionVault fresh = _createVault(lp, keccak256("paused-mandate"));
+        bytes32 id = _createMandate(fresh, _defaultMandateParams());
+        vm.prank(lp);
+        mandateRegistry.pauseMandate(id);
+
+        vm.startPrank(lp);
+        token0.approve(address(fresh), type(uint256).max);
+        token1.approve(address(fresh), type(uint256).max);
+        fresh.deposit(DEPOSIT, DEPOSIT);
+        vm.expectRevert(PositionVault.RangeOutsideMandate.selector);
+        fresh.initializePosition(TICK_LOWER, TICK_UPPER, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline());
+        vm.stopPrank();
+    }
+
+    function test_InitializeRecordsTokenIdTicksAndReconcilesBalances() public {
+        factory.setMandateRegistry(address(mandateRegistry));
+
+        PositionVault fresh = _createVault(lp, keccak256("reconcile"));
+        _createMandate(fresh, _defaultMandateParams());
+
+        token0.mint(lp, DEPOSIT);
+        token1.mint(lp, DEPOSIT);
+        uint256 lpBefore0 = token0.balanceOf(lp);
+        uint256 lpBefore1 = token1.balanceOf(lp);
+
+        vm.startPrank(lp);
+        token0.approve(address(fresh), type(uint256).max);
+        token1.approve(address(fresh), type(uint256).max);
+        fresh.deposit(DEPOSIT, DEPOSIT);
+        vm.stopPrank();
+
+        // Deposit custody: exactly the deposited amounts moved from the LP to the vault.
+        assertEq(lpBefore0 - token0.balanceOf(lp), DEPOSIT, "token0 pulled from LP");
+        assertEq(lpBefore1 - token1.balanceOf(lp), DEPOSIT, "token1 pulled from LP");
+        assertEq(token0.balanceOf(address(fresh)), DEPOSIT, "token0 deposited");
+        assertEq(token1.balanceOf(address(fresh)), DEPOSIT, "token1 deposited");
+
+        uint256 expectedTokenId = posm.nextTokenId();
+        vm.recordLogs();
+        vm.prank(lp);
+        uint256 tokenId = fresh.initializePosition(
+            TICK_LOWER, TICK_UPPER, LIQUIDITY, uint128(DEPOSIT), uint128(DEPOSIT), _deadline()
+        );
+
+        // The hook authorized exactly the leg the vault submitted.
+        HookCall[] memory calls = _hookCallsFrom(vm.getRecordedLogs(), address(fresh));
+        assertEq(calls.length, 1, "one hook callback");
+        assertEq(calls[0].action, uint8(LiquidityAction.InitialMint), "initial mint action");
+        assertEq(calls[0].poolId, PoolId.unwrap(key.toId()), "hook pool");
+        assertEq(uint256(int256(calls[0].tickLower)), uint256(int256(TICK_LOWER)), "hook lower");
+        assertEq(uint256(int256(calls[0].tickUpper)), uint256(int256(TICK_UPPER)), "hook upper");
+        assertEq(calls[0].liquidityDelta, int256(uint256(LIQUIDITY)), "hook liquidity");
+
+        // NFT ownership and recorded identity.
+        assertEq(tokenId, expectedTokenId, "token id returned by PositionManager");
+        assertEq(posm.ownerOf(tokenId), address(fresh), "NFT owned by the vault");
+        assertEq(fresh.positionTokenId(), tokenId, "token id stored");
+        assertEq(posm.getPositionLiquidity(tokenId), LIQUIDITY, "liquidity minted");
+        assertEq(uint256(int256(fresh.currentTickLower())), uint256(int256(TICK_LOWER)), "lower stored");
+        assertEq(uint256(int256(fresh.currentTickUpper())), uint256(int256(TICK_UPPER)), "upper stored");
+
+        // Every deposited token is either inside the position or still sitting in the vault.
+        (uint256 used0, uint256 used1) = _positionAmounts(LIQUIDITY);
+        assertGt(used0, 0, "token0 consumed");
+        assertGt(used1, 0, "token1 consumed");
+        assertEq(token0.balanceOf(address(fresh)), DEPOSIT - used0, "unused token0 stays in vault");
+        assertEq(token1.balanceOf(address(fresh)), DEPOSIT - used1, "unused token1 stays in vault");
+        assertEq(lpBefore0 - token0.balanceOf(lp), used0 + token0.balanceOf(address(fresh)), "token0 conserves");
+        assertEq(lpBefore1 - token1.balanceOf(lp), used1 + token1.balanceOf(address(fresh)), "token1 conserves");
+        assertEq(token0.balanceOf(keeper), 0, "no third party received tokens");
+    }
+
+    /// @dev Amounts a mint consumes at the pool's current price, using the same v4 maths and rounding
+    ///      direction (up) as the PoolManager.
+    function _positionAmounts(uint128 liquidity) internal pure returns (uint256 amount0, uint256 amount1) {
+        uint160 sqrtPriceX96 = SQRT_PRICE_1_1;
+        uint160 sqrtLower = TickMath.getSqrtPriceAtTick(TICK_LOWER);
+        uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(TICK_UPPER);
+        amount0 = SqrtPriceMath.getAmount0Delta(sqrtPriceX96, sqrtUpper, liquidity, true);
+        amount1 = SqrtPriceMath.getAmount1Delta(sqrtLower, sqrtPriceX96, liquidity, true);
     }
 
     // ------------------------------------------------------------------ pause

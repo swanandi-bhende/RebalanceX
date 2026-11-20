@@ -82,6 +82,13 @@ which the coordinator rechecks alongside `maxTickDrift`.
 `isRangeAllowed` is a pure view over stored rules: it does not bump the version or mutate state, so
 the coordinator can evaluate any number of proposals in a round.
 
+`isInitialRangeAllowed(mandateId, tickLower, tickUpper)` applies rules 1–5 only. It is what
+`PositionVault.initializePosition` calls before minting the first range: centre deviation and
+containment are measured from a round's reference tick, which does not exist until the vault already
+holds a position, so they are enforced on proposals rather than on the position that establishes the
+starting range. An active mandate is still required — a paused, closed or unknown mandate rejects the
+initial mint.
+
 ## 6. Cooldown and proposal window
 
 - `recordExecution(mandateId)` — coordinator only (`vault.coordinator()`), active mandates only —

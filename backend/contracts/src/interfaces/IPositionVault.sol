@@ -17,6 +17,11 @@ interface IPositionVaultFactory {
 
     /// @notice The RebalanceXHook every managed pool must carry.
     function hook() external view returns (address);
+
+    /// @notice LP mandate rulebook a vault consults before minting its initial range.
+    /// @dev Zero when the deployment has no registry configured; the vault then validates the pool's
+    ///      tick spacing and bounds only.
+    function mandateRegistry() external view returns (address);
 }
 
 /// @notice One LP mandate's custody boundary: owner, single v4 pool, single position NFT.

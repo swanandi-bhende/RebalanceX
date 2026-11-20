@@ -14,7 +14,7 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result: **185 tests passing** (19 hook unit, 9 hook integration, 33 vault/factory, 39 mandate,
+Current result: **190 tests passing** (19 hook unit, 9 hook integration, 38 vault/factory, 39 mandate,
 35 keeper, 50 coordinator) under both the default and `--via-ir` profiles, with `forge fmt --check`
 clean. `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
@@ -139,16 +139,18 @@ action, non-PoolManager and non-PositionManager callers, unsupported pool, unreg
 unauthorized operations, action/callback mismatch, unknown action byte, malformed hook data, and
 binding of approvals to range and execution id, using `test/mocks/MockAuthorization.sol`.
 
-## 7. PositionVault and PositionVaultFactory (33 tests)
+## 7. PositionVault and PositionVaultFactory (38 tests)
 
 `test/PositionVault.t.sol` deploys the same real stack (PoolManager, Permit2, PositionManager, two
 ERC20s, mined hook at `0x…0A00`) and adds a factory whose `IRebalanceXAuthorization` surface the hook
 uses, so vault calls are authorized end to end rather than by a permissive mock.
 
 Harness: one LP (`0xA11CE`), one coordinator (`0xC00D`), one keeper (`0x4EEB`), mandate
-`keccak256("mandate-alpha")`, pool fee 3000 / spacing 60, range −600…600, liquidity `1e18`.
+`keccak256("mandate-alpha")`, a `MandateRegistry` (not wired into the factory by default, so the
+shared vault keeps initializing without one), pool fee 3000 / spacing 60, range −600…600,
+liquidity `1e18`.
 
-### Factory (11 tests)
+### Factory (12 tests)
 
 | Test | Asserts |
 | --- | --- |
@@ -162,13 +164,15 @@ Harness: one LP (`0xA11CE`), one coordinator (`0xC00D`), one keeper (`0x4EEB`), 
 | `test_OnlyAdminConfiguresPoolAndHook` | non-admin `setPoolSupport`, `setCreationPaused`, `setHook` revert |
 | `test_HookCanOnlyBeSetOnce` | `HookAlreadySet` |
 | `test_CreationPauseBlocksNewVaultsOnly` | pause blocks creation, existing vault stays usable, unpause creates again |
+| `test_MandateRegistryCanOnlyBeSetOnce` | registry unset by default, admin sets it once, second set and zero address revert |
 | `test_AuthorizationSurfaceOnlyForRegisteredVaults` | idle vault and unknown vault both return false from `isLiquidityOperationAuthorized` |
 
-### Vault (22 tests)
+### Vault (26 tests)
 
 | Area | Tests |
 | --- | --- |
 | Custody | `test_DepositHoldsTokensInVault` (balances move owner → vault only), `test_DepositRejectsNonOwner`, `test_DepositRevertsAfterExit` |
+| Initial mint | `test_InitializeRecordsTokenIdTicksAndReconcilesBalances` (returns the PositionManager's next token id, vault owns the NFT, id + ticks + liquidity stored, one `InitialMint` hook leg, `vault balance == deposit − position amounts` for both currencies, LP outflow equals the deposit, no third party paid), `test_InitializeRequiresActiveMandate`, `test_InitializeRejectsRangeOutsideMandate` (narrower than `minWidth`, wider than `maxWidth`, nothing minted, still `Initializing`), `test_InitializeRejectsPausedMandate` |
 | NFT ownership | `test_PositionNftIsHeldByVault` (`posm.ownerOf(tokenId) == vault`, liquidity `1e18`, ticks −600/600, cleared execution context), `test_InitializeRejectsSecondCall`, `test_InitializeOnlyOwner`, `test_InitializeRequiresDepositedBalance`, `test_InitializeRejectsMisalignedTicks` |
 | Pause | `test_PauseAndResumeAreOwnerOnly` |
 | Rebalance authorization | `test_ExecuteRebalanceIsCoordinatorOnly` (keeper, LP and factory all `Unauthorized`), `test_RebalanceRevertsWhilePaused`, `test_RebalanceRejectsMisalignedTicks`, `test_StaleExecutionContextCannotBeReplayed` |

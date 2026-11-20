@@ -26,17 +26,21 @@ contract PositionVaultFactory is IPositionVaultFactory, IRebalanceXAuthorization
     error UnsupportedPool(PoolId poolId);
     error UnsupportedHook(address hook);
     error HookAlreadySet();
+    error MandateRegistryAlreadySet();
     error VaultCreationPaused();
 
     event VaultCreated(bytes32 indexed mandateId, address indexed owner, address vault);
     event PoolSupportUpdated(PoolId indexed poolId, bool supported);
     event HookUpdated(address indexed hook);
+    event MandateRegistryUpdated(address indexed registry);
     event CreationPausedUpdated(bool paused);
     event AdminUpdated(address indexed admin);
 
     address public admin;
     /// @notice The RebalanceXHook every managed pool must carry.
     address public hook;
+    /// @notice The mandate rulebook vaults consult when minting their initial range.
+    address public override mandateRegistry;
     address public immutable poolManager;
     address public immutable positionManager;
     address public immutable permit2;
@@ -170,6 +174,15 @@ contract PositionVaultFactory is IPositionVaultFactory, IRebalanceXAuthorization
         }
         _supportedPools[PoolId.unwrap(key.toId())] = supported;
         emit PoolSupportUpdated(key.toId(), supported);
+    }
+
+    /// @notice Set the mandate registry once, so vaults can validate their initial range against the
+    ///         LP's rulebook. Vaults created earlier read the value at initialization time.
+    function setMandateRegistry(address registry_) external onlyAdmin {
+        if (registry_ == address(0)) revert InvalidConfiguration();
+        if (mandateRegistry != address(0)) revert MandateRegistryAlreadySet();
+        mandateRegistry = registry_;
+        emit MandateRegistryUpdated(registry_);
     }
 
     /// @notice Emergency stop for new vault creation. Never touches existing custody.

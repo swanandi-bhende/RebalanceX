@@ -174,6 +174,22 @@ contract MandateRegistry is IMandateRegistry {
         return _rangeAllowed(mandate, referenceTick, tickLower, tickUpper);
     }
 
+    /// @notice Whether a vault's first range fits the mandate's static rules.
+    /// @dev Bounds, spacing and width only; centre deviation and containment need a round reference
+    ///      tick and are enforced on proposals instead.
+    function isInitialRangeAllowed(bytes32 mandateId, int24 tickLower, int24 tickUpper) public view returns (bool) {
+        Mandate storage mandate = _mandates[mandateId];
+        if (mandate.status != MandateStatus.Active) return false;
+        if (tickLower >= tickUpper) return false;
+        if (tickLower < TickMath.MIN_TICK || tickUpper > TickMath.MAX_TICK) return false;
+
+        int24 spacing = mandate.tickSpacing;
+        if (tickLower % spacing != 0 || tickUpper % spacing != 0) return false;
+
+        int256 width = int256(tickUpper) - int256(tickLower);
+        return width >= int256(uint256(mandate.minWidth)) && width <= int256(uint256(mandate.maxWidth));
+    }
+
     /// @notice Whether a proposal bound to `version` may still execute.
     /// @dev Material updates and the initial creation are the only writers of `version`, so a stale
     ///      proposal is rejected here without the coordinator storing version history.

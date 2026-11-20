@@ -82,4 +82,10 @@ interface IMandateRegistry {
         external
         view
         returns (bool);
+
+    /// @notice Whether a vault's first range satisfies the mandate's static rules: an active mandate,
+    ///         in-bounds and spacing-aligned ticks, and a width inside `[minWidth, maxWidth]`.
+    /// @dev Centre deviation and containment are round-relative and are deliberately not applied: the
+    ///      initial position establishes the range later rounds are measured against.
+    function isInitialRangeAllowed(bytes32 mandateId, int24 tickLower, int24 tickUpper) external view returns (bool);
 }
