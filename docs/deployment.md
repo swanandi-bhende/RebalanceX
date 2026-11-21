@@ -162,3 +162,50 @@ were reimplemented in `frontend/app/globals.css`.
 | `HookAddressNotValid` | hook deployed at an address whose bits do not match `getHookPermissions()` | mine the address again with `HookMiner` |
 | `--env-file-if-exists` unknown flag | Node < 22.9 | upgrade Node |
 | RPC env blank in `forge` | invoked directly instead of via `run.mjs` | use `node run.mjs forge ...` |
+
+## 11. Local deployment record (2026-11-21)
+
+Chain id **84532** (Anvil), manifest `backend/contracts/deployments/local.json`, deploy block 8.
+`npm run local:deploy` is idempotent from a clean chain; re-running on a dirty chain refuses to
+overwrite existing manifests.
+
+| Contract | Address |
+| --- | --- |
+| PoolManager | `0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9` |
+| PositionManager | `0x5FC8d32690cc91D4c39d9d3abcBD16989F875707` |
+| StateView | `0x0165878A594ca255338adfa4d48449f69242Eb8F` |
+| Permit2 (installed bytecode) | `0x000000000022D473030F116dDEE9F6B43aC78BA3` |
+| RebalanceXHook | `0x9bbA5B5E44092281366181c7EC87737e32e1ca00` |
+| PositionVaultFactory | `0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6` |
+| MandateRegistry | `0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0` |
+| RewardEscrow | `0x9A676e781A523b5d0C0e43731313A708CB607508` |
+| KeeperRegistry | `0x0B306BF915C4d645ff596e518fAf3F9669b97016` |
+| RebalanceCoordinator | `0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1` |
+| PositionVault | `0x94099942864EA81cCF197E9D71ac53310b1468D8` |
+| RXA (token0, reward/bond) | `0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0` |
+| RXB (token1) | `0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9` |
+| PoolSwapTest | `0xa513E6E4b8f2a923D98304ec87F64353C4D5C853` |
+
+Transaction evidence:
+
+| Step | Transaction |
+| --- | --- |
+| Hook CREATE2 | `0x89c7ce1ab07da482bb034e580f02518f828b42eeeecda3192d89af04cb6c94bc` |
+| Pool initialize | `0x6a8a31eb51f07050e94f94d3976648741628ad1910985866955fb84137ba73eb` |
+| Vault create | `0xe58e91faf6f3c9e916cc53a3d30f26146104f2607419a778c9e1b4af9e360484` |
+| Deposit | `0x9c8a2659dd4f2a51877da33cd1fe8be500d89053bc33076cd0843cced0db6e7c` |
+| Mandate create | `0x00d040feceeebb9ba8721a17500e7eee9bd99096a70859be2f605c0afcd1102f` |
+| Initial position mint | `0xd1f3d2a6aef30be79e17c299fe1b5f6ff95fca1999673789ab07232132dbbb17` |
+| Escrow funding | `0xa6f1c8e30b05c1212a45f515fbf4b2e09bc9d247a2157b580a211449c58357d5` |
+| Keeper registrations | `0x1e1335b3…8e4d`, `0x961fcd9e…84ad`, `0x4ebda13a…4fb5` |
+
+Broadcast artefacts: `backend/contracts/broadcast/DeployLocal.s.sol/84532/run-latest.json`
+(46 transactions).
+
+### Public testnet status
+
+Base Sepolia's official v4 addresses are recorded in §7 and were re-verified on 2026-11-21.
+RebalanceX itself is **not** deployed there for this submission: it needs a funded deployer key and
+the Hookathon rules do not require it. To deploy, follow §8 and note two differences from local:
+Permit2 is already deployed (skip the `anvil_setCode` step) and the demo `MockERC20` tokens should be
+replaced with neutral test tokens (see `code-provenance.md` §2 for the AGPL note).

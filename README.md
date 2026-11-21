@@ -1,202 +1,332 @@
 # RebalanceX
 
-A permissionless marketplace for active liquidity management on Uniswap v4. LPs define a management
-mandate, independent keepers compete to propose new tick ranges, and a custom hook enforces the
-selected plan during real position changes.
+A permissionless marketplace for active liquidity management on Uniswap v4. An LP writes a management
+mandate, independent keepers compete to propose the next tick range, and a custom hook enforces the
+selected plan at the moment liquidity actually moves.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-> **Status:** the full contract set — hook, vault, factory, mandate registry, keeper registry and
-> coordinator — is implemented and tested against a real local Uniswap v4 stack, including a stateful
-> invariant campaign. The backend is implemented too: three competing keeper agents in
-> `backend/keepers`, the event indexer in `backend/indexer` and the read API in `backend/api`. A full
-> round (open → three competing proposals → selection → execution → range migration) runs locally
-> against a seeded deployment; see [docs/local-demo.md](docs/local-demo.md). The frontend in
-> `frontend/` is a Next.js App Router app following `frontend/design/template.html`: landing, LP
-> dashboard, create-mandate, mandate details, keeper dashboard, proposal comparison and execution
-> history, with wagmi wallet connection, network detection and transaction state.
-> Design: [docs/architecture.md](docs/architecture.md).
+**Status:** full stack integrated and running against a local Anvil deployment (chain id 84532).
+Contracts, indexer, read API, three keeper agents and the Next.js frontend share one chain and one
+deployment manifest; a complete round — open → three competing proposals → deterministic selection →
+position migration through `PositionManager` → hook authorization → reward payout → reputation
+update — has been executed and recorded here with transaction hashes. **221 Foundry tests** pass, the
+ABI drift check is clean, and `tsc` + `next build` pass. Not audited, testnet-only.
 
-## Why
+## Problem statement
 
-Concentrated liquidity has to be repositioned as price moves. Today an LP either runs a bot or hands
-unbounded authority to one automation provider. RebalanceX makes that a competitive, rule-bound
-market:
+Concentrated liquidity only earns fees while the price stays inside the position's range, so active
+LPs must reposition repeatedly. Today that means one of two bad options: run your own bot, or hand
+unbounded discretionary authority to an automation provider. Neither gives the LP a verifiable
+rulebook, a competitive price for the work, or a way to audit what was actually executed.
 
-- **LP-defined boundary** — width, centre deviation, slippage, reward cap, cooldown and exit are constraints, not suggestions.
-- **Open competition** — any staked keeper can propose a range for the same mandate.
-- **Transparent selection** — hard filters first, then a deterministic integer score with published tie-breakers.
-- **Hook-enforced execution** — `RebalanceXHook` validates that liquidity is added or removed only by a registered vault with an active execution context.
-- **Onchain accountability** — executions, expiries and rewards are recorded; slashing applies only to objectively verifiable missed commitments.
+RebalanceX turns repositioning into a market with rules the LP writes and contracts enforce:
 
-Requirements: [docs/PRD v1.txt](docs/PRD%20v1.txt).
+- the LP defines width, centre deviation, drift, slippage, reward cap, cooldown and exit;
+- any staked keeper can bid a range and a fee for the same round;
+- a deterministic integer score picks the winner, with published tie-breakers;
+- the vault — not the keeper — owns the position and executes the selected range;
+- a hook rejects every liquidity change that is not an authorized vault operation in that pool.
 
-## Layout
+## Product
 
+| Surface | Route | What it does |
+| --- | --- | --- |
+| Landing | `/` | live mandates, keepers and pool state |
+| LP dashboard | `/dashboard` | vault state, range, escrow, pause/resume/exit |
+| Create mandate | `/mandates/new` | ordered, refresh-resilient step runner (8 steps) |
+| Mandate detail | `/mandates/[id]` | rules, rounds, escrow, position |
+| Keeper dashboard | `/keepers` | wallet, registration, stake, counters, available mandates, your proposals |
+| Propose | `/keepers/propose/[mandateId]` | inspect the pool/position, preview eligibility and score, submit onchain |
+| Proposal comparison | `/rounds/[id]` | every proposal with penalties, score, eligibility and execution status; winner highlighted |
+| History | `/history` | executions and payouts from the indexer |
+
+Reads go straight to the contracts; the read API supplies indexed ids (mandates, rounds, proposals)
+and the execution ledger. No screen falls back to mock protocol data.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph Browser
+    UI[Next.js app<br/>wagmi + viem] -->|reads / writes| RPC
+    DEV[dev-only signer route<br/>/api/local-wallet] -.->|local chain only| RPC
+  end
+  subgraph Chain[Anvil 84532 / Base Sepolia]
+    RPC[EVM RPC]
+    PM[Uniswap v4 PoolManager]
+    POSM[PositionManager]
+    SV[StateView]
+    H[RebalanceXHook]
+    F[PositionVaultFactory]
+    V[PositionVault]
+    MR[MandateRegistry]
+    KR[KeeperRegistry]
+    RE[RewardEscrow]
+    CO[RebalanceCoordinator]
+  end
+  subgraph Backend
+    IX[indexer] -->|event logs| RPC
+    IX --> STATE[.data/indexer-state.json]
+    API[read API :4000] --> STATE
+    K1[keeper Alpha] -->|discover, propose, execute| RPC
+    K2[keeper Beta] --> RPC
+    K3[keeper Gamma] --> RPC
+  end
+  UI --> API
+  POSM --> H
+  H --> F
+  F --> V
+  CO --> V
+  CO --> MR
+  CO --> KR
+  CO --> RE
+  V --> POSM
+  POSM --> PM
+  SV --> PM
 ```
-frontend/   Next.js app (App Router, Tailwind 4); design/ holds the original UI reference
-backend/    contracts/ (Foundry, Uniswap v4 hook), keepers/, api/, indexer/
-docs/       PRD, event docs, architecture
-assets/     agent directives, diagrams, screenshots, demo
+
+Execution path: keeper proposal → coordinator filters and scores → selected keeper calls
+`executeProposal` → coordinator rechecks the mandate, drift, trigger and version → vault builds one
+`PositionManager.modifyLiquidities` batch (`DECREASE_LIQUIDITY`, `BURN_POSITION`, `MINT_POSITION`,
+`CLOSE_CURRENCY`) → hook validates the vault's short-lived execution context → PositionManager mints
+the new NFT to the vault → coordinator pays the keeper from escrow and updates reputation.
+
+## Hook permissions and callback behavior
+
+`RebalanceXHook` is deployed at a CREATE2 address whose low bits encode its permissions. On the live
+local deployment:
+
+| Item | Value |
+| --- | --- |
+| Hook address | `0x9bbA5B5E44092281366181c7EC87737e32e1ca00` |
+| `address & 0x3fff` | `0xa00` |
+| Required flags | `beforeAddLiquidity` (1 << 11 = `0x800`) + `beforeRemoveLiquidity` (1 << 9 = `0x200`) |
+| `getHookPermissions()` | only those two callbacks return true |
+| Hook data | 96 bytes: `vault ‖ executionId ‖ action` (`InitialMint`, `Rebalance`, `Exit`) |
+| Emitted per authorized leg | `LiquidityModificationAuthorized(vault, poolId, action, executionId, tickLower, tickUpper, liquidityDelta)` |
+
+A callback reverts unless all of the following hold: the caller is the `PoolManager`; the liquidity
+sender is the configured `PositionManager`; the pool is supported by the factory; the vault is
+factory-registered; the action matches the callback direction (add for `InitialMint`/`Rebalance`,
+remove for `Exit`); and the factory reports that this exact leg of this exact execution is open.
+
+## PositionManager integration
+
+The vault never touches PoolManager directly. It builds Uniswap's action byte stream and calls the
+official `PositionManager.modifyLiquidities(unlockData, deadline)`:
+
+- **Initial position** — `MINT_POSITION` + `CLOSE_CURRENCY`, after the vault checks width bounds
+  against the mandate; the NFT is minted to the vault, which records `positionTokenId` and ticks.
+- **Rebalance** — `DECREASE_LIQUIDITY` (old id), `BURN_POSITION`, `MINT_POSITION` (new range),
+  `CLOSE_CURRENCY`, in one atomic batch; the old NFT is burned and a new one minted to the vault.
+- **Exit** — `DECREASE_LIQUIDITY` + `BURN_POSITION` + `TAKE_PAIR`, then `Closed`; the LP withdraws.
+
+Tokens settle through Permit2 at its canonical address; the vault approves Permit2 only for its two
+pool currencies, and only the PositionManager can pull. Verified on the local chain: after round 17
+the PositionManager minted token **6** to the vault (both `ownerOf(6)` and
+`vault.positionTokenId()` return the vault / `6`), and the vault's ticks are `1980…4380`.
+
+## Proposal scoring formula
+
+Hard filters run first: mandate active, version current, deadline valid
+(`now < deadline ≤ proposalDeadline + executionWindow`), reward ≤ cap, drift ≤ mandate drift, tick
+ordering and bounds, tick-spacing alignment, width inside `[minWidth, maxWidth]`, centre within
+`maxCenterDeviation`, and containment when the mandate requires it. A failing proposal is stored as
+`Rejected` with a reason code and is never scored.
+
+Survivors are scored in integers, all values scaled by `1e18`:
+
+```text
+widthPenalty   = |(tickUpper - tickLower) - targetWidth| * 1e18 / maxWidth
+centerPenalty  = |(tickLower + tickUpper)/2 - referenceTick| * 1e18 / maxCenterDeviation
+rewardPenalty  = requestedReward * 1e18 / maxKeeperReward
+score          = (widthPenalty*widthWeight + centerPenalty*centerWeight + rewardPenalty*rewardWeight) / 1e6
 ```
+
+Weights are LP mandate parameters in ppm that must sum to exactly 1,000,000 with an 800,000 per-weight
+cap (demo: 25 % width, 25 % centre, 50 % reward). Lower is better. Ties break on lower reward, then
+earlier submission, then keeper address, then proposal id. The frontend recomputes every penalty and
+score from `ScoringLib`'s formula and flags any divergence from stored state.
 
 ## Setup
 
-Requires Node >= 22.9, Foundry, and Git.
+Requires Node >= 22.9, Foundry, Git.
 
 ```bash
 npm install
-npm run contracts:setup    # fetch the pinned Uniswap v4 + forge-std sources into backend/contracts/lib
-cp .env.example .env       # single shared env file, never committed
+npm run contracts:setup                 # fetch pinned v4-core, v4-periphery, permit2, forge-std
+cp .env.example .env                    # one shared env file; never commit it
+npm run contracts:build                 # compile
 ```
 
-Third-party sources are fetched on demand and gitignored, so this repository contains only
-RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
-
-## Run
-
-| Command | What it does |
-| --- | --- |
-| `npm run web` | Next.js dev server on :3000 (reads the root `.env` through `next.config.mjs`) |
-| `npm run api` | Read API, `GET /api/health` on :4000 |
-| `npm run indexer` | Event indexer bootstrap (verifies chain id against RPC) |
-| `npm run keepers` | All three keeper agents in one process |
-| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | One keeper process per agent |
-| `npm run local:deploy` | Deploy and seed the whole stack on the local chain, then rewrite `.env` |
-| `npm run local:env` | Regenerate `.env` from `backend/contracts/deployments/local.json` |
-| `npm run local:move` | Move the demo pool to `DEMO_TARGET_TICK` (default 1500) so the rebalance trigger fires |
-| `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
-| `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests: 221 total — hook, vault/factory, mandate registry, keeper registry, coordinator, security and an invariant/fuzz campaign, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
-| `npm run anvil` | Local chain on chain id 84532 |
-| `npm run typecheck` | `tsc --noEmit` in every workspace |
-
-Foundry does not read the root `.env`, so deployment commands go through the launcher:
+Start a local chain (terminal 1) and deploy + seed everything (terminal 2):
 
 ```bash
-node run.mjs forge script backend/contracts/script/Deploy.s.sol --root backend/contracts --rpc-url $RPC_URL --broadcast
+npm run anvil
+npm run local:deploy                    # writes .env from the deployment manifest
 ```
 
-## Local demo
+`local:deploy` deploys the v4 stack, Permit2 (canonical address, `anvil_setCode`), the seven
+RebalanceX contracts, creates the demo vault + mandate, mints the initial position, funds escrow and
+registers the three keeper wallets. `npm run local:env` regenerates `.env` from
+`backend/contracts/deployments/local.json` without redeploying.
 
-The backend can be exercised end to end with no testnet funds. Against `npm run anvil`:
+## Root `.env` configuration
 
-```bash
-npm run local:deploy    # deploy + seed vault, mandate and three staked keepers; writes .env
-npm run indexer         # event indexer → .data/indexer-state.json
-npm run api             # read API on :4000
-npm run local:move      # move the price to tick 1500, outside the vault's -600..600 range
-npm run keepers         # Alpha, Beta and Gamma compete for the round
-```
+All processes read the single root `.env` (the frontend loads it in `next.config.mjs`, the API,
+indexer and keepers use `--env-file-if-exists`, and Foundry commands go through `run.mjs`).
 
-Each agent proposes its own width (600 / 1200 / 2400 ticks), the coordinator selects the lowest
-score after the 45 s window, and the selected keeper executes the rebalance through the vault, moving
-the position to the winning range. `npm run local:env` regenerates `.env` from
-`backend/contracts/deployments/local.json`; the keeper keys it writes are anvil's public development
-keys and are only valid on the local chain. Step-by-step runbook, expected output and troubleshooting:
-[docs/local-demo.md](docs/local-demo.md). Backend references:
-[backend/api/README.md](backend/api/README.md), [backend/indexer/README.md](backend/indexer/README.md),
-[backend/keepers/README.md](backend/keepers/README.md).
-
-## Pinned Uniswap v4
-
-`v4-periphery` has no git tags, so the pair is pinned by commit (matching periphery's own lockfile).
-Revisions are recorded in `contracts:setup`; the sources themselves are not committed:
-
-| Dependency | Commit | Version |
+| Group | Variables | Notes |
 | --- | --- | --- |
-| v4-core | `59d3ecf5` | 1.0.2 |
-| v4-periphery | `c6e4754d` | 1.0.4 |
-| permit2 | `cc56ad0f` | — |
+| Chain | `CHAIN_ID`, `RPC_URL` | local demo `84532` / `http://127.0.0.1:8545` |
+| Uniswap v4 | `POOL_MANAGER_ADDRESS`, `POSITION_MANAGER_ADDRESS`, `STATE_VIEW_ADDRESS` | official Base Sepolia values in `.env.example`; local values after `local:deploy` |
+| RebalanceX | `REBALANCE_HOOK_ADDRESS`, `MANDATE_REGISTRY_ADDRESS`, `KEEPER_REGISTRY_ADDRESS`, `COORDINATOR_ADDRESS`, `VAULT_FACTORY_ADDRESS`, `REWARD_ESCROW_ADDRESS`, `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | written by `local:deploy` |
+| Browser | `NEXT_PUBLIC_*` (chain, RPC, API URL, explorer, all addresses, pool tokens/fee/spacing, keeper identities, min stake) | only `NEXT_PUBLIC_*` reaches the bundle |
+| Local dev wallet | `NEXT_PUBLIC_ENABLE_LOCAL_WALLET`, `ANVIL_LOCAL_WALLET_KEY` | development-only signer; key is server-side and never shipped |
+| API / indexer | `API_PORT`, `API_CORS_ORIGIN`, `INDEXER_START_BLOCK`, `INDEXER_POLL_MS` | indexer starts at the deployment block |
+| Keepers | `KEEPER_ALPHA/BETA/GAMMA_PRIVATE_KEY`, `KEEPER_*_REWARD`, `KEEPER_POLL_MS`, `KEEPER_START_BLOCK`, `KEEPER_DRY_RUN`, `KEEPER_LOG_FILE` | one dedicated wallet per agent |
 
-Target chain: **Base Sepolia (84532)**. PoolManager `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408`,
-PositionManager `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80`, StateView
-`0x571291b572ed32ce6751a2cb2486ebee8defb9b4` — all verified on-chain (see docs/architecture.md §5).
+Secrets never live in `NEXT_PUBLIC_*`. The local anvil key is read only by
+`frontend/app/api/local-wallet/route.ts`, which refuses to run unless `NODE_ENV === "development"`,
+the enable flag is set, and both the request host and the RPC are loopback.
 
-## Hook and execution flow
+## Test commands
 
-`RebalanceXHook` enables exactly two callbacks — `beforeAddLiquidity` (bit 11) and
-`beforeRemoveLiquidity` (bit 9), mining mask `0xA00` — and is stateless: it verifies the PoolManager
-caller and PositionManager sender, then asks the authorization registry whether this exact operation
-(`vault, poolId, action, executionId, tickLower, tickUpper, liquidityDelta`) is permitted. Actions are
-`InitialMint`, `Rebalance` and `Exit`, passed through 96 bytes of hook data. Full design:
-[docs/hook-design.md](docs/hook-design.md).
+```bash
+npm run contracts:test        # 221 Foundry tests (hook, vault, factory, registries, coordinator, security, invariants)
+npm run contracts:test:ir     # same suite through the via-IR profile
+npm run contracts:fmt         # formatting check for contracts
+npm run verify:abis           # ABI drift check (102 signatures used, 0 missing)
+npm run typecheck             # tsc --noEmit across all workspaces
+npm run build:web             # next build
+```
 
-Execution path: keeper proposal → coordinator validates hard constraints and scores → selected keeper
-calls `executeProposal` → vault calls `PositionManager.modifyLiquidities()` with `DECREASE_LIQUIDITY`,
-`MINT_POSITION`, `BURN_POSITION` and `CLOSE_CURRENCY` in one batch → hook validates vault + execution
-context → reward paid from the LP-funded escrow. The local integration tests already run that
-PositionManager path against a hook deployed at a `HookMiner`-mined `0xA00` address; evidence is in
-[docs/testing.md](docs/testing.md).
+## Frontend, API and keeper startup
 
-## Proposals and selection
+| Command | Purpose |
+| --- | --- |
+| `npm run web` | Next.js dev server on `:3000` |
+| `npm run api` | read API on `:4000` (`/api/health`, pools, mandates, rounds, proposals, keepers, executions) |
+| `npm run indexer` | event indexer, writes `.data/indexer-state.json` and `.data/indexer-health.json` |
+| `npm run keepers` | all three keeper agents in one process |
+| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one agent per process |
+| `npm run local:move` | move the demo pool price (`DEMO_TARGET_TICK`, default 1500) to trigger a round |
 
-`RebalanceCoordinator` runs one round per mandate. Keepers submit candidate ranges and rewards; hard
-constraints are filtered first, then survivors get a deterministic integer score
-`(widthPenalty × widthWeight + centerPenalty × centerWeight + rewardPenalty × rewardWeight) / 1e6`,
-lower is better. Weights are LP mandate parameters in parts per million that sum to 1 000 000 with an
-80 % per-weight cap; no APR, forecast or keeper yield claim feeds the score. Ties break on lower
-reward, then earlier submission, then keeper address, then proposal id. The selected keeper is the
-only one who can execute, and the coordinator rechecks mandate version, range, reward, tick drift and
-containment before calling the vault. Round states: `OPEN → SELECTED → EXECUTED`, plus `EXPIRED`,
-`CANCELLED` and `FAILED`. Design: [docs/coordinator-design.md](docs/coordinator-design.md), scoring:
-[docs/scoring.md](docs/scoring.md).
+A demo round, end to end:
 
-## Keepers
+```bash
+npm run local:deploy && npm run indexer & npm run api & npm run web &
+npm run keepers
+npm run local:move            # price leaves the current range, agents open a round
+# 45 s window → deterministic selection → selected keeper executes → payout
+```
 
-`KeeperRegistry` is open registration with a configurable minimum stake. Stake is split into
-available and locked collateral, only available stake can be unstaked, and every withdrawal waits out
-a cooldown. Execution, expiry and reward counters can only be written by operator contracts, so a
-keeper cannot edit its own reputation; the only penalty is an objective expiry charge on locked bond,
-capped and paid to a fixed recipient. Details: [docs/keeper-design.md](docs/keeper-design.md).
+## Contract addresses and transaction evidence (local chain 84532)
 
-Three offchain agents compete for every mandate, each with its own wallet and strategy: Alpha
-proposes a tight range, Beta the mandate's target width, Gamma the maximum width. They discover
-mandates from events, read the pool through `StateView`, propose and then execute only their own
-selected proposal. Start them with `npm run keeper:alpha`, `keeper:beta`, `keeper:gamma`, or all three
-with `npm run keepers`; `KEEPER_DRY_RUN=1` plans without sending. Setup:
-[backend/keepers/README.md](backend/keepers/README.md), design:
-[docs/keeper-agents.md](docs/keeper-agents.md).
+From `backend/contracts/deployments/local.json`; every address has code and its references were
+read back (see [docs/smart-contracts.md](docs/smart-contracts.md) §4).
 
-## Rewards and escrow
+| Contract | Address |
+| --- | --- |
+| PoolManager | `0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9` |
+| PositionManager | `0x5FC8d32690cc91D4c39d9d3abcBD16989F875707` |
+| StateView | `0x0165878A594ca255338adfa4d48449f69242Eb8F` |
+| Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` |
+| RebalanceXHook | `0x9bbA5B5E44092281366181c7EC87737e32e1ca00` |
+| PositionVaultFactory | `0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6` |
+| MandateRegistry | `0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0` |
+| RewardEscrow | `0x9A676e781A523b5d0C0e43731313A708CB607508` |
+| KeeperRegistry | `0x0B306BF915C4d645ff596e518fAf3F9669b97016` |
+| RebalanceCoordinator | `0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1` |
+| PositionVault (demo mandate) | `0x94099942864EA81cCF197E9D71ac53310b1468D8` |
+| RXA / RXB (token0 / token1) | `0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0` / `0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9` |
+| Pool id (RXA/RXB 0.30 %, spacing 60, hook) | `0x8841a6a0fe949ac82f944993bc21f23e48b7e77a627489ee9f0ffa7d517cf0d7` |
+| Demo mandate id | `0xe8bffda6bee0ddd2f6e183f60f7eeeba448b0f855ec39b2805771d5bba22c33b` |
 
-`RewardEscrow` holds one reward token per deployment and a separate balance per mandate. The LP funds
-it up to the mandate's reward cap before a round opens — the coordinator refuses to open an unfunded
-round — and the selected keeper is paid only after a successful rebalance, in the same transaction.
-The escrow accepts one payout per round id, so a reward cannot be claimed twice; failed, expired and
-cancelled rounds pay nothing; and the LP reclaims the unused balance after closing the mandate.
-Expiring a selected keeper requires a provably missed `executionDeadline` and charges a fixed,
-capped percentage of the locked bond only. Design: [docs/escrow-design.md](docs/escrow-design.md).
+Deployment and seeding transactions (`forge script` broadcast, block 8+):
 
-## Mandates
+| Step | Transaction |
+| --- | --- |
+| Hook CREATE2 | `0x89c7ce1ab07da482bb034e580f02518f828b42eeeecda3192d89af04cb6c94bc` |
+| Pool initialize (with hook in the pool key) | `0x6a8a31eb51f07050e94f94d3976648741628ad1910985866955fb84137ba73eb` |
+| Vault create | `0xe58e91faf6f3c9e916cc53a3d30f26146104f2607419a778c9e1b4af9e360484` |
+| LP deposit | `0x9c8a2659dd4f2a51877da33cd1fe8be500d89053bc33076cd0843cced0db6e7c` |
+| Mandate create | `0x00d040feceeebb9ba8721a17500e7eee9bd99096a70859be2f605c0afcd1102f` |
+| Initial position mint (hook-authorized) | `0xd1f3d2a6aef30be79e17c299fe1b5f6ff95fca1999673789ab07232132dbbb17` |
+| Reward escrow funding | `0xa6f1c8e30b05c1212a45f515fbf4b2e09bc9d247a2157b580a211449c58357d5` |
+| Keeper registrations (Alpha / Beta / Gamma) | `0x1e1335b3f3101639f28bbc9ce33502ef79c5fabd2f8f8bf3518c3c409afe8e4d` / `0x961fcd9ef4706b890b75d0b517b2c90daaf5013470287ed428a44c83691284ad` / `0x4ebda13ae80c1ee24e797013eaa82f12f0780269e48a323e9a1d5acd189e4fb5` |
 
-`MandateRegistry` stores one LP-owned rulebook per vault: target/min/max range width, maximum centre
-deviation, trigger buffer, tick drift, slippage bound, token caps, reward cap, cooldown and proposal
-window. Material updates bump `mandateVersion`, so proposals bound to an older version stop being
-executable, and updates are refused while the vault is mid-execution. Rules and lifecycle:
-[docs/mandate-design.md](docs/mandate-design.md).
+Round 17 — three proposals, deterministic selection, migration, payout:
 
-## Vault custody
+| Step | Transaction |
+| --- | --- |
+| `openRound` | `0x3e61067b6fbdae546d88ef8043e23b97a5e5a184aacfae8b0a41068fb670d539` |
+| Proposal 32 (Gamma) | `0x475cdf49986733921eb173e952f2152bee381125d8e481310fadb86756dcb5b8` |
+| Proposal 33 (Alpha) | `0x9198b5060112869cb4d25d32667228ab9be907cc2ee0ca44c464f6b5dc3c4b8c` |
+| Proposal 34 (Beta) | `0x1721afdaf199df530ea3c6da8b6d0341e20e250c72385aff91e5003db85a5555` |
+| `finalizeRound` (selects 32) | `0x1a72939c81a6c1685441f70bdc7c61b98f6180f0b9018616305121e22799456f` |
+| `executeProposal` + payout + hook authorizations | `0x53dcaa15a5855732f7c2079ee619909d132c856271b7af49ef44df2d4c96608e` |
 
-`PositionVaultFactory` creates exactly one `PositionVault` per LP mandate and is the registry the hook
-consults. The vault holds the PositionManager NFT and the LP's deposited tokens, pauses and exits on
-the LP's word alone, and only moves the range when its coordinator asks. The LP mints the first range
-through the official `PositionManager.modifyLiquidities()` path (`MINT_POSITION` + `CLOSE_CURRENCY`
-after a mandate check on width bounds); the NFT is minted to the vault, its id and ticks are recorded,
-and unused deposit stays in the vault. Each PositionManager call
-opens a short-lived execution context listing the exact legs (ticks + signed delta) that call may
-touch, then clears it, so approvals cannot be replayed. Design and authority table:
-[docs/vault-design.md](docs/vault-design.md).
+Result: NFT 5 → 6, ticks `1980…4380`, the new NFT owned by the vault, keeper Gamma at 3 successful
+executions and 0.75 RX earned. LP pause/resume: `0xfbef1f4d692355b9be85a6ee2b8bc5dba5646fce4dacf4a6fb958f7dfd5c785c`
+(status Active → Paused) and `0x6d11e3285fb9433145b8bd9c2c550a228904bab0276e595f1b3a772751391cde`
+(Paused → Active). Full evidence and reproduction steps: [docs/testing.md](docs/testing.md) §14.
 
-## Limitations
+### Target testnet (Base Sepolia, 84532)
 
-Hackathon MVP. Not audited, no yield or impermanent-loss guarantee, one pool, one position per vault,
-no cross-chain or external-NFT management. The vault holds the position NFT while a mandate is active.
-Testnet only.
+Official Uniswap v4 addresses were re-confirmed against the Uniswap deployments feed and verified
+on chain on 2026-11-21 (bytecode present, `poolManager()` cross-checked):
+
+| Contract | Address |
+| --- | --- |
+| PoolManager | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` |
+| PositionManager | `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80` |
+| StateView | `0x571291b572ed32ce6751a2cb2486ebee8defb9b4` |
+| Universal Router | `0x492e6456d9528771018deb9e87ef7750ef184104` |
+| Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` |
+
+No RebalanceX contracts are deployed to Base Sepolia for this submission: the deployment needs a
+funded deployer key, and the local integration run is the evidence base. The deployment script is
+chain-agnostic (`DeployLocal.s.sol`), and [docs/deployment.md](docs/deployment.md) §8 records the
+exact order and the pre-flight checks for a public deployment.
 
 ## Partner integrations
 
-No partner integrations.
+**No partner integrations.** No sponsor SDK, hosted service or API key from a partner is used. The
+only external protocol is Uniswap v4 itself (PoolManager, PositionManager, StateView, Permit2), used
+directly through its deployed contracts and pinned open-source packages
+(`backend/contracts/src/PositionVault.sol`, `RebalanceXHook.sol`, `script/DeployLocal.s.sol`).
+
+## Known limitations
+
+- Hackathon MVP, unaudited. Testnet/local only.
+- One pool and one position per vault; no cross-chain or external-NFT management.
+- The vault holds the position NFT while a mandate is active; the LP's exit is the escape hatch.
+- No fee accounting beyond "fees stay in the vault"; no performance fee, no yield claim.
+- Keepers are trusted for liveness only; a selected keeper can let the round expire and pay a
+  bounded penalty.
+- Scoring is deterministic and integer-based, not an optimization or forecasting model.
+- The three keeper agents are demo strategies in one process, not production operators.
+- Local demo tokens are solmate-derived `MockERC20` (AGPL-3.0); see
+  [docs/code-provenance.md](docs/code-provenance.md).
+- No fork test against Base Sepolia; local v4 stack only.
+- Testnet deployment not performed for this submission (no funded key); see deployment notes.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | components, decisions, verified v4 interfaces, target chain |
+| [docs/smart-contracts.md](docs/smart-contracts.md) | contract reference, wiring, ABI verification |
+| [docs/keeper-system.md](docs/keeper-system.md) | registry economics, agent loop, evidence |
+| [docs/scoring.md](docs/scoring.md) | formula, weights, tie-breakers, worked examples |
+| [docs/security.md](docs/security.md) | authority matrix, adversarial cases, residual risk |
+| [docs/testing.md](docs/testing.md) | 221-test breakdown, invariants, integrated run |
+| [docs/deployment.md](docs/deployment.md) | runbook, env, local record, testnet plan |
+| [docs/code-provenance.md](docs/code-provenance.md) | authorship, vendored code, licenses |
+| [docs/local-demo.md](docs/local-demo.md) | step-by-step local demo |
+| [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) | design rationale per module |
 
 ## License
 

@@ -137,3 +137,20 @@ forge test --gas-report
 Current result: **221 tests passing** in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
+
+## 7. Release review (2026-11-21)
+
+Checks performed against the integrated local deployment, in addition to the suites above:
+
+| Area | Finding |
+| --- | --- |
+| Dev signer route | `/api/local-wallet` refuses to load unless `NODE_ENV=development`, `NEXT_PUBLIC_ENABLE_LOCAL_WALLET` is set, the request host is loopback and the RPC URL is loopback. The key never appears in the client bundle; the route is a POST-only same-origin handler. |
+| Hook gating | All `LiquidityModificationAuthorized` events on the local chain at the time of the review (8) belong to vault-driven batches; a direct `PositionManager.modifyLiquidities` without a vault context reverts with `LiquidityModificationNotAuthorized` (covered by `test_ForgedExecutionContextIsRejectedThroughPositionManager`). |
+| Hook address | Low 14 bits `0xa00` and `getHookPermissions()` agree with the mined salt; a wrong-flag deployment cannot pass the constructor's `Hooks.validateHookPermissions` check. |
+| Keeper keys | Three dedicated anvil development keys, documented as public, never the deployer or LP key. No key is logged by the agents; the transcript records hashes and outcomes only. |
+| Escrow | Round 17 payout moved 0.25 RX and `rewardPaid(17)` is true; `invariant_NoRoundPaysTwice` and `invariant_PayoutTotalsMatch` remain green. |
+| Exit availability | The exit path does not consult the coordinator or the round state; `test_ExitIsAvailableWhilePausedWithoutCoordinator` proves it while paused. |
+| Scope | Local chain only. No audit, no bug bounty, no mainnet deployment. Treat the contracts as experimental. |
+
+Operational note: the local `MockERC20` demo tokens are solmate-derived (AGPL-3.0); see
+`code-provenance.md` §2 before reusing them outside the local demo.

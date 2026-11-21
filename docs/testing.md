@@ -340,3 +340,65 @@ attempts the same round a second time), and `advanceTime(seconds)`.
   ERC20 semantics (see [security.md](security.md) §5).
 - No formal verification or long-running fuzzing campaign. The two invariants run 64 × 40 by default;
   raise `default.invariant.runs`/`depth` for a deeper soak.
+
+## 14. Integrated end-to-end run (local chain)
+
+Run on Anvil (chain id 84532) with the deployment from `deployments/local.json`, all five processes
+live: node, indexer, API, Next.js dev server, three keeper agents. This is a chain run, not a test
+harness: every value below comes from a transaction receipt or a contract read.
+
+### Round 17 — competition, selection, migration, payout
+
+| Step | Transaction | Observed result |
+| --- | --- | --- |
+| `openRound(mandateId, 3200)` | `0x3e61067b6fbdae546d88ef8043e23b97a5e5a184aacfae8b0a41068fb670d539` | round 17 opened, 45 s proposal window |
+| Proposal 32 — Gamma | `0x475cdf49986733921eb173e952f2152bee381125d8e481310fadb86756dcb5b8` | range 1980…4380, ask 0.25, score 0.2667 |
+| Proposal 33 — Alpha | `0x9198b5060112869cb4d25d32667228ab9be907cc2ee0ca44c464f6b5dc3c4b8c` | range 2880…3480, ask 0.40, score 0.2792 |
+| Proposal 34 — Beta | `0x1721afdaf199df530ea3c6da8b6d0341e20e250c72385aff91e5003db85a5555` | range 2580…3780, ask 0.60, score 0.3167 |
+| `finalizeRound(17)` | `0x1a72939c81a6c1685441f70bdc7c61b98f6180f0b9018616305121e22799456f` | proposal 32 selected (lowest score) |
+| `executeProposal(17)` | `0x53dcaa15a5855732f7c2079ee619909d132c856271b7af49ef44df2d4c96608e` | two `LiquidityModificationAuthorized` events (burn −1e18, mint +1e18), NFT 5 → 6, ticks 1980…4380, payout 0.25 RX |
+
+Post-conditions read back after the run:
+
+| Check | Value |
+| --- | --- |
+| `PositionManager.ownerOf(6)` | vault `0x9409…68D8` |
+| `vault.positionTokenId()` | 6 |
+| `vault.currentTickLower/Upper()` | 1980 / 4380 |
+| `coordinator.getRound(17).status` | Executed |
+| `escrow.rewardPaid(17)` | true |
+| `keeperRegistry.getKeeper(gamma)` | 3 successful, 0 expired, 0.75 RX earned |
+| API `/api/health` | ok, lag 0, counts 1/2/16/35/4/3/3 at the time of the check (agents keep proposing afterwards) |
+| API keeper record vs `getKeeper` | identical counters and rewards |
+
+### LP pause and resume
+
+| Action | Transaction | Status |
+| --- | --- | --- |
+| `pauseManagement()` | `0xfbef1f4d692355b9be85a6ee2b8bc5dba5646fce4dacf4a6fb958f7dfd5c785c` | 1 (Active) → 2 (Paused) |
+| `resumeManagement()` | `0x6d11e3285fb9433145b8bd9c2c550a228904bab0276e595f1b3a772751391cde` | 2 (Paused) → 1 (Active) |
+
+While paused, `openRound` reverts with the vault-status error and the coordinator refuses to
+execute; the UI disables management controls and keeps the exit available.
+
+### Emergency exit
+
+Covered by the Foundry suite rather than re-run on the demo vault (the vault is the LP's only demo
+position and was left usable): `test_ExitClosesPositionAndKeepsAssetsInVault`,
+`test_ExitIsAvailableWhilePausedWithoutCoordinator`, `test_ExitRejectsNonOwner`, `test_ExitTwiceReverts`,
+`test_WithdrawRequiresClosedStatus`, `test_WithdrawPaysOnlyTheOwner`, and the hook's
+`test_RemoveLiquidity_AuthorizedExit`. All pass in §7 and §11.
+
+### Reproducing
+
+```bash
+npm run anvil            # terminal 1
+npm run local:deploy     # terminal 2
+npm run indexer & npm run api & npm run web &
+npm run keepers
+npm run local:move       # move price out of the active range
+```
+
+Rounds 13–16 in the local database are earlier test artefacts (expired, gas-starved, wrong-deadline
+rejection, then a UI-driven execution) kept deliberately to exercise the failure paths; round 17 is
+the clean release demonstration.

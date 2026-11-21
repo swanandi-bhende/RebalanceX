@@ -26,6 +26,7 @@
     "contracts:test": "forge test --root backend/contracts",
     "contracts:test:ir": "forge test --root backend/contracts --via-ir",
     "contracts:fmt": "forge fmt --root backend/contracts",
+    "verify:abis": "node scripts/check-abis.mjs",
     "anvil": "anvil --chain-id 84532 --block-time 2",
     "env:check": "node run.mjs node --version",
     "local:deploy": "cd backend/contracts && forge script script/DeployLocal.s.sol --rpc-url ${RPC_URL:-http://127.0.0.1:8545} --broadcast --slow --non-interactive && cd ../.. && node scripts/local-env.mjs",

@@ -141,6 +141,10 @@ then verified against the live chain (bytecode present, `poolManager()` cross-ch
 | PoolManager | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` | 24,009 bytes deployed |
 | PositionManager | `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80` | 23,877 bytes; `poolManager()` → PoolManager above |
 | StateView | `0x571291b572ed32ce6751a2cb2486ebee8defb9b4` | 3,531 bytes; `poolManager()` → PoolManager above |
+| Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | canonical; the PositionManager pulls through it |
+
+Re-verified on 2026-11-21: both `PositionManager.poolManager()` and `StateView.poolManager()`
+return `0x05E7…3408`, and the Permit2 and Universal Router addresses resolve to deployed code.
 
 Alternatives recorded for fallback: Unichain Sepolia (1301) and Ethereum Sepolia (11155111), both
 with official deployments. Base Sepolia wins on RPC reliability, faucet availability, explorer
@@ -243,3 +247,53 @@ npm run indexer                             # RPC chain id must match CHAIN_ID
 npm run keepers                             # reports configured keeper keys
 npm run web                                 # Next dev on :3000
 ```
+
+## 10. Integrated runtime (release, 2026-11-21)
+
+The release candidate is one chain, one deployment manifest and five processes. Nothing in the
+system holds a private copy of protocol state except the indexer, which is derived and rebuildable.
+
+| Component | Talks to | Direction |
+| --- | --- | --- |
+| Next.js frontend (`:3000`) | contracts via wagmi/viem through `NEXT_PUBLIC_RPC_URL`; read API via `NEXT_PUBLIC_API_URL` | reads + user-signed writes |
+| Dev signer route (`/api/local-wallet`) | local node only | signs demo transactions when the local wallet flag is on |
+| Indexer | `PoolManager`, `PositionVaultFactory`, `MandateRegistry`, `KeeperRegistry`, `RebalanceCoordinator`, `RewardEscrow`, plus every vault discovered from `VaultCreated` | `eth_getLogs` polling, writes `.data/indexer-state.json` |
+| Read API (`:4000`) | indexer snapshot file | read-only HTTP views |
+| Keeper agents | `MandateRegistry`, `RebalanceCoordinator`, `StateView`, `KeeperRegistry` | discovery + writes |
+| Foundry scripts | deployment manifest | deploy + seed + price moves |
+
+The hook and `PositionManager` are deliberately not indexed: their authoritative effects
+(`LiquidityModificationAuthorized`, NFT id changes) are already reflected in vault state and are
+checked live on chain by the UI, so the indexer would duplicate state with a second source of truth.
+The LP dashboard reads `vault.positionTokenId`, `currentTickLower/Upper` and the PositionManager's
+`ownerOf` directly.
+
+Local addresses for this run:
+
+| Contract | Address |
+| --- | --- |
+| PoolManager | `0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9` |
+| PositionManager | `0x5FC8d32690cc91D4c39d9d3abcBD16989F875707` |
+| StateView | `0x0165878A594ca255338adfa4d48449f69242Eb8F` |
+| RebalanceXHook | `0x9bbA5B5E44092281366181c7EC87737e32e1ca00` |
+| PositionVaultFactory | `0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6` |
+| MandateRegistry | `0xA51c1fc2f0D1a1b8494Ed1FE312d7C3a78Ed91C0` |
+| RewardEscrow | `0x9A676e781A523b5d0C0e43731313A708CB607508` |
+| KeeperRegistry | `0x0B306BF915C4d645ff596e518fAf3F9669b97016` |
+| RebalanceCoordinator | `0x959922bE3CAee4b8Cd9a407cc3ac1C251C2007B1` |
+| PositionVault | `0x94099942864EA81cCF197E9D71ac53310b1468D8` |
+
+Integration checks for the release:
+
+| Check | Result |
+| --- | --- |
+| Frontend reads/writes | all configured addresses present in the browser env; every write path has a wallet-signed fallback when the dev signer is off |
+| Indexer | `/api/health` → `ok`, chain 84532, lag 0; at the time of the round-17 check: 1 pool, 2 mandates, 16 rounds, 35 proposals, 4 keepers, 3 executions, 3 payouts (the keeper agents keep proposing, so these counts grow) |
+| Keepers | three wallets discovered the mandate, proposed in the same round, and one executed (round 17) |
+| Addresses and wiring | every configured cross-reference read back; no mismatch (`smart-contracts.md` §4) |
+| ABIs | 102 used signatures, 0 missing against compiled artifacts |
+| Pool | pool id recomputed from the pool key equals the deployed id |
+| Tests | 221 Foundry tests pass; `tsc --noEmit` and `next build` clean |
+
+Testnet status: official Base Sepolia v4 addresses verified, RebalanceX contracts **not** deployed
+there (no funded deployer key for this submission); the local run is the evidence base.

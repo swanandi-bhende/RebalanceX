@@ -143,3 +143,29 @@ score = (5e16 * 250_000 + 0 + 2e17 * 500_000) / 1e6
 - Offchain prices, oracles or keeper-supplied metadata — `ProposalData` carries only ticks, drift
   budget, reward and deadline.
 - Gas cost, which is keeper-private.
+
+## 8. Verified worked example (round 17, local chain)
+
+Mandate weights 250k width / 250k centre / 500k reward, `targetWidth = 1200`, `maxWidth = 2400`,
+`maxCenterDeviation = 300`, `maxKeeperReward = 1 RX`, reference tick 3200 (read from
+`coordinator.getRound(17)`). Three proposals arrived
+in the window:
+
+| Proposal | Range | Width | Centre | Ask | widthPenalty | centerPenalty | rewardPenalty | Score |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 (Gamma) | 1980…4380 | 2400 | 3180 | 0.25 | 0.5000 | 0.0067 | 0.2500 | **0.2667** |
+| 33 (Alpha) | 2880…3480 | 600 | 3180 | 0.40 | 0.2500 | 0.0067 | 0.4000 | 0.2792 |
+| 34 (Beta) | 2580…3780 | 1200 | 3180 | 0.60 | 0.0000 | 0.0067 | 0.6000 | 0.3167 |
+
+Every range centres on 3180, i.e. 20 ticks from the reference against a 300-tick budget →
+`20/300 ≈ 0.0667`. Arithmetic for the winner:
+`0.25 × 0.5000 + 0.25 × 0.0067 + 0.50 × 0.2500 = 0.2667`.
+
+Beta had the perfect width and still lost: the reward weight is half the score, and it asked for more
+than twice Gamma's fee. That is the intended economics — capital efficiency is bought with a
+proposal the LP is willing to fund. Gamma's selection was confirmed by `finalizeRound`
+(`0x1a72939c…`) and executed at `0x53dcaa15…`.
+
+The frontend recomputes every row from chain state and renders the stored score next to its own
+result; on this round all three matched to the last basis point. Any divergence is surfaced as a
+mismatch badge rather than hidden.
