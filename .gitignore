@@ -22,3 +22,8 @@ backend/contracts/lib/
 
 # Tooling
 .freebuff/
+
+# Keeper agent transcripts
+.data/
+
+.cloud-attachments/

@@ -117,8 +117,10 @@ Untrusted: keepers, third parties, arbitrary tokens, and any caller of a permiss
    parameter struct. Re-check with `forge build --sizes` before and after.
 10. **Gas is measured locally only.** A full migration costs roughly 410k gas median at the
     `executeRebalance` level in this EVM configuration; no mainnet gas assertions are made.
-11. **No formal verification or fuzzing campaign.** Coverage is example-based (`forge test`), with
-    invariants asserted per test rather than through `invariant_*` handlers.
+11. **No formal verification.** Two stateful invariant campaigns (`test/invariant/`) cover LP
+    principal and payout accounting at 64 runs × 40 calls, with a documented rounding allowance for
+    the token-unit valuation; they are property tests, not a proof. Deeper soak runs are a config
+    change (`default.invariant.runs` / `depth`).
 
 ## 6. Reproducing the evidence
 
@@ -132,4 +134,6 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **215 tests passing** in both profiles, `forge fmt --check` clean.
+Current result: **221 tests passing** in both profiles, `forge fmt --check` clean. Two of the suites
+are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
+documented wei-scale rounding allowance), and no round pays out twice.

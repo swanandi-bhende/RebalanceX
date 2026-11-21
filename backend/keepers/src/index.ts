@@ -1,27 +1,55 @@
-import {privateKeyToAccount} from "viem/accounts";
-import type {Hex} from "viem";
+import {KeeperAgent} from "./agent.js";
+import {AGENT_NAMES, loadAgentConfig, type AgentName} from "./config.js";
+import {alphaStrategy} from "./strategies/alpha.js";
+import {betaStrategy} from "./strategies/beta.js";
+import {gammaStrategy} from "./strategies/gamma.js";
+import type {Strategy} from "./strategy.js";
 
-const AGENTS = ["ALPHA", "BETA", "GAMMA"] as const;
+const STRATEGIES: Record<AgentName, Strategy> = {
+  alpha: alphaStrategy,
+  beta: betaStrategy,
+  gamma: gammaStrategy,
+};
 
-function keeperKey(agent: (typeof AGENTS)[number]): Hex | null {
-  const value = process.env[`KEEPER_${agent}_PRIVATE_KEY`];
-  if (!value) return null;
-  if (!/^0x[0-9a-fA-F]{64}$/.test(value)) {
-    throw new Error(`KEEPER_${agent}_PRIVATE_KEY must be a 32-byte hex private key`);
+function selectedAgents(): AgentName[] {
+  const argument = process.argv[2];
+  if (!argument || argument === "all") return [...AGENT_NAMES];
+  if (!AGENT_NAMES.includes(argument as AgentName)) {
+    throw new Error(`unknown agent "${argument}" — expected one of ${AGENT_NAMES.join(", ")} or "all"`);
   }
-  return value as Hex;
+  return [argument as AgentName];
 }
 
-const configured = AGENTS.flatMap((agent) => {
-  const key = keeperKey(agent);
-  return key ? [{agent, address: privateKeyToAccount(key).address}] : [];
+async function main(): Promise<void> {
+  const requested = selectedAgents();
+  const agents: KeeperAgent[] = [];
+
+  for (const name of requested) {
+    try {
+      agents.push(new KeeperAgent(loadAgentConfig(name), STRATEGIES[name]));
+    } catch (error) {
+      console.warn(`[keepers] ${name} not started: ${(error as Error).message}`);
+    }
+  }
+
+  if (agents.length === 0) {
+    console.error("[keepers] no agent could start — check the KEEPER_* keys and contract addresses in .env");
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log(`[keepers] running ${agents.map((agent) => agent.name).join(", ")}`);
+  for (const agent of agents) void agent.start();
+
+  const shutdown = () => {
+    for (const agent of agents) agent.stop();
+    setTimeout(() => process.exit(0), 250);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+main().catch((error: unknown) => {
+  console.error("[keepers] fatal:", error);
+  process.exitCode = 1;
 });
-
-for (const {agent, address} of configured) {
-  console.log(`[keeper:${agent.toLowerCase()}] ${address}`);
-}
-
-if (configured.length === 0) {
-  console.log("[keepers] no keeper keys configured — set KEEPER_ALPHA_PRIVATE_KEY and friends in .env");
-}
-console.log(`[keepers] ${configured.length}/${AGENTS.length} agents configured (monitoring not implemented yet)`);

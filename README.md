@@ -7,8 +7,9 @@ selected plan during real position changes.
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
 > **Status:** the full contract set — hook, vault, factory, mandate registry, keeper registry and
-> coordinator — is implemented and tested against a real local Uniswap v4 stack. Keeper agents, API
-> and UI are still scaffolding. See [docs/architecture.md](docs/architecture.md).
+> coordinator — is implemented and tested against a real local Uniswap v4 stack, including a stateful
+> invariant campaign. The three keeper agents (Alpha, Beta, Gamma) are implemented in
+> `backend/keepers`; the API and UI are still scaffolding. See [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -53,10 +54,11 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 | `npm run web` | Next.js dev server on :3000 |
 | `npm run api` | Read API, `GET /api/health` on :4000 |
 | `npm run indexer` | Event indexer bootstrap (verifies chain id against RPC) |
-| `npm run keepers` | Keeper agent bootstrap (alpha / beta / gamma) |
+| `npm run keepers` | All three keeper agents in one process |
+| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | One keeper process per agent |
 | `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
-| `npm run contracts:test` | Foundry tests: 175 total — hook, vault/factory, mandate registry, keeper registry and coordinator, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
+| `npm run contracts:test` | Foundry tests: 221 total — hook, vault/factory, mandate registry, keeper registry, coordinator, security and an invariant/fuzz campaign, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
 | `npm run anvil` | Local chain on chain id 84532 |
 | `npm run typecheck` | `tsc --noEmit` in every workspace |
 
@@ -117,6 +119,14 @@ available and locked collateral, only available stake can be unstaked, and every
 a cooldown. Execution, expiry and reward counters can only be written by operator contracts, so a
 keeper cannot edit its own reputation; the only penalty is an objective expiry charge on locked bond,
 capped and paid to a fixed recipient. Details: [docs/keeper-design.md](docs/keeper-design.md).
+
+Three offchain agents compete for every mandate, each with its own wallet and strategy: Alpha
+proposes a tight range, Beta the mandate's target width, Gamma the maximum width. They discover
+mandates from events, read the pool through `StateView`, propose and then execute only their own
+selected proposal. Start them with `npm run keeper:alpha`, `keeper:beta`, `keeper:gamma`, or all three
+with `npm run keepers`; `KEEPER_DRY_RUN=1` plans without sending. Setup:
+[backend/keepers/README.md](backend/keepers/README.md), design:
+[docs/keeper-agents.md](docs/keeper-agents.md).
 
 ## Rewards and escrow
 

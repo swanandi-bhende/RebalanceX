@@ -14,9 +14,9 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result: **215 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
-35 keeper, 56 coordinator, 12 security) under both the default and `--via-ir` profiles, with
-`forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
+Current result: **221 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
+with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
 build settings via `compilation_restrictions`.
 
@@ -285,7 +285,49 @@ Gas snapshot (`forge test --gas-report`, optimizer runs 44,444,444, no IR): `exe
 21,333 min / 81,144 max; `executeProposal` 20 calls, 23,795 min / 683,532 max. Test-level gas for the
 full migration is ~1.8M including the harness and event decoding.
 
-## 12. Not yet covered
+## 12. Invariant and fuzz campaign (6 tests)
+
+Two stateful campaigns drive the real PoolManager and PositionManager through a handler contract
+(`targetContract`), with 64 runs × 40 calls per run configured inline:
+
+```text
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 40
+```
+
+### `test/invariant/VaultPrincipalInvariants.t.sol`
+
+`LpInvariantHandler` fuzzes the LP surface: `deposit(amount0, amount1)`, `rebalance(width, centre)`
+(tick-aligned, 600–2400 ticks, current liquidity preserved), `movePrice(targetTick)` with a real swap
+through the pool, and `exitAndWithdraw(gate)` (1 in 16 calls, so the terminal exit does not end every
+sequence).
+
+| Invariant | Asserts |
+| --- | --- |
+| `invariant_CashPlusPositionCoversDeposits` | `cash + position value at the live price + priceDrawdown + roundingBudget >= deposits - withdrawals`. Position value is the token0/token1 amounts the position would return at the current `sqrtPriceX96`. |
+| `invariant_VaultHoldsOnePosition` | while liquidity is non-zero the vault owns the recorded NFT and the PositionManager reports the same liquidity |
+
+Accounting model: both demo currencies are 18-decimal and summed at par, so this is a token-unit
+principal test, not a USD oracle. Every drop observed after a fuzzed swap is accumulated in
+`drawnDown`, which is the only quantity allowed to absorb market-driven composition changes; a
+migration preserves value at the price it executes at, so any loss it causes is unexplained and
+breaks the invariant. `roundingBudget` is `2 + 4 × migrations` wei: decreases round down and mints
+round up by at most one wei per currency per migration.
+
+### `test/invariant/PayoutInvariants.t.sol`
+
+`PayoutInvariantHandler` is the only staked keeper and fuzzes the coordinator surface:
+`openRound()`, `propose(width, centreOffset, reward)`, `finalize()`, `execute()` (which immediately
+attempts the same round a second time), and `advanceTime(seconds)`.
+
+| Invariant | Asserts |
+| --- | --- |
+| `invariant_NoRoundPaysTwice` | the replay counter stays at zero and every round recorded as paid has `escrow.rewardPaid(roundId) == true` |
+| `invariant_PayoutTotalsMatch` | `escrow.totalRewardsPaid == ghost paid` and `coordinator.totalRewardsPaid == escrow.totalRewardsPaid` |
+| `invariant_EscrowAccountingCloses` | `escrowOf(mandate) + paid == the single LP funding`, so no wei is minted or stranded |
+| `invariant_ExecutedRoundsKeepVaultConsistent` | after any executed/failed round the vault still owns the NFT and liquidity it reports |
+
+## 13. Not yet covered
 
 - Fork test against Base Sepolia deployments (local stack only, by design for this phase).
 - Hook unit and hook integration suites still gate on `MockAuthorization`; the real
@@ -296,4 +338,5 @@ full migration is ~1.8M including the harness and event decoding.
   salt to `forge script`.
 - Fee-on-transfer, rebasing and ERC777-style tokens are out of scope; the vault assumes standard
   ERC20 semantics (see [security.md](security.md) §5).
-- No `invariant_*` fuzzing campaign; the properties are asserted per test scenario.
+- No formal verification or long-running fuzzing campaign. The two invariants run 64 × 40 by default;
+  raise `default.invariant.runs`/`depth` for a deeper soak.
