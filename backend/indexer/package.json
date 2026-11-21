@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "viem": "2.58.1"
+    "viem": "2.58.1",
+    "@rebalancex/shared": "*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

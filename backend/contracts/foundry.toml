@@ -9,6 +9,11 @@ evm_version = "cancun"
 optimizer = true
 optimizer_runs = 44444444
 bytecode_hash = "none"
+# Local demo scripts read/write the deployment manifest.
+fs_permissions = [
+    { access = "read-write", path = "./deployments" },
+    { access = "read", path = "./script" },
+]
 via_ir = false
 
 # v4-periphery builds PositionManager with 500 optimizer runs to stay under the 24 KB

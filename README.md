@@ -8,8 +8,11 @@ UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
 > **Status:** the full contract set — hook, vault, factory, mandate registry, keeper registry and
 > coordinator — is implemented and tested against a real local Uniswap v4 stack, including a stateful
-> invariant campaign. The three keeper agents (Alpha, Beta, Gamma) are implemented in
-> `backend/keepers`; the API and UI are still scaffolding. See [docs/architecture.md](docs/architecture.md).
+> invariant campaign. The backend is implemented too: three competing keeper agents in
+> `backend/keepers`, the event indexer in `backend/indexer` and the read API in `backend/api`. A full
+> round (open → three competing proposals → selection → execution → range migration) runs locally
+> against a seeded deployment; see [docs/local-demo.md](docs/local-demo.md). The UI is still
+> scaffolding. Design: [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -56,6 +59,9 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 | `npm run indexer` | Event indexer bootstrap (verifies chain id against RPC) |
 | `npm run keepers` | All three keeper agents in one process |
 | `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | One keeper process per agent |
+| `npm run local:deploy` | Deploy and seed the whole stack on the local chain, then rewrite `.env` |
+| `npm run local:env` | Regenerate `.env` from `backend/contracts/deployments/local.json` |
+| `npm run local:move` | Move the demo pool to `DEMO_TARGET_TICK` (default 1500) so the rebalance trigger fires |
 | `npm run contracts:setup` | Fetch the pinned Uniswap v4 + forge-std sources |
 | `npm run contracts:build` | Foundry build |
 | `npm run contracts:test` | Foundry tests: 221 total — hook, vault/factory, mandate registry, keeper registry, coordinator, security and an invariant/fuzz campaign, with the position paths exercised through a real local PoolManager/PositionManager (`contracts:test:ir` for the IR pipeline) |
@@ -67,6 +73,27 @@ Foundry does not read the root `.env`, so deployment commands go through the lau
 ```bash
 node run.mjs forge script backend/contracts/script/Deploy.s.sol --root backend/contracts --rpc-url $RPC_URL --broadcast
 ```
+
+## Local demo
+
+The backend can be exercised end to end with no testnet funds. Against `npm run anvil`:
+
+```bash
+npm run local:deploy    # deploy + seed vault, mandate and three staked keepers; writes .env
+npm run indexer         # event indexer → .data/indexer-state.json
+npm run api             # read API on :4000
+npm run local:move      # move the price to tick 1500, outside the vault's -600..600 range
+npm run keepers         # Alpha, Beta and Gamma compete for the round
+```
+
+Each agent proposes its own width (600 / 1200 / 2400 ticks), the coordinator selects the lowest
+score after the 45 s window, and the selected keeper executes the rebalance through the vault, moving
+the position to the winning range. `npm run local:env` regenerates `.env` from
+`backend/contracts/deployments/local.json`; the keeper keys it writes are anvil's public development
+keys and are only valid on the local chain. Step-by-step runbook, expected output and troubleshooting:
+[docs/local-demo.md](docs/local-demo.md). Backend references:
+[backend/api/README.md](backend/api/README.md), [backend/indexer/README.md](backend/indexer/README.md),
+[backend/keepers/README.md](backend/keepers/README.md).
 
 ## Pinned Uniswap v4
 

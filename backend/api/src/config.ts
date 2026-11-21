@@ -1,25 +1,7 @@
-import {isAddress} from "viem";
+import {loadChainConfig} from "@rebalancex/shared";
 
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing required environment variable: ${name}`);
-  return value;
-}
+/** The API and indexer share one configuration loader, so they always agree on the deployment. */
+export const config = loadChainConfig({pollEnv: "API_POLL_MS"});
 
-function address(name: string): `0x${string}` {
-  const value = required(name);
-  if (!isAddress(value)) throw new Error(`${name} is not a valid address: ${value}`);
-  return value;
-}
-
-// Vars are injected by `node --env-file-if-exists` from the repository root .env.
-export const config = {
-  port: Number(process.env.API_PORT ?? 4000),
-  corsOrigin: process.env.API_CORS_ORIGIN ?? "http://localhost:3000",
-  rpcUrl: required("RPC_URL"),
-  chainId: Number(process.env.CHAIN_ID ?? 84532),
-  poolManager: address("POOL_MANAGER_ADDRESS"),
-  positionManager: address("POSITION_MANAGER_ADDRESS"),
-  stateView: address("STATE_VIEW_ADDRESS"),
-  coordinator: process.env.COORDINATOR_ADDRESS || null,
-};
+export const stateFile = config.stateFile;
+export const healthFile = `${config.stateFile.replace(/[^/]+$/, "")}indexer-health.json`;

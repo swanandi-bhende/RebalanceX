@@ -25,8 +25,11 @@ The defaults are only the agents' asking prices; every proposal is clamped to th
    selected keeper, re-read the pool tick, verify drift and trigger, then `executeProposal`.
 6. Every transaction hash and result is appended to `.data/keeper-transactions.jsonl`.
 
-Reads are retried with exponential backoff, transactions take the pending nonce and wait for a
-receipt, and a failed submission is retried on the next poll.
+Reads are retried with exponential backoff, transactions estimate gas and keep a wide margin (a
+rebalance costs roughly 810k gas and the node's bare estimate leaves no room), take the pending nonce
+and wait for a receipt, and a failed submission is retried on the next poll. `getSlot0` is decoded
+positionally — reading it as a named object yields an undefined tick, which silently disables the
+trigger.
 
 ## Setup
 

@@ -188,13 +188,19 @@ export class KeeperAgent {
   }
 
   private async readTick(poolId: Hex): Promise<number> {
-    const slot0 = await this.read<{tick: number}>(
+    // StateView.getSlot0 returns four positional values, which viem decodes as an array —
+    // reading `slot0.tick` yields undefined and every trigger comparison then quietly fails.
+    const slot0 = await this.read<readonly [bigint, number, number, number]>(
       this.config.addresses.stateView,
       stateViewAbi,
       "getSlot0",
       [poolId],
     );
-    return Number(slot0.tick);
+    const tick = Number(slot0[1]);
+    if (!Number.isInteger(tick)) {
+      throw new Error(`getSlot0 returned an undecodable tick for pool ${poolId}`);
+    }
+    return tick;
   }
 
   // ------------------------------------------------------------------ round lifecycle
@@ -354,6 +360,8 @@ export class KeeperAgent {
   /// @dev Same boundary rule the coordinator enforces: outside the range, or within the buffer of
   ///      either edge.
   private triggerMet(mandate: Mandate, vault: VaultSnapshot, tick: number): boolean {
+    // A non-numeric tick would make every comparison below false and silently idle the agent.
+    if (!Number.isInteger(tick)) throw new Error(`unusable reference tick: ${tick}`);
     if (tick < vault.tickLower || tick > vault.tickUpper) return true;
     const buffer = Number(mandate.triggerBufferTicks);
     return tick <= vault.tickLower + buffer || tick >= vault.tickUpper - buffer;
@@ -402,6 +410,17 @@ export class KeeperAgent {
 
     try {
       const data = encodeFunctionData({abi: abi as Abi, functionName, args} as never);
+      // A rebalance burns far more gas than a round bookkeeping call, and an unfunded gas limit makes
+      // the vault revert mid-flight (the coordinator then records the round as failed). Estimate and
+      // add headroom rather than relying on the node's bare estimate.
+      const estimate = await this.publicClient.estimateGas({
+        account: this.account,
+        to: address,
+        data,
+      });
+      // The node's estimate lands just under the real cost (observed: 810,150 supplied vs 810,101
+      // used, leaving 49 gas for the final registry call), so leave substantial headroom.
+      const gas = estimate * 2n + 150_000n;
       const nonce = await this.publicClient.getTransactionCount({
         address: this.address,
         blockTag: "pending",
@@ -411,6 +430,7 @@ export class KeeperAgent {
         chain: this.config.chain,
         to: address,
         data,
+        gas,
         nonce,
       });
 
@@ -421,6 +441,14 @@ export class KeeperAgent {
       const status = receipt.status === "success" ? "confirmed" : "failed";
       await recordTx({...base, ts: new Date().toISOString(), status, hash});
       if (status === "failed") this.log.warn(`${action} reverted ${short(hash)}`);
+      if (receipt.status === "success" && action === "executeProposal") {
+        // The coordinator swallows a vault revert and marks the round failed, so the receipt alone
+        // cannot tell a real rebalance from a no-op.
+        const round = await this.readRound(meta.roundId as bigint);
+        if (round.status === ROUND_STATUS.Failed) {
+          this.log.warn(`executeProposal: vault rejected the rebalance, round ${round.roundId} marked failed`);
+        }
+      }
       return hash;
     } catch (error) {
       const detail = describeError(error);
