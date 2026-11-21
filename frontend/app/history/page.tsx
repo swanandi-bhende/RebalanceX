@@ -1,20 +1,32 @@
 "use client";
 
 import Link from "next/link";
+import {useState} from "react";
 
 import {StatusBadge} from "@/components/ui/Badge";
+import {ButtonLink} from "@/components/ui/Button";
 import {DataTable, type Column} from "@/components/ui/DataTable";
 import {EmptyState} from "@/components/ui/EmptyState";
+import {Field, Select} from "@/components/ui/Field";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {RelativeTime} from "@/components/ui/RelativeTime";
 import {SectionLabel} from "@/components/ui/SectionLabel";
-import {useExecutionHistory, type HistoryRow} from "@/hooks/useRebalanceXData";
-import {publicEnv} from "@/lib/env";
-import {shortAddress} from "@/lib/format";
+import {useExecutionHistory, useMandates, type HistoryRow} from "@/hooks/useRebalanceXData";
+import {explorerTxUrl, shortAddress} from "@/lib/format";
 
+/**
+ * Rebalance history across every mandate, filterable by mandate.
+ *
+ * Rows are assembled from indexed contract events; an unreachable API shows nothing rather than
+ * fixtures, because this page's only purpose is a truthful record of what the chain did.
+ */
 export default function HistoryPage() {
   const {data, isLoading, error} = useExecutionHistory();
-  const rows = data ?? [];
+  const mandates = useMandates();
+  const [mandateFilter, setMandateFilter] = useState("all");
+
+  const allRows = data ?? [];
+  const rows = mandateFilter === "all" ? allRows : allRows.filter((row) => row.mandateId === mandateFilter);
 
   const columns: Column<HistoryRow>[] = [
     {
@@ -25,6 +37,21 @@ export default function HistoryPage() {
           #{row.roundId}
         </Link>
       ),
+    },
+    {
+      key: "mandate",
+      header: "Mandate",
+      render: (row) =>
+        row.mandateId ? (
+          <Link
+            href={`/mandates/${row.mandateId}`}
+            className="font-mono text-[12px] text-ink-muted underline decoration-line underline-offset-2 hover:text-ink"
+          >
+            {shortAddress(row.mandateId, 4)}
+          </Link>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        ),
     },
     {key: "status", header: "Outcome", render: (row) => <StatusBadge status={row.status} />},
     {
@@ -52,6 +79,19 @@ export default function HistoryPage() {
         ),
     },
     {
+      key: "nft",
+      header: "Position NFT",
+      align: "right",
+      render: (row) =>
+        row.oldTokenId && row.newTokenId ? (
+          <span className="font-mono text-[13px]">
+            #{row.oldTokenId} → #{row.newTokenId}
+          </span>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        ),
+    },
+    {
       key: "when",
       header: "When",
       align: "right",
@@ -65,10 +105,12 @@ export default function HistoryPage() {
       key: "tx",
       header: "Transaction",
       align: "right",
-      render: (row) =>
-        row.txHash ? (
+      render: (row) => {
+        const href = explorerTxUrl(row.txHash);
+        if (!row.txHash) return <span className="text-ink-muted">—</span>;
+        return href ? (
           <a
-            href={`${publicEnv.explorerUrl}/tx/${row.txHash}`}
+            href={href}
             target="_blank"
             rel="noreferrer"
             className="font-mono text-[12px] text-ink-muted underline decoration-line underline-offset-2 hover:text-ink"
@@ -76,8 +118,9 @@ export default function HistoryPage() {
             {shortAddress(row.txHash, 5)}
           </a>
         ) : (
-          <span className="text-ink-muted">—</span>
-        ),
+          <span className="font-mono text-[12px] text-ink-muted">{shortAddress(row.txHash, 5)}</span>
+        );
+      },
     },
   ];
 
@@ -87,9 +130,14 @@ export default function HistoryPage() {
   return (
     <div className="mx-auto flex w-full max-w-page flex-col gap-10 px-5 pt-6 sm:px-8">
       <PageHeader
-        eyebrow="Execution history"
+        eyebrow="Rebalance history"
         title="Every round that resolved"
-        description="Opened, selected, executed — plus the ones that expired or failed. Derived from contract events, so it can always be rebuilt from the chain."
+        description="Opened, selected, executed — plus the ones that expired or failed — with the position NFT each rebalance replaced and the range it moved to. Derived from contract events, so it can always be rebuilt from the chain."
+        actions={
+          <ButtonLink href="/dashboard" size="sm" variant="outline">
+            LP dashboard
+          </ButtonLink>
+        }
       />
 
       <section className="grid grid-cols-3 gap-4">
@@ -106,17 +154,32 @@ export default function HistoryPage() {
       </section>
 
       <section>
-        <SectionLabel>All rounds</SectionLabel>
-        {isLoading && rows.length === 0 ? (
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <SectionLabel>All rounds</SectionLabel>
+          <div className="mb-8 w-full max-w-xs">
+            <Field label="Filter by mandate">
+              <Select value={mandateFilter} onChange={(event) => setMandateFilter(event.target.value)}>
+                <option value="all">All mandates</option>
+                {(mandates.source === "live" ? mandates.data : []).map((mandate) => (
+                  <option key={mandate.mandateId} value={mandate.mandateId}>
+                    {shortAddress(mandate.mandateId, 6)} · {mandate.status}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        </div>
+
+        {isLoading && allRows.length === 0 ? (
           <div className="rounded-2xl border border-line bg-card px-6 py-12 text-center text-sm text-ink-muted">Loading…</div>
-        ) : error && rows.length === 0 ? (
+        ) : error && allRows.length === 0 ? (
           <EmptyState
             icon="cloud_off"
             title="History unavailable"
             description="The read API could not be reached, so no rounds are shown. History is never fabricated from fixtures."
           />
         ) : (
-          <DataTable columns={columns} rows={rows} getRowKey={(row) => row.roundId} empty="No rounds yet." />
+          <DataTable columns={columns} rows={rows} getRowKey={(row) => row.roundId} empty="No rounds match this filter yet." />
         )}
       </section>
     </div>

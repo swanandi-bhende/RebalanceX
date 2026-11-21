@@ -68,6 +68,13 @@ const values = {
   NEXT_PUBLIC_REWARD_ESCROW_ADDRESS: m.rewardEscrow,
   NEXT_PUBLIC_REWARD_TOKEN_ADDRESS: m.token0,
   NEXT_PUBLIC_KEEPER_MIN_STAKE: "5000000000000000000",
+  // LP journey: the single supported pool, so vault creation does not depend on the read API.
+  NEXT_PUBLIC_TOKEN0_ADDRESS: m.token0,
+  NEXT_PUBLIC_TOKEN1_ADDRESS: m.token1,
+  NEXT_PUBLIC_POOL_FEE: String(m.fee),
+  NEXT_PUBLIC_POOL_TICK_SPACING: String(m.tickSpacing),
+  // Browser signing for local write-path testing with anvil's public development key.
+  NEXT_PUBLIC_ENABLE_LOCAL_WALLET: "1",
   ...KEYS,
 };
 

@@ -34,6 +34,9 @@ function describeError(error: unknown): string {
 /**
  * One transaction lifecycle: sign → pending → confirmed/failed, with the receipt awaited so a revert
  * is reported as a failure rather than a success.
+ *
+ * `send` returns null on failure for simple one-shot buttons; `sendAsync` throws with the wallet or
+ * revert message so a multi-step flow can stop at the exact step that failed.
  */
 export function useContractWrite() {
   const {writeContractAsync} = useWriteContract();
@@ -41,26 +44,39 @@ export function useContractWrite() {
 
   const reset = useCallback(() => setState(initialState), []);
 
-  const send = useCallback(
-    async (request: TxRequest): Promise<Hex | null> => {
+  const sendAsync = useCallback(
+    async (request: TxRequest): Promise<Hex> => {
       setState({status: "signing", hash: null, error: null});
+      let hash: Hex | null = null;
       try {
-        const hash = await writeContractAsync(request as never);
+        hash = await writeContractAsync(request as never);
         setState({status: "pending", hash, error: null});
         const receipt = await publicClient.waitForTransactionReceipt({hash});
-        if (receipt.status === "success") {
-          setState({status: "confirmed", hash, error: null});
-          return hash;
+        if (receipt.status !== "success") {
+          const message = "Transaction reverted onchain";
+          setState({status: "failed", hash, error: message});
+          throw new Error(message);
         }
-        setState({status: "failed", hash, error: "Transaction reverted onchain"});
-        return null;
+        setState({status: "confirmed", hash, error: null});
+        return hash;
       } catch (error) {
-        setState({status: "failed", hash: null, error: describeError(error)});
-        return null;
+        setState({status: "failed", hash, error: describeError(error)});
+        throw error;
       }
     },
     [writeContractAsync],
   );
 
-  return {...state, send, reset, isBusy: state.status === "signing" || state.status === "pending"};
+  const send = useCallback(
+    async (request: TxRequest): Promise<Hex | null> => {
+      try {
+        return await sendAsync(request);
+      } catch {
+        return null;
+      }
+    },
+    [sendAsync],
+  );
+
+  return {...state, send, sendAsync, reset, isBusy: state.status === "signing" || state.status === "pending"};
 }

@@ -18,7 +18,12 @@ export const publicEnv = {
   chainName: optional(process.env.NEXT_PUBLIC_CHAIN_NAME) ?? "Base Sepolia",
   rpcUrl: optional(process.env.NEXT_PUBLIC_RPC_URL) ?? "http://127.0.0.1:8545",
   apiUrl: (optional(process.env.NEXT_PUBLIC_API_URL) ?? "http://localhost:4000").replace(/\/$/, ""),
-  explorerUrl: optional(process.env.NEXT_PUBLIC_EXPLORER_URL) ?? "https://sepolia.basescan.org",
+  // An explicitly empty value means the deployment has no block explorer (local anvil), so links
+  // are rendered as plain hashes instead of pointing at a testnet explorer that never saw the tx.
+  explorerUrl:
+    process.env.NEXT_PUBLIC_EXPLORER_URL === ""
+      ? null
+      : (optional(process.env.NEXT_PUBLIC_EXPLORER_URL) ?? "https://sepolia.basescan.org"),
   addresses: {
     poolManager: optional(process.env.NEXT_PUBLIC_POOL_MANAGER_ADDRESS),
     positionManager: optional(process.env.NEXT_PUBLIC_POSITION_MANAGER_ADDRESS),
@@ -38,3 +43,34 @@ export const keeperMinStake = BigInt(optional(process.env.NEXT_PUBLIC_KEEPER_MIN
 
 export const hasAddress = (value: string | null): value is `0x${string}` =>
   Boolean(value && /^0x[0-9a-fA-F]{40}$/.test(value));
+
+/**
+ * The pool the LP journey creates vaults in, when the read API is unreachable. The API is preferred
+ * because it enumerates every supported pool; this is the single configured fallback, never sample
+ * data — every field is a deployed address or a pool parameter from `.env`.
+ */
+export interface EnvPool {
+  currency0: `0x${string}`;
+  currency1: `0x${string}`;
+  fee: number;
+  tickSpacing: number;
+  hooks: `0x${string}`;
+}
+
+export const envPool: EnvPool | null = (() => {
+  const currency0 = optional(process.env.NEXT_PUBLIC_TOKEN0_ADDRESS);
+  const currency1 = optional(process.env.NEXT_PUBLIC_TOKEN1_ADDRESS);
+  const fee = Number(optional(process.env.NEXT_PUBLIC_POOL_FEE) ?? 0);
+  const tickSpacing = Number(optional(process.env.NEXT_PUBLIC_POOL_TICK_SPACING) ?? 0);
+  const hooks = publicEnv.addresses.hook;
+  if (!hasAddress(currency0) || !hasAddress(currency1) || !hasAddress(hooks)) return null;
+  if (!Number.isInteger(fee) || fee <= 0 || !Number.isInteger(tickSpacing) || tickSpacing <= 0) return null;
+  return {currency0, currency1, fee, tickSpacing, hooks};
+})();
+
+/**
+ * Local-only convenience connector that signs with anvil's public development key. It exists so the
+ * write paths can be exercised in a browser without a wallet extension, and is disabled unless the
+ * flag is explicitly set by the local environment script.
+ */
+export const localWalletEnabled = process.env.NEXT_PUBLIC_ENABLE_LOCAL_WALLET === "1";

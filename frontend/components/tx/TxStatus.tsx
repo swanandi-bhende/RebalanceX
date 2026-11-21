@@ -1,5 +1,4 @@
-import {publicEnv} from "@/lib/env";
-import {shortAddress} from "@/lib/format";
+import {explorerTxUrl, shortAddress} from "@/lib/format";
 import type {TxStatus as Status} from "@/hooks/useContractWrite";
 
 const copy: Record<Status, string> = {
@@ -22,6 +21,8 @@ export function TxStatus({
 }) {
   if (status === "idle") return null;
 
+  const href = explorerTxUrl(hash);
+
   return (
     <div className="flex flex-wrap items-center gap-2 text-[12px]">
       <span
@@ -38,16 +39,19 @@ export function TxStatus({
         )}
         {copy[status]}
       </span>
-      {hash && (
-        <a
-          className="font-mono text-ink-muted underline decoration-line underline-offset-2 hover:text-ink"
-          href={`${publicEnv.explorerUrl}/tx/${hash}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {shortAddress(hash, 6)}
-        </a>
-      )}
+      {hash &&
+        (href ? (
+          <a
+            className="font-mono text-ink-muted underline decoration-line underline-offset-2 hover:text-ink"
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {shortAddress(hash, 6)}
+          </a>
+        ) : (
+          <span className="font-mono text-ink-muted">{shortAddress(hash, 6)}</span>
+        ))}
       {error && <span className="text-ink-muted">{error}</span>}
     </div>
   );

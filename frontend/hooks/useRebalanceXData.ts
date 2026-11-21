@@ -60,6 +60,8 @@ export function useKeeper(address?: string) {
 
 export interface HistoryRow extends Round {
   keeper: string | null;
+  oldTokenId: string | null;
+  newTokenId: string | null;
   newTickLower: number | null;
   newTickUpper: number | null;
   executionId: string | null;
@@ -83,6 +85,8 @@ export function useExecutionHistory() {
           const row: HistoryRow = {
             ...round,
             keeper: round.execution?.keeper ?? null,
+            oldTokenId: null,
+            newTokenId: round.execution?.newTokenId ?? null,
             newTickLower: null,
             newTickUpper: null,
             executionId: null,
@@ -92,6 +96,8 @@ export function useExecutionHistory() {
             try {
               const execution = (await api.execution(round.roundId)).data;
               row.keeper = execution.keeper;
+              row.oldTokenId = execution.oldTokenId;
+              row.newTokenId = execution.newTokenId;
               row.newTickLower = execution.newTickLower;
               row.newTickUpper = execution.newTickUpper;
               row.executionId = execution.executionId;
@@ -108,6 +114,35 @@ export function useExecutionHistory() {
     },
     retry: 1,
     refetchInterval: 10_000,
+  });
+}
+
+/**
+ * Executions for one mandate, newest first. The API exposes one execution per round, so this joins
+ * the executed rounds. Live only: failures are dropped rather than replaced with sample rows.
+ */
+export function useMandateExecutions(mandateId?: string) {
+  return useQuery({
+    queryKey: ["mandate-executions", mandateId ?? "none"],
+    enabled: Boolean(mandateId),
+    queryFn: async (): Promise<Execution[]> => {
+      const rounds = (await api.rounds(mandateId as string)).data;
+      const executed = rounds.filter((round) => round.status === "Executed").slice(0, 12);
+      const results = await Promise.all(
+        executed.map(async (round) => {
+          try {
+            return (await api.execution(round.roundId)).data;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      return results
+        .filter((execution): execution is Execution => Boolean(execution))
+        .sort((left, right) => right.blockNumber - left.blockNumber);
+    },
+    retry: 1,
+    refetchInterval: 15_000,
   });
 }
 

@@ -1,15 +1,74 @@
 import {parseAbi} from "viem";
 
-/** ABIs for the calls the UI reads and writes. Kept minimal on purpose: the API serves the rich reads. */
+/**
+ * ABIs for what the LP journey reads and writes.
+ *
+ * The LP side deliberately reads enforceable state directly from contracts — the mandate registry
+ * and the vault — rather than trusting the index. The read API only supplies round/proposal history.
+ */
+
+const mandateParams =
+  "(bool requireTickContainment, uint24 targetWidth, uint24 minWidth, uint24 maxWidth, uint24 maxCenterDeviation, uint24 triggerBufferTicks, uint24 maxTickDrift, uint16 maxSlippageBps, uint128 maxAmount0, uint128 maxAmount1, uint256 maxKeeperReward, uint32 cooldownSeconds, uint32 proposalWindowSeconds, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight)";
 
 export const mandateRegistryAbi = parseAbi([
-  "struct MandateParams { bool requireTickContainment; uint24 targetWidth; uint24 minWidth; uint24 maxWidth; uint24 maxCenterDeviation; uint24 triggerBufferTicks; uint24 maxTickDrift; uint16 maxSlippageBps; uint128 maxAmount0; uint128 maxAmount1; uint256 maxKeeperReward; uint32 cooldownSeconds; uint32 proposalWindowSeconds; uint32 widthWeight; uint32 centerWeight; uint32 rewardWeight; }",
-  "function createMandate(address vault, MandateParams params) returns (bytes32 mandateId)",
-  "function updateMandate(bytes32 mandateId, MandateParams params)",
-  "function pauseMandate(bytes32 mandateId)",
-  "function resumeMandate(bytes32 mandateId)",
-  "function isCooldownActive(bytes32 mandateId) view returns (bool)",
-  "function getMandate(bytes32 mandateId) view returns ((bytes32 mandateId, address owner, address vault, bytes32 poolId, int24 tickSpacing, bool requireTickContainment, uint24 targetWidth, uint24 minWidth, uint24 maxWidth, uint24 maxCenterDeviation, uint24 triggerBufferTicks, uint24 maxTickDrift, uint16 maxSlippageBps, uint128 maxAmount0, uint128 maxAmount1, uint256 maxKeeperReward, uint32 cooldownSeconds, uint32 proposalWindowSeconds, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint32 version, uint8 status, uint64 createdAt, uint64 updatedAt, uint64 lastExecutedAt))",
+  `struct MandateParams { bool requireTickContainment; uint24 targetWidth; uint24 minWidth; uint24 maxWidth; uint24 maxCenterDeviation; uint24 triggerBufferTicks; uint24 maxTickDrift; uint16 maxSlippageBps; uint128 maxAmount0; uint128 maxAmount1; uint256 maxKeeperReward; uint32 cooldownSeconds; uint32 proposalWindowSeconds; uint32 widthWeight; uint32 centerWeight; uint32 rewardWeight; }`,
+  `function createMandate(address vault, MandateParams params) returns (bytes32 mandateId)`,
+  `function updateMandate(bytes32 mandateId, MandateParams params)`,
+  `function pauseMandate(bytes32 mandateId)`,
+  `function resumeMandate(bytes32 mandateId)`,
+  `function closeMandate(bytes32 mandateId)`,
+  `function isCooldownActive(bytes32 mandateId) view returns (bool)`,
+  `function isInitialRangeAllowed(bytes32 mandateId, int24 tickLower, int24 tickUpper) view returns (bool)`,
+  `function mandateForVault(address vault) view returns (bytes32)`,
+  `function getMandate(bytes32 mandateId) view returns ((bytes32 mandateId, address owner, address vault, bytes32 poolId, int24 tickSpacing, bool requireTickContainment, uint24 targetWidth, uint24 minWidth, uint24 maxWidth, uint24 maxCenterDeviation, uint24 triggerBufferTicks, uint24 maxTickDrift, uint16 maxSlippageBps, uint128 maxAmount0, uint128 maxAmount1, uint256 maxKeeperReward, uint32 cooldownSeconds, uint32 proposalWindowSeconds, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint32 version, uint8 status, uint64 createdAt, uint64 updatedAt, uint64 lastExecutedAt))`,
+]);
+
+export const vaultAbi = parseAbi([
+  "function owner() view returns (address)",
+  "function coordinator() view returns (address)",
+  "function factory() view returns (address)",
+  "function positionManager() view returns (address)",
+  "function mandateId() view returns (bytes32)",
+  "function poolId() view returns (bytes32)",
+  "function poolKey() view returns ((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks))",
+  "function status() view returns (uint8)",
+  "function currentTickLower() view returns (int24)",
+  "function currentTickUpper() view returns (int24)",
+  "function positionLiquidity() view returns (uint128)",
+  "function positionTokenId() view returns (uint256)",
+  "function activeExecutionId() view returns (bytes32)",
+  "function deposit(uint256 amount0, uint256 amount1)",
+  "function initializePosition(int24 tickLower, int24 tickUpper, uint128 liquidity, uint128 amount0Max, uint128 amount1Max, uint64 deadline) returns (uint256 tokenId)",
+  "function pauseManagement()",
+  "function resumeManagement()",
+  "function exitPosition(uint128 amount0Min, uint128 amount1Min, uint64 deadline) returns (uint256 tokenId)",
+  "function withdrawAll()",
+]);
+
+export const factoryAbi = parseAbi([
+  "function createVault((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) key, bytes32 mandateId, address coordinator) returns (address vault)",
+  "function getVault(address owner, bytes32 mandateId) view returns (address)",
+  "function vaultsOf(address owner) view returns (address[])",
+  "function vaultCount() view returns (uint256)",
+  "function vaultAt(uint256 index) view returns (address)",
+  "function isRegisteredVault(address vault) view returns (bool)",
+  "function mandateRegistry() view returns (address)",
+  "function hook() view returns (address)",
+]);
+
+export const stateViewAbi = parseAbi([
+  "function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
+]);
+
+export const rewardEscrowAbi = parseAbi([
+  "function deposit(bytes32 mandateId, uint256 amount)",
+  "function escrowOf(bytes32 mandateId) view returns (uint256)",
+]);
+
+export const positionManagerAbi = parseAbi([
+  "function ownerOf(uint256 tokenId) view returns (address)",
+  "function getPositionLiquidity(uint256 tokenId) view returns (uint128)",
+  "function nextTokenId() view returns (uint256)",
 ]);
 
 export const keeperRegistryAbi = parseAbi([
@@ -26,17 +85,10 @@ export const coordinatorAbi = parseAbi([
   "function finalizeRound(uint256 roundId) returns (uint256)",
 ]);
 
-export const vaultAbi = parseAbi([
-  "function owner() view returns (address)",
-  "function status() view returns (uint8)",
-  "function currentTickLower() view returns (int24)",
-  "function currentTickUpper() view returns (int24)",
-  "function positionLiquidity() view returns (uint128)",
-  "function mandateId() view returns (bytes32)",
-]);
-
 export const erc20Abi = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function balanceOf(address account) view returns (uint256)",
+  "function decimals() view returns (uint8)",
+  "function symbol() view returns (string)",
 ]);

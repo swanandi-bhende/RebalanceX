@@ -3,6 +3,7 @@
 import {useAccount, useConnect, useDisconnect} from "wagmi";
 
 import {useMounted} from "@/hooks/useMounted";
+import {localWalletEnabled} from "@/lib/env";
 import {shortAddress} from "@/lib/format";
 
 import {Button} from "../ui/Button";
@@ -13,6 +14,11 @@ export function WalletButton() {
   const {address, isConnected} = useAccount();
   const {connect, connectors, isPending, error} = useConnect();
   const {disconnect} = useDisconnect();
+
+  // The injected wallet is preferred; the local anvil connector is only offered when the local
+  // environment explicitly enables it, never against a public network.
+  const injectedConnector = connectors.find((connector) => connector.id === "injected") ?? connectors[0];
+  const localConnector = localWalletEnabled ? connectors.find((connector) => connector.id === "localAnvil") : undefined;
 
   if (!mounted) {
     return <div className="h-9 w-32 animate-pulse rounded-full bg-surface-variant" aria-hidden />;
@@ -38,9 +44,31 @@ export function WalletButton() {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button size="sm" onClick={() => connect({connector: connectors[0]})} disabled={isPending || connectors.length === 0}>
-        {isPending ? "Connecting…" : "Connect wallet"}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          onClick={() => injectedConnector && connect({connector: injectedConnector})}
+          disabled={isPending || !injectedConnector}
+        >
+          {isPending ? "Connecting…" : "Connect wallet"}
+        </Button>
+        {localConnector && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => connect({connector: localConnector})}
+            disabled={isPending}
+            title="Signs with anvil account #1 — the public local development key"
+          >
+            Local dev wallet
+          </Button>
+        )}
+      </div>
+      {localConnector && (
+        <span className="max-w-[260px] text-right text-[10px] leading-snug text-ink-muted">
+          Local dev wallet signs with anvil&apos;s public test key. Local chain only.
+        </span>
+      )}
       {error && <span className="max-w-[220px] text-right text-[10px] text-ink-muted">{error.message}</span>}
     </div>
   );

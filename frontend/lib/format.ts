@@ -6,6 +6,25 @@ export function shortAddress(address?: string | null, size = 4): string {
   return `${address.slice(0, size + 2)}…${address.slice(-size)}`;
 }
 
+import {publicEnv} from "./env";
+
+/** Explorer link for a transaction, or null when the deployment has no block explorer (local anvil). */
+export function explorerTxUrl(hash?: string | null): string | null {
+  if (!hash || !publicEnv.explorerUrl) return null;
+  return `${publicEnv.explorerUrl}/tx/${hash}`;
+}
+
+/** Raw base units to a decimal string with up to `fractionDigits`, trimmed. */
+export function formatTokenAmount(raw: bigint | null | undefined, decimals = 18, fractionDigits = 4): string {
+  if (raw === null || raw === undefined) return "0";
+  const divisor = 10 ** decimals;
+  const value = Number(raw) / divisor;
+  if (!Number.isFinite(value)) return "0";
+  if (value === 0) return "0";
+  if (Math.abs(value) < 0.0001) return "<0.0001";
+  return value.toLocaleString("en-US", {maximumFractionDigits: fractionDigits});
+}
+
 /** Token amounts with up to `decimals` fraction digits, trimmed. */
 export function formatAmount(raw: string | null | undefined, fractionDigits = 4): string {
   if (!raw) return "0";
