@@ -69,8 +69,13 @@ export const envPool: EnvPool | null = (() => {
 })();
 
 /**
- * Local-only convenience connector that signs with anvil's public development key. It exists so the
- * write paths can be exercised in a browser without a wallet extension, and is disabled unless the
- * flag is explicitly set by the local environment script.
+ * Local-only dev wallet. Triple gated:
+ *  - `NODE_ENV === "development"`, so a production build never exposes the connector at all;
+ *  - an explicit flag, set only by `scripts/local-env.mjs`;
+ *  - the connector itself refuses anything but a loopback page and a loopback RPC.
+ *
+ * No private key lives in client code: signatures are produced by `/api/local-wallet`, which is also
+ * development- and loopback-only and reads its key from a non-public environment variable.
  */
-export const localWalletEnabled = process.env.NEXT_PUBLIC_ENABLE_LOCAL_WALLET === "1";
+export const localWalletEnabled =
+  process.env.NEXT_PUBLIC_ENABLE_LOCAL_WALLET === "1" && process.env.NODE_ENV === "development";

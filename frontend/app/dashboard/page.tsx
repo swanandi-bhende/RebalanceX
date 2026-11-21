@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {useEffect, useState} from "react";
 import type {Address} from "viem";
 import {useAccount} from "wagmi";
@@ -135,19 +134,6 @@ export default function DashboardPage() {
 
           {active && (
             <>
-              <section className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-6">
-                <div>
-                  <p className="text-label-caps uppercase text-ink-muted">Selected vault</p>
-                  <p className="mt-1 font-mono text-[13px] text-ink">{active}</p>
-                </div>
-                <Link
-                  href={`/positions/${active}`}
-                  className="text-[13px] font-medium text-ink-muted underline decoration-line underline-offset-2 hover:text-ink"
-                >
-                  Open position details →
-                </Link>
-              </section>
-
               <VaultPanel key={active} vault={active} />
             </>
           )}

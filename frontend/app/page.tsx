@@ -10,7 +10,7 @@ import {SectionLabel} from "@/components/ui/SectionLabel";
 import {Stat} from "@/components/ui/Stat";
 import {Tabs} from "@/components/ui/Tabs";
 import {useKeepers, useMandates, usePools} from "@/hooks/useRebalanceXData";
-import {formatAmount, priceAtTick, shortAddress} from "@/lib/format";
+import {formatAmount, formatTickPrice, shortAddress} from "@/lib/format";
 
 const marqueeItems = [
   {icon: "gavel", label: "Deterministic scoring"},
@@ -132,7 +132,7 @@ export default function LandingPage() {
               <>
                 <span className="material-symbols-outlined text-5xl text-ink">candlestick_chart</span>
                 <p className="max-w-md text-h3 text-[24px] text-ink">
-                  {pool ? `Tick ${pool.currentTick ?? "—"} · ${priceAtTick(pool.currentTick)} token1/token0` : "No pool"}
+                  {pool ? `Tick ${pool.currentTick ?? "—"} · ${formatTickPrice(pool.currentTick)} token1/token0` : "No pool"}
                 </p>
                 <div className="flex flex-wrap justify-center gap-3">
                   <Badge tone="neutral">fee {(pool?.fee ?? 0) / 10_000}%</Badge>

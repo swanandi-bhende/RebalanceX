@@ -7,6 +7,7 @@ export function shortAddress(address?: string | null, size = 4): string {
 }
 
 import {publicEnv} from "./env";
+import {priceAtTick} from "./pool";
 
 /** Explorer link for a transaction, or null when the deployment has no block explorer (local anvil). */
 export function explorerTxUrl(hash?: string | null): string | null {
@@ -25,20 +26,28 @@ export function formatTokenAmount(raw: bigint | null | undefined, decimals = 18,
   return value.toLocaleString("en-US", {maximumFractionDigits: fractionDigits});
 }
 
-/** Token amounts with up to `decimals` fraction digits, trimmed. */
+/** Raw 18-decimal base units from an API string, formatted like `formatTokenAmount`. */
 export function formatAmount(raw: string | null | undefined, fractionDigits = 4): string {
   if (!raw) return "0";
-  const value = Number(raw) / 1e18;
-  if (!Number.isFinite(value)) return "0";
-  if (value === 0) return "0";
-  if (Math.abs(value) < 0.0001) return "<0.0001";
-  return value.toLocaleString("en-US", {maximumFractionDigits: fractionDigits});
+  try {
+    return formatTokenAmount(BigInt(raw), 18, fractionDigits);
+  } catch {
+    return "0";
+  }
 }
 
-/** The price ratio implied by a tick (token1 per token0). */
-export function priceAtTick(tick?: number | null): string {
+/** A score or penalty, which the contracts store scaled by 1e18, as a decimal string. */
+export function formatScore(raw?: string | bigint | null, fractionDigits = 4): string {
+  if (raw === null || raw === undefined) return "—";
+  const value = Number(raw) / 1e18;
+  if (!Number.isFinite(value)) return "—";
+  return value.toFixed(fractionDigits);
+}
+
+/** The price ratio implied by a tick (token1 per token0), as a display string. */
+export function formatTickPrice(tick?: number | null, decimals0 = 18, decimals1 = 18): string {
   if (tick === null || tick === undefined || !Number.isFinite(tick)) return "—";
-  const price = 1.0001 ** tick;
+  const price = priceAtTick(tick, decimals0, decimals1);
   if (price >= 1000) return price.toFixed(0);
   if (price >= 1) return price.toFixed(3);
   return price.toFixed(6);

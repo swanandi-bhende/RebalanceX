@@ -80,6 +80,9 @@ const pick = <T,>(data: unknown, index: number): T | undefined => {
 };
 
 const registryAddress = hasAddress(publicEnv.addresses.mandateRegistry) ? publicEnv.addresses.mandateRegistry : null;
+const keeperRegistryAddress = hasAddress(publicEnv.addresses.keeperRegistry)
+  ? publicEnv.addresses.keeperRegistry
+  : null;
 const factoryAddress = hasAddress(publicEnv.addresses.factory) ? publicEnv.addresses.factory : null;
 const stateViewAddress = hasAddress(publicEnv.addresses.stateView) ? publicEnv.addresses.stateView : null;
 const escrowAddress = hasAddress(publicEnv.addresses.rewardEscrow) ? publicEnv.addresses.rewardEscrow : null;
@@ -89,6 +92,7 @@ const positionManagerAddress = hasAddress(publicEnv.addresses.positionManager)
 
 export const configured = {
   registry: registryAddress,
+  keeperRegistry: keeperRegistryAddress,
   factory: factoryAddress,
   stateView: stateViewAddress,
   escrow: escrowAddress,

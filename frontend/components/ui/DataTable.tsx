@@ -13,10 +13,12 @@ interface DataTableProps<T> {
   rows: T[];
   getRowKey: (row: T) => string;
   empty?: ReactNode;
+  /** Optional per-row treatment, used to highlight a winning proposal. */
+  rowClassName?: (row: T) => string;
 }
 
 /** Table with the template's caps header and hairline row separators; scrolls on narrow screens. */
-export function DataTable<T>({columns, rows, getRowKey, empty}: DataTableProps<T>) {
+export function DataTable<T>({columns, rows, getRowKey, empty, rowClassName}: DataTableProps<T>) {
   if (rows.length === 0 && empty) {
     return <div className="rounded-2xl border border-dashed border-line bg-card px-6 py-12 text-center text-sm text-ink-muted">{empty}</div>;
   }
@@ -40,7 +42,10 @@ export function DataTable<T>({columns, rows, getRowKey, empty}: DataTableProps<T
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={getRowKey(row)} className="border-b border-line/70 last:border-0 transition-colors hover:bg-panel/60">
+            <tr
+              key={getRowKey(row)}
+              className={`border-b border-line/70 last:border-0 transition-colors hover:bg-panel/60 ${rowClassName?.(row) ?? ""}`}
+            >
               {columns.map((column) => (
                 <td
                   key={column.key}

@@ -1,117 +1,341 @@
 "use client";
 
+import Link from "next/link";
 import {useState} from "react";
 import {parseUnits} from "viem";
 import {useAccount} from "wagmi";
 
 import {TxStatus} from "@/components/tx/TxStatus";
-import {Badge} from "@/components/ui/Badge";
-import {Button} from "@/components/ui/Button";
-import {Card} from "@/components/ui/Card";
+import {Badge, StatusBadge} from "@/components/ui/Badge";
+import {Button, ButtonLink} from "@/components/ui/Button";
+import {Card, Panel} from "@/components/ui/Card";
 import {DataTable, type Column} from "@/components/ui/DataTable";
+import {EmptyState} from "@/components/ui/EmptyState";
 import {Field, TextInput} from "@/components/ui/Field";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {RelativeTime} from "@/components/ui/RelativeTime";
 import {SectionLabel} from "@/components/ui/SectionLabel";
-import {SourceBadge} from "@/components/ui/SourceBadge";
 import {Stat} from "@/components/ui/Stat";
 import {useContractWrite} from "@/hooks/useContractWrite";
 import {useMounted} from "@/hooks/useMounted";
 import {useNetwork} from "@/hooks/useNetwork";
-import {useKeepers} from "@/hooks/useRebalanceXData";
-import {erc20Abi, keeperRegistryAbi} from "@/lib/abis";
-import {hasAddress, keeperMinStake, publicEnv} from "@/lib/env";
-import {formatAmount, shortAddress} from "@/lib/format";
-import type {Keeper} from "@/lib/types";
+import {
+  keeperStatusName,
+  useKeeperProfile,
+  useKeeperSubmissions,
+  useMandateCatalog,
+  type MandateEntry,
+  type SubmissionRow,
+} from "@/hooks/useMarket";
+import {configured, useTokenMeta} from "@/hooks/useVaultData";
+import {coordinatorAbi, erc20Abi, keeperRegistryAbi} from "@/lib/abis";
+import {formatTokenAmount, shortAddress} from "@/lib/format";
+import {DEMO_KEEPER_NOTE, DEMO_KEEPER_SHORT, demoKeepers, keeperName} from "@/lib/keepers";
+
+function KeeperIdentity({address}: {address: `0x${string}`}) {
+  const profile = useKeeperProfile(address);
+  const name = keeperName(address);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-[13px] font-medium text-ink">{name ?? "Keeper"} </span>
+      <span className="font-mono text-[11px] text-ink-muted">{shortAddress(address, 6)}</span>
+      <span className="text-[11px] text-ink-muted">
+        {profile.record ? `${formatTokenAmount(profile.record.availableStake + profile.record.lockedStake, 18, 2)} staked` : "—"}
+      </span>
+    </div>
+  );
+}
 
 export default function KeepersPage() {
-  const {data: keepers, source, envelope, error} = useKeepers();
-  const [amount, setAmount] = useState("5");
-  const [step, setStep] = useState<"idle" | "approving" | "registering">("idle");
-  const {address, isConnected} = useAccount();
   const mounted = useMounted();
+  const {address, isConnected} = useAccount();
   const {isSupported} = useNetwork();
   const tx = useContractWrite();
 
-  const registry = hasAddress(publicEnv.addresses.keeperRegistry) ? publicEnv.addresses.keeperRegistry : null;
-  const stakeToken = hasAddress(publicEnv.addresses.rewardToken) ? publicEnv.addresses.rewardToken : null;
+  const profile = useKeeperProfile(address);
+  const catalog = useMandateCatalog();
+  const submissions = useKeeperSubmissions(address);
+  const rewardToken = useTokenMeta(configured.rewardToken ?? undefined);
+  const rewardDecimals = rewardToken.decimals ?? 18;
 
-  const totalStake = keepers.reduce((sum, keeper) => sum + Number(formatAmount(keeper.stake, 2).replace(/,/g, "")), 0);
-  const executions = keepers.reduce((sum, keeper) => sum + keeper.executions, 0);
+  const minStake = profile.minStake ?? 5_000_000_000_000_000_000n;
+  const [amount, setAmount] = useState("5");
+  const [error, setError] = useState<string | null>(null);
+  const [pendingLabel, setPendingLabel] = useState<string | null>(null);
+
+  const record = profile.record;
+  const registered = Boolean(record && record.status !== 0);
+  const eligible = profile.eligible ?? false;
+
+  const rows = submissions.data ?? [];
+  const activeRounds = (catalog.data ?? []).filter((entry) => entry.activeRound?.statusCode === 1);
+  const selections = rows.filter((row) => row.proposal.statusCode === 2 || row.proposal.statusCode === 3).length;
+
+  const parsedAmount = (() => {
+    try {
+      return parseUnits(amount || "0", 18);
+    } catch {
+      return 0n;
+    }
+  })();
+
+  const canWrite = Boolean(address && configured.keeperRegistry && configured.rewardToken && isSupported && !tx.isBusy);
 
   const register = async () => {
-    if (!registry || !stakeToken) return;
-    const parsed = parseUnits(amount || "0", 18);
-    setStep("approving");
-    const approved = await tx.send({
-      address: stakeToken,
-      abi: erc20Abi,
-      functionName: "approve",
-      args: [registry, parsed],
-    });
-    if (!approved) {
-      setStep("idle");
-      return;
+    if (!address || !configured.keeperRegistry || !configured.rewardToken || parsedAmount <= 0n) return;
+    setError(null);
+    try {
+      setPendingLabel("Approving stake…");
+      await tx.sendAsync({
+        address: configured.rewardToken,
+        abi: erc20Abi,
+        functionName: "approve",
+        args: [configured.keeperRegistry, parsedAmount],
+      });
+      setPendingLabel("Registering keeper…");
+      await tx.sendAsync({
+        address: configured.keeperRegistry,
+        abi: keeperRegistryAbi,
+        functionName: "register",
+        args: [parsedAmount],
+      });
+      await profile.refetch();
+    } catch (caught) {
+      setError(caught instanceof Error ? ((caught as Error & {shortMessage?: string}).shortMessage ?? caught.message) : String(caught));
+    } finally {
+      setPendingLabel(null);
     }
-    setStep("registering");
-    await tx.send({address: registry, abi: keeperRegistryAbi, functionName: "register", args: [parsed]});
-    setStep("idle");
   };
 
-  const columns: Column<Keeper>[] = [
+  const addStake = async () => {
+    if (!address || !configured.keeperRegistry || !configured.rewardToken || parsedAmount <= 0n) return;
+    setError(null);
+    try {
+      setPendingLabel("Approving stake…");
+      await tx.sendAsync({
+        address: configured.rewardToken,
+        abi: erc20Abi,
+        functionName: "approve",
+        args: [configured.keeperRegistry, parsedAmount],
+      });
+      setPendingLabel("Adding stake…");
+      await tx.sendAsync({
+        address: configured.keeperRegistry,
+        abi: keeperRegistryAbi,
+        functionName: "addStake",
+        args: [parsedAmount],
+      });
+      await profile.refetch();
+    } catch (caught) {
+      setError(caught instanceof Error ? ((caught as Error & {shortMessage?: string}).shortMessage ?? caught.message) : String(caught));
+    } finally {
+      setPendingLabel(null);
+    }
+  };
+
+  const execute = async (roundId: string) => {
+    if (!configured.coordinator) return;
+    setError(null);
+    try {
+      setPendingLabel(`Executing round #${roundId}…`);
+      await tx.sendAsync({
+        address: configured.coordinator,
+        abi: coordinatorAbi,
+        functionName: "executeProposal",
+        args: [BigInt(roundId)],
+      });
+      await Promise.all([profile.refetch(), submissions.refetch(), catalog.refetch()]);
+    } catch (caught) {
+      setError(caught instanceof Error ? ((caught as Error & {shortMessage?: string}).shortMessage ?? caught.message) : String(caught));
+    } finally {
+      setPendingLabel(null);
+    }
+  };
+
+  const roundColumns: Column<MandateEntry>[] = [
     {
-      key: "keeper",
-      header: "Keeper",
-      render: (keeper) => (
-        <div className="flex flex-col">
-          <span className="font-mono text-[13px] text-ink">{shortAddress(keeper.address, 6)}</span>
-          <span className="text-[11px] text-ink-muted">
-            joined <RelativeTime unix={keeper.registeredAt} />
-          </span>
-        </div>
+      key: "round",
+      header: "Round",
+      render: (entry) =>
+        entry.activeRound ? (
+          <Link href={`/rounds/${entry.activeRound.roundId}`} className="font-medium text-ink hover:underline">
+            #{entry.activeRound.roundId}
+          </Link>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      key: "mandate",
+      header: "Mandate",
+      render: (entry) => (
+        <Link href={`/mandates/${entry.mandateId}`} className="font-mono text-[12px] text-ink-muted hover:text-ink">
+          {shortAddress(entry.mandateId, 5)}
+        </Link>
       ),
     },
     {
-      key: "eligible",
-      header: "Eligible",
-      render: (keeper) => (
-        <Badge tone={keeper.eligible ? "positive" : "negative"}>{keeper.eligible ? "eligible" : "ineligible"}</Badge>
-      ),
-    },
-    {
-      key: "stake",
-      header: "Stake",
+      key: "reference",
+      header: "Reference tick",
       align: "right",
-      render: (keeper) => (
-        <div className="flex flex-col items-end">
-          <span className="font-mono text-[13px]">{formatAmount(keeper.stake, 2)}</span>
-          <span className="text-[11px] text-ink-muted">locked {formatAmount(keeper.lockedStake, 2)}</span>
-        </div>
-      ),
+      render: (entry) => <span className="font-mono text-[13px]">{entry.activeRound?.referenceTick ?? "—"}</span>,
     },
     {
       key: "proposals",
       header: "Proposals",
       align: "right",
-      render: (keeper) => <span className="font-mono text-[13px]">{keeper.proposals}</span>,
+      render: (entry) => <span className="font-mono text-[13px]">{entry.activeRound?.proposalCount ?? 0}</span>,
     },
     {
-      key: "executions",
-      header: "Executions",
+      key: "window",
+      header: "Window",
       align: "right",
-      render: (keeper) => <span className="font-mono text-[13px]">{keeper.executions}</span>,
+      render: (entry) =>
+        entry.activeRound ? (
+          <span className="text-[13px] text-ink-muted">
+            <RelativeTime unix={entry.activeRound.proposalDeadline} mode="countdown" />
+          </span>
+        ) : (
+          "—"
+        ),
     },
     {
-      key: "success",
-      header: "Success",
+      key: "action",
+      header: "",
       align: "right",
-      render: (keeper) => <span className="font-mono text-[13px]">{(keeper.successRateBps / 100).toFixed(1)}%</span>,
+      render: (entry) => (
+        <ButtonLink href={`/keepers/propose/${entry.mandateId}`} size="sm" variant="outline">
+          Propose
+        </ButtonLink>
+      ),
+    },
+  ];
+
+  const mandateColumns: Column<MandateEntry>[] = [
+    {
+      key: "mandate",
+      header: "Mandate",
+      render: (entry) => (
+        <div className="flex flex-col">
+          <Link href={`/mandates/${entry.mandateId}`} className="font-mono text-[12px] text-ink hover:underline">
+            {shortAddress(entry.mandateId, 5)}
+          </Link>
+          <span className="text-[11px] text-ink-muted">v{Number(entry.mandate.version)}</span>
+        </div>
+      ),
     },
     {
-      key: "rewards",
-      header: "Rewards",
+      key: "status",
+      header: "Status",
+      render: (entry) => <Badge tone={entry.mandate.status === 1 ? "positive" : "neutral"}>{entry.mandate.status === 1 ? "active" : entry.mandate.status === 2 ? "paused" : "closed"}</Badge>,
+    },
+    {
+      key: "range",
+      header: "Position",
+      render: (entry) => (
+        <span className="font-mono text-[13px]">
+          {entry.vault.tickLower} … {entry.vault.tickUpper}
+        </span>
+      ),
+    },
+    {
+      key: "tick",
+      header: "Pool tick",
       align: "right",
-      render: (keeper) => <span className="font-mono text-[13px]">{formatAmount(keeper.totalRewards, 2)}</span>,
+      render: (entry) => <span className="font-mono text-[13px]">{entry.tick ?? "—"}</span>,
+    },
+    {
+      key: "width",
+      header: "Width band",
+      align: "right",
+      render: (entry) => <span className="font-mono text-[13px]">{entry.mandate.minWidth}–{entry.mandate.maxWidth}</span>,
+    },
+    {
+      key: "reward",
+      header: "Reward cap",
+      align: "right",
+      render: (entry) => (
+        <span className="font-mono text-[13px]">{formatTokenAmount(entry.mandate.maxKeeperReward, rewardDecimals, 3)}</span>
+      ),
+    },
+    {
+      key: "escrow",
+      header: "Escrow",
+      align: "right",
+      render: (entry) => <span className="font-mono text-[13px]">{formatTokenAmount(BigInt(entry.escrow), rewardDecimals, 2)}</span>,
+    },
+    {
+      key: "action",
+      header: "",
+      align: "right",
+      render: (entry) => (
+        <ButtonLink href={`/keepers/propose/${entry.mandateId}`} size="sm" variant="ghost">
+          Inspect →
+        </ButtonLink>
+      ),
+    },
+  ];
+
+  const submissionColumns: Column<SubmissionRow>[] = [
+    {
+      key: "round",
+      header: "Round",
+      render: (row) => (
+        <Link href={`/rounds/${row.round.roundId}`} className="font-medium text-ink hover:underline">
+          #{row.round.roundId}
+        </Link>
+      ),
+    },
+    {
+      key: "mandate",
+      header: "Mandate",
+      render: (row) => <span className="font-mono text-[12px] text-ink-muted">{shortAddress(row.round.mandateId, 4)}</span>,
+    },
+    {
+      key: "range",
+      header: "Range",
+      render: (row) => (
+        <span className="font-mono text-[13px]">
+          {row.proposal.tickLower} … {row.proposal.tickUpper}
+        </span>
+      ),
+    },
+    {
+      key: "width",
+      header: "Width",
+      align: "right",
+      render: (row) => <span className="font-mono text-[13px]">{row.proposal.width}</span>,
+    },
+    {
+      key: "reward",
+      header: "Ask",
+      align: "right",
+      render: (row) => (
+        <span className="font-mono text-[13px]">{formatTokenAmount(BigInt(row.proposal.requestedReward), rewardDecimals, 3)}</span>
+      ),
+    },
+    {
+      key: "score",
+      header: "Score",
+      align: "right",
+      render: (row) => (
+        <span className="font-mono text-[13px]">{row.proposal.statusCode === 5 ? "—" : Number(row.proposal.score).toFixed(4)}</span>
+      ),
+    },
+    {key: "status", header: "Status", render: (row) => <StatusBadge status={row.proposal.status} />},
+    {
+      key: "action",
+      header: "",
+      align: "right",
+      render: (row) => {
+        const selected = row.proposal.statusCode === 2 && row.round.statusCode === 2;
+        if (!selected) return <span className="text-[11px] text-ink-muted">—</span>;
+        return (
+          <Button size="sm" onClick={() => execute(row.round.roundId)} disabled={!canWrite}>
+            {pendingLabel?.includes(row.round.roundId) ? "Executing…" : "Execute"}
+          </Button>
+        );
+      },
     },
   ];
 
@@ -119,79 +343,166 @@ export default function KeepersPage() {
     <div className="mx-auto flex w-full max-w-page flex-col gap-10 px-5 pt-6 sm:px-8">
       <PageHeader
         eyebrow="Keeper dashboard"
-        title="The market making your ranges"
-        description="Any wallet can register by staking the minimum. Stake backs commitments: a missed execution deadline costs bond, but a plain revert does not."
-        actions={<SourceBadge source={source} envelope={envelope} />}
+        title="Compete for the range"
+        description="Register a wallet, bond stake, read a mandate's rules and submit a range. The coordinator filters, scores and picks the winner without trusting anything a keeper claims."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="warning">demo identities</Badge>
+            <Badge tone="neutral">onchain</Badge>
+          </div>
+        }
       />
 
-      {error && (
-        <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-900">
-          API unreachable ({error}). Showing sample layout data.
-        </p>
+      <p className="rounded-2xl border border-line bg-panel px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
+        {DEMO_KEEPER_NOTE}
+      </p>
+
+      {!mounted ? (
+        <div className="h-40 animate-pulse rounded-2xl border border-line bg-panel/60" aria-hidden />
+      ) : !isConnected ? (
+        <EmptyState
+          icon="key"
+          title="Connect a keeper wallet"
+          description="Registration, stake and proposals are all signed by your wallet. Nothing is shown as yours until a wallet is connected."
+        />
+      ) : (
+        <>
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <Panel className="p-6 lg:col-span-5">
+              <div className="mb-5 flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-label-caps uppercase text-ink-muted">Keeper wallet</p>
+                  <p className="mt-2 text-[15px] font-semibold text-ink">{keeperName(address) ?? "Independent wallet"}</p>
+                  <p className="font-mono text-[12px] text-ink-muted">{address}</p>
+                </div>
+                <StatusBadge status={registered ? (eligible ? "Active" : "Ineligible") : "Unregistered"} />
+              </div>
+
+              {profile.error && (
+                <p className="mb-4 rounded-xl border border-error/25 bg-error-container px-3 py-2 text-[11px] text-on-error-container">
+                  Keeper record unavailable — {profile.error}
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-5">
+                <Stat label="Registration" value={keeperStatusName(record?.status)} />
+                <Stat label="Eligible" value={eligible ? "yes" : "no"} />
+                <Stat
+                  label="Staked"
+                  value={formatTokenAmount(record ? record.availableStake + record.lockedStake : undefined, 18, 2)}
+                  unit="RX"
+                />
+                <Stat label="Locked stake" value={formatTokenAmount(record?.lockedStake, 18, 2)} unit="RX" />
+                <Stat label="Available" value={formatTokenAmount(record?.availableStake, 18, 2)} unit="RX" />
+                <Stat label="Pending unstake" value={formatTokenAmount(record?.pendingUnstake, 18, 2)} unit="RX" />
+              </div>
+
+              {record && record.registeredAt > 0 && (
+                <p className="mt-5 border-t border-line pt-4 text-[11px] text-ink-muted">
+                  Registered <RelativeTime unix={record.registeredAt} /> · last activity{" "}
+                  <RelativeTime unix={record.lastActivityAt} /> · unstake cooldown {profile.unstakeCooldown}s
+                </p>
+              )}
+            </Panel>
+
+            <Card className="p-6 lg:col-span-4">
+              <p className="mb-4 text-label-caps uppercase text-ink-muted">
+                {registered ? "Add stake" : "Register as a keeper"}
+              </p>
+              <Field
+                label="Stake amount"
+                hint={`Minimum ${formatTokenAmount(minStake, 18, 2)} RX. ${registered ? "Top-ups become available stake immediately." : "Two transactions: approve, then register."}`}
+              >
+                <TextInput value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
+              </Field>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button onClick={registered ? addStake : register} disabled={!canWrite || parsedAmount <= 0n}>
+                  {pendingLabel ?? (registered ? "Add stake" : "Approve & register")}
+                </Button>
+                {!isSupported && <span className="text-[12px] text-error">Switch network first.</span>}
+              </div>
+              <div className="mt-4">
+                <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
+              </div>
+              {error && <p className="mt-3 text-[12px] text-error">{error}</p>}
+              <p className="mt-4 text-[11px] leading-relaxed text-ink-muted">
+                Stake backs commitments only: a missed execution deadline costs bond, a plain revert does not.
+                The registry never touches available stake for penalties.
+              </p>
+            </Card>
+
+            <Card className="p-6 lg:col-span-3">
+              <p className="mb-4 text-label-caps uppercase text-ink-muted">Reputation</p>
+              <div className="flex flex-col gap-4">
+                <Stat label="Successful executions" value={record?.successfulExecutions ?? 0} />
+                <Stat label="Expired commitments" value={record?.expiredCommitments ?? 0} />
+                <Stat label="Success rate" value={`${(profile.successRateBps / 100).toFixed(1)}%`} />
+                <Stat label="Rewards earned" value={formatTokenAmount(record?.totalRewardsEarned, 18, 3)} unit="RX" />
+                <Stat label="Selections" value={`${selections} / ${rows.length}`} hint="selected vs submitted" />
+              </div>
+            </Card>
+          </section>
+
+          <section>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <SectionLabel>Active proposal rounds</SectionLabel>
+              <span className="mb-8 text-[11px] text-ink-muted">
+                Open rounds accept proposals until the window closes; the coordinator then selects.
+              </span>
+            </div>
+            {catalog.error ? (
+              <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[12px] text-amber-900">
+                Marketplace unavailable — the read API did not answer, so no mandate list is shown.
+              </p>
+            ) : (
+              <DataTable
+                columns={roundColumns}
+                rows={activeRounds}
+                getRowKey={(entry) => entry.mandateId}
+                empty="No round is open for proposals right now."
+              />
+            )}
+          </section>
+
+          <section>
+            <SectionLabel>Available mandates</SectionLabel>
+            <DataTable
+              columns={mandateColumns}
+              rows={catalog.data ?? []}
+              getRowKey={(entry) => entry.mandateId}
+              empty={catalog.isLoading ? "Reading mandates…" : "No mandates on this deployment yet."}
+            />
+          </section>
+
+          <section>
+            <SectionLabel>Your submitted proposals</SectionLabel>
+            <DataTable
+              columns={submissionColumns}
+              rows={rows}
+              getRowKey={(row) => row.proposal.proposalId}
+              empty={submissions.isLoading ? "Reading proposals…" : "This wallet has not submitted a proposal yet."}
+            />
+            <p className="mt-3 text-[11px] text-ink-muted">
+              Each row is the coordinator&apos;s stored proposal — score, penalties and status included. Execute is
+              enabled only when that round is selected and this wallet owns the winning proposal.
+            </p>
+          </section>
+
+          <section>
+            <SectionLabel>Demo keeper identities</SectionLabel>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {demoKeepers.map((keeper) => (
+                <Card key={keeper.address} className="p-5">
+                  <div className="flex items-start justify-between">
+                    <KeeperIdentity address={keeper.address} />
+                    {keeper.address === address?.toLowerCase() && <Badge tone="accent">you</Badge>}
+                  </div>
+                </Card>
+              ))}
+            </div>
+            <p className="mt-3 text-[11px] text-ink-muted">{DEMO_KEEPER_SHORT}</p>
+          </section>
+        </>
       )}
-
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {[
-          {label: "Keepers", value: keepers.length},
-          {label: "Eligible", value: keepers.filter((keeper) => keeper.eligible).length},
-          {label: "Total stake", value: totalStake.toFixed(1), unit: "RX"},
-          {label: "Executions", value: executions},
-        ].map((item) => (
-          <Card key={item.label} className="p-5">
-            <Stat label={item.label} value={item.value} unit={item.unit} />
-          </Card>
-        ))}
-      </section>
-
-      <section>
-        <SectionLabel>Registered keepers</SectionLabel>
-        <DataTable columns={columns} rows={keepers} getRowKey={(keeper) => keeper.address} empty="No keeper has registered yet." />
-      </section>
-
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-6 p-6">
-          <p className="mb-4 text-label-caps uppercase text-ink-muted">Register as a keeper</p>
-          <Field label="Stake amount" hint={`Minimum stake is ${formatAmount(keeperMinStake.toString(), 2)} RX. Two transactions: approve, then register.`}>
-            <TextInput value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
-          </Field>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <Button onClick={register} disabled={!registry || !stakeToken || !isConnected || !isSupported || tx.isBusy}>
-              {step === "approving" ? "Approving…" : step === "registering" ? "Registering…" : "Approve & register"}
-            </Button>
-            {mounted && !isConnected && <span className="text-[12px] text-ink-muted">Connect a wallet first.</span>}
-            {(!registry || !stakeToken) && <span className="text-[12px] text-ink-muted">Registry or stake token is not configured.</span>}
-          </div>
-          <div className="mt-4">
-            <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
-          </div>
-          <p className="mt-4 text-[12px] text-ink-muted">
-            Already registered as {mounted && address ? shortAddress(address) : "—"}? The registry rejects a second
-            registration — top-ups use the stake function instead.
-          </p>
-        </Card>
-
-        <Card className="lg:col-span-6 p-6">
-          <p className="mb-4 text-label-caps uppercase text-ink-muted">What keepers can and cannot do</p>
-          <ul className="space-y-3 text-[13px] text-ink-muted">
-            <li className="flex gap-3">
-              <span className="material-symbols-outlined text-[18px] text-emerald-700">check_circle</span>
-              Open a round, submit proposals, finalize, execute their own selected proposal.
-            </li>
-            <li className="flex gap-3">
-              <span className="material-symbols-outlined text-[18px] text-emerald-700">check_circle</span>
-              Read the vault, the pool and the mandate before every action.
-            </li>
-            <li className="flex gap-3">
-              <span className="material-symbols-outlined text-[18px] text-error">cancel</span>
-              Move LP funds, choose a payout recipient, or edit a score.
-            </li>
-            <li className="flex gap-3">
-              <span className="material-symbols-outlined text-[18px] text-error">cancel</span>
-              Execute someone else&apos;s winning proposal — the coordinator checks the sender.
-            </li>
-          </ul>
-        </Card>
-      </section>
     </div>
   );
 }

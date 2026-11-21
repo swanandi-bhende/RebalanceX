@@ -73,7 +73,13 @@ export const positionManagerAbi = parseAbi([
 
 export const keeperRegistryAbi = parseAbi([
   "function register(uint256 amount)",
+  "function addStake(uint256 amount)",
+  "function requestUnstake(uint256 amount)",
+  "function withdrawUnstaked()",
   "function minStake() view returns (uint256)",
+  "function unstakeCooldown() view returns (uint32)",
+  "function stakeToken() view returns (address)",
+  "function successRateBps(address keeper) view returns (uint16)",
   "function isEligible(address keeper) view returns (bool)",
   "function getKeeper(address keeper) view returns ((uint8 status, uint256 availableStake, uint256 lockedStake, uint256 pendingUnstake, uint64 unstakeUnlockAt, uint64 registeredAt, uint64 lastActivityAt, uint32 successfulExecutions, uint32 expiredCommitments, uint256 totalRewardsEarned))",
 ]);
@@ -83,6 +89,16 @@ export const coordinatorAbi = parseAbi([
   "function openRound(bytes32 mandateId, int24 referenceTick) returns (uint256)",
   "function executeProposal(uint256 roundId) returns (uint256)",
   "function finalizeRound(uint256 roundId) returns (uint256)",
+  "function submitProposal(uint256 roundId, (int24 tickLower, int24 tickUpper, uint24 maxTickDrift, uint256 requestedReward, uint64 deadline) data) returns (uint256 proposalId, bool accepted)",
+  "function getRound(uint256 roundId) view returns ((uint256 roundId, bytes32 mandateId, address vault, bytes32 poolId, int24 referenceTick, int24 currentTickAtOpen, uint32 mandateVersion, uint64 openedAt, uint64 proposalDeadline, uint64 selectedAt, uint64 executionDeadline, uint256 selectedProposalId, uint256 bondLocked, uint32 proposalCount, uint8 status))",
+  "function getProposal(uint256 roundId, uint256 proposalId) view returns ((uint256 proposalId, uint256 roundId, address keeper, int24 tickLower, int24 tickUpper, int24 referenceTick, uint24 maxTickDrift, uint256 requestedReward, uint32 mandateVersion, uint64 submittedAt, uint64 deadline, uint256 score, uint256 widthPenalty, uint256 centerPenalty, uint256 rewardPenalty, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint8 status))",
+  "function getRoundProposals(uint256 roundId) view returns (uint256[])",
+  "function executionWindow() view returns (uint32)",
+  "event RoundOpened(uint256 indexed roundId, bytes32 indexed mandateId, int24 referenceTick, uint64 proposalDeadline)",
+  "event ProposalSubmitted(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper)",
+  "event ProposalRejected(uint256 indexed roundId, uint256 indexed proposalId, bytes32 reasonCode)",
+  "event ProposalSelected(uint256 indexed roundId, uint256 indexed proposalId, address indexed keeper, uint256 score)",
+  "function getScoreBreakdown(uint256 roundId, uint256 proposalId) view returns ((uint256 widthPenalty, uint256 centerPenalty, uint256 rewardPenalty, uint256 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint256 weightScale, uint256 score))",
 ]);
 
 export const erc20Abi = parseAbi([

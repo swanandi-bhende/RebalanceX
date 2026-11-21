@@ -2,8 +2,8 @@
 
 import {useQueryClient} from "@tanstack/react-query";
 import Link from "next/link";
-import {useEffect, useMemo, useState} from "react";
-import {encodeAbiParameters, keccak256, parseUnits, zeroAddress, type Address, type Hex} from "viem";
+import {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import {encodeAbiParameters, keccak256, parseUnits, type Address, type Hex} from "viem";
 import {useAccount} from "wagmi";
 
 import {TxStatus} from "@/components/tx/TxStatus";
@@ -18,83 +18,29 @@ import {useContractWrite} from "@/hooks/useContractWrite";
 import {useMounted} from "@/hooks/useMounted";
 import {useNetwork} from "@/hooks/useNetwork";
 import {usePools} from "@/hooks/useRebalanceXData";
-import {
-  configured,
-  usePoolSlot0,
-  useTokenBalance,
-  useTokenMeta,
-} from "@/hooks/useVaultData";
-import {erc20Abi, factoryAbi, mandateRegistryAbi, rewardEscrowAbi, vaultAbi} from "@/lib/abis";
+import {configured, usePoolSlot0, useTokenBalance, useTokenMeta} from "@/hooks/useVaultData";
+import {vaultAbi} from "@/lib/abis";
 import {publicClient} from "@/lib/client";
 import {envPool, publicEnv} from "@/lib/env";
 import {explorerTxUrl, formatTokenAmount, shortAddress} from "@/lib/format";
+import {
+  clearMandateDraft,
+  initialMandateForm,
+  readMandateDraft,
+  writeMandateDraft,
+  type CreateMandateForm,
+} from "@/lib/mandateDraft";
+import {
+  createMandateSteps,
+  inspectMandateSteps,
+  runMandateSteps,
+  type FlowDeps,
+  type MandateFlowConfig,
+  type StepProgress,
+} from "@/lib/mandateFlow";
 import {buildRange, isInRange, liquidityForAmounts, priceAtTick, randomMandateId} from "@/lib/pool";
 
-interface FormState {
-  requireTickContainment: string;
-  targetWidth: string;
-  minWidth: string;
-  maxWidth: string;
-  maxCenterDeviation: string;
-  triggerBufferTicks: string;
-  maxTickDrift: string;
-  maxSlippageBps: string;
-  maxKeeperReward: string;
-  escrowAmount: string;
-  cooldownSeconds: string;
-  proposalWindowSeconds: string;
-  widthWeight: string;
-  centerWeight: string;
-  rewardWeight: string;
-}
-
-const initialForm: FormState = {
-  requireTickContainment: "false",
-  targetWidth: "1200",
-  minWidth: "600",
-  maxWidth: "2400",
-  maxCenterDeviation: "300",
-  triggerBufferTicks: "120",
-  maxTickDrift: "60",
-  maxSlippageBps: "100",
-  maxKeeperReward: "1",
-  escrowAmount: "5",
-  cooldownSeconds: "60",
-  proposalWindowSeconds: "45",
-  widthWeight: "250000",
-  centerWeight: "250000",
-  rewardWeight: "500000",
-};
-
-type StepStatus = "idle" | "pending" | "confirmed" | "skipped" | "failed";
-
-interface Step {
-  key: string;
-  label: string;
-  detail: string;
-}
-
-const STEPS: Step[] = [
-  {key: "vault", label: "Create vault", detail: "Factory deploys the custody contract that will own the PositionManager NFT."},
-  {key: "approve0", label: "Approve token 0", detail: "Allow the vault to pull the first token for the deposit."},
-  {key: "approve1", label: "Approve token 1", detail: "Allow the vault to pull the second token for the deposit."},
-  {key: "deposit", label: "Deposit tokens", detail: "Tokens move into vault custody, not to an operator."},
-  {key: "mandate", label: "Create mandate", detail: "Store the rules the coordinator must enforce for this vault."},
-  {key: "escrowApprove", label: "Approve reward token", detail: "Allow the escrow contract to pull the keeper reward budget."},
-  {key: "escrow", label: "Fund reward escrow", detail: "Rewards are paid from escrow only after a successful rebalance."},
-  {key: "position", label: "Mint initial position", detail: "The vault mints the v4 position and keeps the NFT itself."},
-];
-
 const num = (value: string) => Number(value || 0);
-
-const poolKeyOf = (pool: {currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address}) =>
-  [
-    pool.currency0,
-    pool.currency1,
-    pool.fee,
-    pool.tickSpacing,
-    pool.hooks,
-  ] as const;
 
 const poolIdOf = (pool: {currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address}): Hex =>
   keccak256(
@@ -103,6 +49,16 @@ const poolIdOf = (pool: {currency0: Address; currency1: Address; fee: number; ti
       [pool.currency0, pool.currency1, pool.fee, pool.tickSpacing, pool.hooks],
     ),
   );
+
+const steps = createMandateSteps();
+
+const safeAmount = (value: string, decimals: number): bigint => {
+  try {
+    return parseUnits(value || "0", decimals);
+  } catch {
+    return 0n;
+  }
+};
 
 export default function CreateMandatePage() {
   const {address, isConnected} = useAccount();
@@ -124,7 +80,6 @@ export default function CreateMandatePage() {
         fee: pool.fee,
         tickSpacing: pool.tickSpacing,
         hooks: pool.hooks as Address,
-        currentTick: pool.currentTick,
         origin: "Live pool list" as const,
       }));
     }
@@ -137,7 +92,6 @@ export default function CreateMandatePage() {
           fee: envPool.fee,
           tickSpacing: envPool.tickSpacing,
           hooks: envPool.hooks,
-          currentTick: null,
           origin: "Configured deployment" as const,
         },
       ];
@@ -164,264 +118,259 @@ export default function CreateMandatePage() {
 
   const [amount0, setAmount0] = useState("10");
   const [amount1, setAmount1] = useState("10");
-  const [form, setForm] = useState<FormState>(initialForm);
-  // Generated on the client only: a value drawn during prerender would differ from the one the
-  // browser submits and trip hydration.
+  const [form, setForm] = useState<CreateMandateForm>(initialMandateForm);
   const [mandateId, setMandateId] = useState<Hex | null>(null);
-  useEffect(() => setMandateId(randomMandateId()), []);
+  const [vault, setVault] = useState<Address | undefined>();
+  const [draftReady, setDraftReady] = useState(false);
+  const [restored, setRestored] = useState(false);
 
-  const [stepState, setStepState] = useState<Record<string, {status: StepStatus; hash?: Hex}>>({});
-  const [flow, setFlow] = useState<"idle" | "running" | "done" | "failed">("idle");
+  const [progress, setProgress] = useState<Record<string, StepProgress>>({});
+  const [phase, setPhase] = useState<"idle" | "running" | "done" | "failed">("idle");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{vault: Address; tokenId: string} | null>(null);
 
-  const set = (key: keyof FormState) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+  const stateRef = useRef<{vault?: Address}>({vault});
+
+  const set = (key: keyof CreateMandateForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((current) => ({...current, [key]: event.target.value}));
 
   const weightSum = num(form.widthWeight) + num(form.centerWeight) + num(form.rewardWeight);
+  const rawAmount0 = useMemo(() => safeAmount(amount0, decimals0), [amount0, decimals0]);
+  const rawAmount1 = useMemo(() => safeAmount(amount1, decimals1), [amount1, decimals1]);
+  const rewardCapRaw = useMemo(() => safeAmount(form.maxKeeperReward, rewardDecimals), [form.maxKeeperReward, rewardDecimals]);
+  const escrowRaw = useMemo(() => safeAmount(form.escrowAmount, rewardDecimals), [form.escrowAmount, rewardDecimals]);
 
-  const rawAmount0 = useMemo(() => {
-    try {
-      return parseUnits(amount0 || "0", decimals0);
-    } catch {
-      return 0n;
-    }
-  }, [amount0, decimals0]);
+  const range = useMemo(
+    () => (pool && currentTick !== undefined ? buildRange(currentTick, num(form.targetWidth), pool.tickSpacing) : null),
+    [pool, currentTick, form.targetWidth],
+  );
 
-  const rawAmount1 = useMemo(() => {
-    try {
-      return parseUnits(amount1 || "0", decimals1);
-    } catch {
-      return 0n;
-    }
-  }, [amount1, decimals1]);
-
-  const range = useMemo(() => {
-    if (!pool || currentTick === undefined) return null;
-    return buildRange(currentTick, num(form.targetWidth), pool.tickSpacing);
-  }, [pool, currentTick, form.targetWidth]);
-
-  const liquidity = useMemo(() => {
-    if (!range || currentTick === undefined) return 0n;
-    return liquidityForAmounts(
-      rawAmount0,
-      rawAmount1,
-      range.tickLower,
-      range.tickUpper,
-      currentTick,
-      decimals0,
-      decimals1,
-    );
-  }, [range, currentTick, rawAmount0, rawAmount1, decimals0, decimals1]);
-
-  const rewardCapRaw = useMemo(() => {
-    try {
-      return parseUnits(form.maxKeeperReward || "0", rewardDecimals);
-    } catch {
-      return 0n;
-    }
-  }, [form.maxKeeperReward, rewardDecimals]);
-
-  const escrowRaw = useMemo(() => {
-    try {
-      return parseUnits(form.escrowAmount || "0", rewardDecimals);
-    } catch {
-      return 0n;
-    }
-  }, [form.escrowAmount, rewardDecimals]);
+  const liquidity = useMemo(
+    () =>
+      range && currentTick !== undefined
+        ? liquidityForAmounts(rawAmount0, rawAmount1, range.tickLower, range.tickUpper, currentTick, decimals0, decimals1)
+        : 0n,
+    [range, currentTick, rawAmount0, rawAmount1, decimals0, decimals1],
+  );
 
   const widthOk = num(form.minWidth) <= num(form.targetWidth) && num(form.targetWidth) <= num(form.maxWidth);
-  const rangeWidthOk = range ? range.tickUpper - range.tickLower >= num(form.minWidth) && range.tickUpper - range.tickLower <= num(form.maxWidth) : false;
-  const weightsOk = weightSum === 1_000_000 && Math.max(num(form.widthWeight), num(form.centerWeight), num(form.rewardWeight)) <= 800_000;
+  const rangeWidthOk = range
+    ? range.tickUpper - range.tickLower >= num(form.minWidth) && range.tickUpper - range.tickLower <= num(form.maxWidth)
+    : false;
+  const weightsOk =
+    weightSum === 1_000_000 &&
+    Math.max(num(form.widthWeight), num(form.centerWeight), num(form.rewardWeight)) <= 800_000;
   const amountsOk = rawAmount0 > 0n || rawAmount1 > 0n;
   const liquidityOk = liquidity > 0n;
-  const escrowOk = rewardCapRaw === 0n || escrowRaw >= rewardCapRaw;
   const escrowCoversCap = escrowRaw >= rewardCapRaw;
-  const walletFunded = (balance0.balance ?? 0n) >= rawAmount0 && (balance1.balance ?? 0n) >= rawAmount1;
-  const rewardFunded = (rewardBalance.balance ?? 0n) >= escrowRaw;
   const inRange = range ? isInRange(currentTick, range.tickLower, range.tickUpper) : false;
 
-  const addressesReady = Boolean(configured.factory && configured.registry && configured.coordinator && configured.escrow);
+  const addressesReady = Boolean(
+    configured.factory && configured.registry && configured.coordinator && pool,
+  );
+  const depositDone = progress.deposit?.status === "done";
+  const escrowDone = progress.escrow?.status === "done" || progress.escrow?.status === "skipped";
+  const walletFunded = (balance0.balance ?? 0n) >= rawAmount0 && (balance1.balance ?? 0n) >= rawAmount1;
+  const rewardFunded = (rewardBalance.balance ?? 0n) >= escrowRaw;
+  const fundsReady = (depositDone || walletFunded) && (escrowDone || escrowRaw === 0n || rewardFunded);
+
   const canSubmit =
     addressesReady &&
     Boolean(mandateId) &&
-    Boolean(pool) &&
     Boolean(range) &&
     widthOk &&
     rangeWidthOk &&
     weightsOk &&
     amountsOk &&
     liquidityOk &&
+    fundsReady &&
     isConnected &&
     isSupported &&
-    walletFunded &&
-    rewardFunded &&
-    flow !== "running";
+    phase !== "running";
 
-  const mark = (key: string, status: StepStatus, hash?: Hex) =>
-    setStepState((current) => ({...current, [key]: {status, hash: hash ?? current[key]?.hash}}));
+  // ---- draft: restore once per connected wallet, then persist every change -------------------
+  useEffect(() => {
+    if (!address) return;
+    const draft = readMandateDraft(address, publicEnv.chainId);
+    if (draft) {
+      setForm(draft.form);
+      setAmount0(draft.amount0);
+      setAmount1(draft.amount1);
+      setMandateId(draft.mandateId);
+      setVault(draft.vault);
+      stateRef.current = {vault: draft.vault};
+      setRestored(true);
+    } else {
+      setMandateId(randomMandateId());
+      stateRef.current = {};
+    }
+    setDraftReady(true);
+  }, [address]);
+
+  useEffect(() => {
+    if (!address || !draftReady || !mandateId) return;
+    writeMandateDraft(address, publicEnv.chainId, {mandateId, vault, amount0, amount1, form});
+  }, [address, draftReady, mandateId, vault, amount0, amount1, form]);
+
+  // ---- the ordered runner's dependencies ----------------------------------------------------
+  const buildDeps = useCallback((): FlowDeps | null => {
+    if (!address || !mandateId || !pool || !range || !configured.factory || !configured.registry || !configured.coordinator) {
+      return null;
+    }
+    const config: MandateFlowConfig = {
+      owner: address,
+      mandateId,
+      pool: {currency0: pool.currency0, currency1: pool.currency1, fee: pool.fee, tickSpacing: pool.tickSpacing, hooks: pool.hooks},
+      amount0: rawAmount0,
+      amount1: rawAmount1,
+      range,
+      liquidity,
+      params: {
+        requireTickContainment: form.requireTickContainment === "true",
+        targetWidth: num(form.targetWidth),
+        minWidth: num(form.minWidth),
+        maxWidth: num(form.maxWidth),
+        maxCenterDeviation: num(form.maxCenterDeviation),
+        triggerBufferTicks: num(form.triggerBufferTicks),
+        maxTickDrift: num(form.maxTickDrift),
+        maxSlippageBps: num(form.maxSlippageBps),
+        maxAmount0: rawAmount0,
+        maxAmount1: rawAmount1,
+        maxKeeperReward: rewardCapRaw,
+        cooldownSeconds: num(form.cooldownSeconds),
+        proposalWindowSeconds: num(form.proposalWindowSeconds),
+        widthWeight: num(form.widthWeight),
+        centerWeight: num(form.centerWeight),
+        rewardWeight: num(form.rewardWeight),
+      },
+      escrowAmount: escrowRaw,
+      addresses: {
+        factory: configured.factory,
+        registry: configured.registry,
+        coordinator: configured.coordinator,
+        escrow: configured.escrow,
+        rewardToken: configured.rewardToken,
+      },
+    };
+    return {
+      config,
+      state: stateRef.current,
+      read: <T,>(request: Parameters<FlowDeps["read"]>[0]) => publicClient.readContract(request as never) as Promise<T>,
+      // Waiting for the receipt inside `sendAsync` is what lets the runner stop on the exact step
+      // that failed and never advance on an unconfirmed transaction.
+      write: async (request) => {
+        const hash = await tx.sendAsync({
+          address: request.address,
+          abi: request.abi,
+          functionName: request.functionName,
+          args: request.args,
+        });
+        return hash;
+      },
+    };
+  }, [
+    address,
+    mandateId,
+    pool,
+    range,
+    liquidity,
+    rawAmount0,
+    rawAmount1,
+    rewardCapRaw,
+    escrowRaw,
+    form,
+    tx.sendAsync,
+  ]);
+
+  // ---- resume: derive which steps are already onchain, once per vault/mandate ----------------
+  const inspectKey = `${address ?? ""}:${mandateId ?? ""}:${pool?.id ?? ""}:${rawAmount0}:${rawAmount1}:${escrowRaw}`;
+  const inspected = useRef<string>("");
+
+  useEffect(() => {
+    if (!address || !mandateId || !pool || !range || !amountsOk) return;
+    const deps = buildDeps();
+    if (!deps || inspected.current === inspectKey) return;
+    inspected.current = inspectKey;
+    let cancelled = false;
+
+    void (async () => {
+      const next = await inspectMandateSteps(steps, deps);
+      if (cancelled) return;
+      setProgress(next);
+      const createdVault = deps.state.vault;
+      if (createdVault) {
+        setVault(createdVault);
+        if (next.position?.status === "done") {
+          const tokenId = await publicClient.readContract({
+            address: createdVault,
+            abi: vaultAbi,
+            functionName: "positionTokenId",
+          });
+          if (!cancelled) {
+            setResult({vault: createdVault, tokenId: tokenId.toString()});
+            setPhase("done");
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [address, mandateId, pool, range, amountsOk, buildDeps, inspectKey]);
 
   const run = async () => {
-    if (!canSubmit || !pool || !range || !currentTick || !address || !mandateId) return;
-    const factory = configured.factory!;
-    const registry = configured.registry!;
-    const coordinator = configured.coordinator!;
-    const escrow = configured.escrow!;
-    const rewardTokenAddress = configured.rewardToken;
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 900);
-
-    setFlow("running");
+    const deps = buildDeps();
+    if (!deps || !canSubmit || !address) return;
+    setPhase("running");
     setError(null);
     setResult(null);
-    setStepState({});
 
-    let current = "vault";
-    let vaultAddress: Address = zeroAddress;
+    const outcome = await runMandateSteps(steps, deps, (key, next) =>
+      setProgress((current) => ({...current, [key]: next})),
+    );
 
-    try {
-      // 1 — vault custody contract, owned by the connected LP wallet
-      mark("vault", "pending");
-      await tx.sendAsync({
-        address: factory,
-        abi: factoryAbi,
-        functionName: "createVault",
-        args: [poolKeyOf(pool), mandateId, coordinator],
-      });
-      vaultAddress = (await publicClient.readContract({
-        address: factory,
-        abi: factoryAbi,
-        functionName: "getVault",
-        args: [address, mandateId],
-      })) as Address;
-      if (!vaultAddress || vaultAddress === zeroAddress) throw new Error("factory did not register the new vault");
-      mark("vault", "confirmed");
-
-      // 2 — approvals and deposit
-      current = "approve0";
-      const allowance0 = (await publicClient.readContract({
-        address: pool.currency0,
-        abi: erc20Abi,
-        functionName: "allowance",
-        args: [address, vaultAddress],
-      })) as bigint;
-      if (allowance0 < rawAmount0) {
-        mark("approve0", "pending");
-        await tx.sendAsync({address: pool.currency0, abi: erc20Abi, functionName: "approve", args: [vaultAddress, rawAmount0]});
-        mark("approve0", "confirmed");
-      } else {
-        mark("approve0", "skipped");
-      }
-
-      current = "approve1";
-      const allowance1 = (await publicClient.readContract({
-        address: pool.currency1,
-        abi: erc20Abi,
-        functionName: "allowance",
-        args: [address, vaultAddress],
-      })) as bigint;
-      if (allowance1 < rawAmount1) {
-        mark("approve1", "pending");
-        await tx.sendAsync({address: pool.currency1, abi: erc20Abi, functionName: "approve", args: [vaultAddress, rawAmount1]});
-        mark("approve1", "confirmed");
-      } else {
-        mark("approve1", "skipped");
-      }
-
-      current = "deposit";
-      mark("deposit", "pending");
-      await tx.sendAsync({address: vaultAddress, abi: vaultAbi, functionName: "deposit", args: [rawAmount0, rawAmount1]});
-      mark("deposit", "confirmed");
-
-      // 3 — the rulebook the coordinator must enforce
-      current = "mandate";
-      mark("mandate", "pending");
-      await tx.sendAsync({
-        address: registry,
-        abi: mandateRegistryAbi,
-        functionName: "createMandate",
-        args: [
-          vaultAddress,
-          {
-            requireTickContainment: form.requireTickContainment === "true",
-            targetWidth: num(form.targetWidth),
-            minWidth: num(form.minWidth),
-            maxWidth: num(form.maxWidth),
-            maxCenterDeviation: num(form.maxCenterDeviation),
-            triggerBufferTicks: num(form.triggerBufferTicks),
-            maxTickDrift: num(form.maxTickDrift),
-            maxSlippageBps: num(form.maxSlippageBps),
-            maxAmount0: rawAmount0,
-            maxAmount1: rawAmount1,
-            maxKeeperReward: rewardCapRaw,
-            cooldownSeconds: num(form.cooldownSeconds),
-            proposalWindowSeconds: num(form.proposalWindowSeconds),
-            widthWeight: num(form.widthWeight),
-            centerWeight: num(form.centerWeight),
-            rewardWeight: num(form.rewardWeight),
-          },
-        ],
-      });
-      mark("mandate", "confirmed");
-
-      // 4 — reward escrow (the coordinator refuses to open a round it cannot pay)
-      if (escrowRaw > 0n && rewardTokenAddress) {
-        current = "escrowApprove";
-        const allowance = (await publicClient.readContract({
-          address: rewardTokenAddress,
-          abi: erc20Abi,
-          functionName: "allowance",
-          args: [address, escrow],
-        })) as bigint;
-        if (allowance < escrowRaw) {
-          mark("escrowApprove", "pending");
-          await tx.sendAsync({
-            address: rewardTokenAddress,
-            abi: erc20Abi,
-            functionName: "approve",
-            args: [escrow, escrowRaw],
-          });
-          mark("escrowApprove", "confirmed");
-        } else {
-          mark("escrowApprove", "skipped");
-        }
-
-        current = "escrow";
-        mark("escrow", "pending");
-        await tx.sendAsync({address: escrow, abi: rewardEscrowAbi, functionName: "deposit", args: [mandateId, escrowRaw]});
-        mark("escrow", "confirmed");
-      } else {
-        mark("escrowApprove", "skipped");
-        mark("escrow", "skipped");
-      }
-
-      // 5 — initial v4 position, minted to and held by the vault
-      current = "position";
-      mark("position", "pending");
-      await tx.sendAsync({
-        address: vaultAddress,
-        abi: vaultAbi,
-        functionName: "initializePosition",
-        args: [range.tickLower, range.tickUpper, liquidity, rawAmount0, rawAmount1, deadline],
-      });
-      mark("position", "confirmed");
-
-      const tokenId = (await publicClient.readContract({
-        address: vaultAddress,
+    if (outcome.error) {
+      setError(outcome.error);
+      setPhase("failed");
+    } else if (deps.state.vault) {
+      setVault(deps.state.vault);
+      const tokenId = await publicClient.readContract({
+        address: deps.state.vault,
         abi: vaultAbi,
         functionName: "positionTokenId",
-      })) as bigint;
-
-      setResult({vault: vaultAddress, tokenId: tokenId.toString()});
-      setFlow("done");
-      await queryClient.invalidateQueries();
-    } catch (caught) {
-      mark(current, "failed");
-      setError(caught instanceof Error ? ((caught as Error & {shortMessage?: string}).shortMessage ?? caught.message) : String(caught));
-      setFlow("failed");
+      });
+      setResult({vault: deps.state.vault, tokenId: tokenId.toString()});
+      setPhase("done");
+      clearMandateDraft(address, publicEnv.chainId);
+      inspected.current = "";
     }
+
+    await queryClient.invalidateQueries();
+    void balance0.refetch();
+    void balance1.refetch();
+    void rewardBalance.refetch();
   };
 
-  const busy = flow === "running";
+  const startOver = () => {
+    if (!address) return;
+    clearMandateDraft(address, publicEnv.chainId);
+    setForm(initialMandateForm);
+    setAmount0("10");
+    setAmount1("10");
+    setMandateId(randomMandateId());
+    setVault(undefined);
+    stateRef.current = {};
+    setProgress({});
+    setPhase("idle");
+    setError(null);
+    setResult(null);
+    setRestored(false);
+    inspected.current = "";
+  };
+
+  const doneCount = Object.values(progress).filter((entry) => entry.status === "done").length;
+  const hasWork = doneCount > 0 && phase !== "done";
 
   return (
     <div className="mx-auto flex w-full max-w-page flex-col gap-10 px-5 pt-6 sm:px-8">
@@ -429,7 +378,12 @@ export default function CreateMandatePage() {
         eyebrow="Create mandate"
         title="Put a v4 position under a rulebook"
         description="One vault, one pool, one position. The vault creates the position and holds the PositionManager NFT for the whole mandate — you stay the owner and can pause or exit at any time."
-        actions={<Badge tone="neutral">Anvil · local</Badge>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {restored && <Badge tone="warning">resumed draft</Badge>}
+            <Badge tone="neutral">Anvil · local</Badge>
+          </div>
+        }
       />
 
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -615,39 +569,55 @@ export default function CreateMandatePage() {
                 range.
               </p>
               <p className="mt-3 flex items-center justify-between gap-2">
-                <span>Mandate id (generated)</span>
+                <span>Mandate id</span>
                 <span className="font-mono text-[11px] text-ink">
                   {mandateId ? shortAddress(mandateId, 6) : "generating…"}
                 </span>
               </p>
+              {vault && (
+                <p className="mt-1 flex items-center justify-between gap-2">
+                  <span>Vault</span>
+                  <span className="font-mono text-[11px] text-ink">{shortAddress(vault, 6)}</span>
+                </p>
+              )}
             </div>
           </Panel>
 
           <Card className="p-6">
-            <p className="mb-4 text-label-caps uppercase text-ink-muted">Confirm &amp; create</p>
+            <div className="mb-4 flex items-center justify-between">
+              <p className="text-label-caps uppercase text-ink-muted">Ordered steps</p>
+              {restored && phase !== "done" && <Badge tone="warning">resume</Badge>}
+            </div>
+
             <ol className="mb-5 space-y-2.5">
-              {STEPS.map((step, index) => {
-                const state = stepState[step.key]?.status ?? "idle";
+              {steps.map((step, index) => {
+                const status = progress[step.key]?.status ?? "pending";
                 const tone =
-                  state === "confirmed"
+                  status === "done"
                     ? "text-emerald-700"
-                    : state === "pending"
+                    : status === "running"
                       ? "text-ink"
-                      : state === "failed"
+                      : status === "failed"
                         ? "text-error"
-                        : state === "skipped"
+                        : status === "skipped"
                           ? "text-ink-muted/70"
                           : "text-ink-muted";
+                const marker =
+                  status === "done" ? "✓" : status === "skipped" ? "–" : status === "failed" ? "✕" : String(index + 1);
                 return (
                   <li key={step.key} className="flex items-start gap-3">
-                    <span className={`mt-0.5 w-4 font-mono text-[11px] ${tone}`}>
-                      {state === "confirmed" ? "✓" : state === "skipped" ? "–" : state === "failed" ? "✕" : index + 1}
-                    </span>
+                    <span className={`mt-0.5 w-4 font-mono text-[11px] ${tone}`}>{marker}</span>
                     <span className="flex flex-col">
-                      <span className={`text-[13px] font-medium ${tone}`}>{step.label}</span>
-                      <span className="text-[11px] leading-snug text-ink-muted/80">
-                        {state === "skipped" ? "not needed — allowance already sufficient" : step.detail}
+                      <span className={`text-[13px] font-medium ${tone}`}>
+                        {step.label}
+                        {status === "running" && " · confirming…"}
                       </span>
+                      <span className="text-[11px] leading-snug text-ink-muted/80">
+                        {status === "skipped" ? "not needed" : step.detail}
+                      </span>
+                      {progress[step.key]?.error && (
+                        <span className="mt-0.5 text-[11px] text-error">{progress[step.key]?.error}</span>
+                      )}
                     </span>
                   </li>
                 );
@@ -656,8 +626,13 @@ export default function CreateMandatePage() {
 
             <div className="flex flex-col gap-3">
               <Button onClick={run} disabled={!canSubmit}>
-                {busy ? "Creating vault…" : "Confirm vault & initial position"}
+                {phase === "running" ? "Confirming…" : hasWork ? "Resume creation" : "Confirm vault & initial position"}
               </Button>
+              {(hasWork || restored) && phase !== "running" && (
+                <Button variant="ghost" size="sm" onClick={startOver}>
+                  Start over with a new mandate
+                </Button>
+              )}
 
               {!mounted && <span className="text-[12px] text-ink-muted">Loading wallet…</span>}
               {mounted && !isConnected && <span className="text-[12px] text-ink-muted">Connect a wallet to submit.</span>}
@@ -671,11 +646,8 @@ export default function CreateMandatePage() {
               {amountsOk && !liquidityOk && (
                 <span className="text-[12px] text-error">These amounts produce zero liquidity at the current tick.</span>
               )}
-              {amountsOk && !walletFunded && (
-                <span className="text-[12px] text-error">Wallet balance is below the amounts entered.</span>
-              )}
-              {escrowRaw > 0n && !rewardFunded && (
-                <span className="text-[12px] text-error">Wallet balance is below the escrow amount.</span>
+              {amountsOk && !fundsReady && (
+                <span className="text-[12px] text-error">Wallet balance is below the amounts still required.</span>
               )}
 
               <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
@@ -686,9 +658,12 @@ export default function CreateMandatePage() {
                 </p>
               )}
 
-              {flow === "done" && result && (
+              {phase === "done" && result && (
                 <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-4 text-[13px] text-emerald-900">
-                  <p className="font-semibold">Vault created and position minted.</p>
+                  <p className="font-semibold">
+                    {doneCount === steps.length ? "Mandate complete." : "All steps confirmed."} Vault created and
+                    position minted.
+                  </p>
                   <dl className="mt-3 space-y-1.5 font-mono text-[12px]">
                     <div className="flex justify-between gap-3">
                       <dt className="text-emerald-900/70">vault</dt>
@@ -722,8 +697,8 @@ export default function CreateMandatePage() {
           </Card>
 
           <p className="px-2 text-[11px] leading-relaxed text-ink-muted">
-            Nothing is reported as successful until its receipt is mined. The flow stops at the first failed
-            step; earlier steps stay confirmed onchain and are never re-sent.{" "}
+            Progress is re-derived from chain state, so a refresh mid-flow resumes at the first step that has
+            not mined. Nothing is reported as successful until its receipt is mined.{" "}
             <Link href="/dashboard" className="underline decoration-line underline-offset-2">
               Existing vaults
             </Link>
