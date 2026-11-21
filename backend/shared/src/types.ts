@@ -70,6 +70,10 @@ export interface VaultRecord {
   liquidity: string | null;
   status: string;
   lastEventBlock: number;
+  /** Vault-side execution id of the latest rebalance, kept with its tx so the coordinator event,
+   *  which is emitted after it in the same transaction, can attach it to the execution record. */
+  lastExecutionId?: Hex;
+  lastExecutionTx?: Hex;
 }
 
 export interface MandateRecord {

@@ -29,14 +29,12 @@ export interface Mandate {
   lastExecutedAt: bigint;
 }
 
+/** Only what the trigger rule needs; liquidity, token id and tick spacing are never consulted. */
 export interface VaultSnapshot {
   address: Address;
   status: number;
-  positionTokenId: bigint;
-  liquidity: bigint;
   tickLower: number;
   tickUpper: number;
-  tickSpacing: number;
 }
 
 export interface Round {

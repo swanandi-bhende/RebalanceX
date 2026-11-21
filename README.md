@@ -11,8 +11,11 @@ UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 > invariant campaign. The backend is implemented too: three competing keeper agents in
 > `backend/keepers`, the event indexer in `backend/indexer` and the read API in `backend/api`. A full
 > round (open → three competing proposals → selection → execution → range migration) runs locally
-> against a seeded deployment; see [docs/local-demo.md](docs/local-demo.md). The UI is still
-> scaffolding. Design: [docs/architecture.md](docs/architecture.md).
+> against a seeded deployment; see [docs/local-demo.md](docs/local-demo.md). The frontend in
+> `frontend/` is a Next.js App Router app following `frontend/design/template.html`: landing, LP
+> dashboard, create-mandate, mandate details, keeper dashboard, proposal comparison and execution
+> history, with wagmi wallet connection, network detection and transaction state.
+> Design: [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -54,7 +57,7 @@ RebalanceX code. Full runbook: [docs/deployment.md](docs/deployment.md).
 
 | Command | What it does |
 | --- | --- |
-| `npm run web` | Next.js dev server on :3000 |
+| `npm run web` | Next.js dev server on :3000 (reads the root `.env` through `next.config.mjs`) |
 | `npm run api` | Read API, `GET /api/health` on :4000 |
 | `npm run indexer` | Event indexer bootstrap (verifies chain id against RPC) |
 | `npm run keepers` | All three keeper agents in one process |

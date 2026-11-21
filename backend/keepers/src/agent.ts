@@ -154,23 +154,17 @@ export class KeeperAgent {
   }
 
   private async readVault(vault: Address): Promise<VaultSnapshot> {
-    const [status, liquidity, tickLower, tickUpper, key, tokenId] = await Promise.all([
+    const [status, tickLower, tickUpper] = await Promise.all([
       this.read<number>(vault, vaultAbi, "status"),
-      this.read<bigint>(vault, vaultAbi, "positionLiquidity"),
       this.read<number>(vault, vaultAbi, "currentTickLower"),
       this.read<number>(vault, vaultAbi, "currentTickUpper"),
-      this.read<{tickSpacing: number}>(vault, vaultAbi, "poolKey"),
-      this.read<bigint>(vault, vaultAbi, "positionTokenId"),
     ]);
 
     return {
       address: vault,
       status: Number(status),
-      positionTokenId: tokenId,
-      liquidity,
       tickLower: Number(tickLower),
       tickUpper: Number(tickUpper),
-      tickSpacing: Number(key.tickSpacing),
     };
   }
 
@@ -419,8 +413,8 @@ export class KeeperAgent {
         data,
       });
       // The node's estimate lands just under the real cost (observed: 810,150 supplied vs 810,101
-      // used, leaving 49 gas for the final registry call), so leave substantial headroom.
-      const gas = estimate * 2n + 150_000n;
+      // used), so double it.
+      const gas = estimate * 2n;
       const nonce = await this.publicClient.getTransactionCount({
         address: this.address,
         blockTag: "pending",

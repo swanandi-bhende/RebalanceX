@@ -1,0 +1,54 @@
+/** Formatting helpers shared by every surface. Values cross the API as strings, so bigints never lose precision. */
+
+export function shortAddress(address?: string | null, size = 4): string {
+  if (!address) return "—";
+  if (address.length <= size * 2 + 2) return address;
+  return `${address.slice(0, size + 2)}…${address.slice(-size)}`;
+}
+
+/** Token amounts with up to `decimals` fraction digits, trimmed. */
+export function formatAmount(raw: string | null | undefined, fractionDigits = 4): string {
+  if (!raw) return "0";
+  const value = Number(raw) / 1e18;
+  if (!Number.isFinite(value)) return "0";
+  if (value === 0) return "0";
+  if (Math.abs(value) < 0.0001) return "<0.0001";
+  return value.toLocaleString("en-US", {maximumFractionDigits: fractionDigits});
+}
+
+/** The price ratio implied by a tick (token1 per token0). */
+export function priceAtTick(tick?: number | null): string {
+  if (tick === null || tick === undefined || !Number.isFinite(tick)) return "—";
+  const price = 1.0001 ** tick;
+  if (price >= 1000) return price.toFixed(0);
+  if (price >= 1) return price.toFixed(3);
+  return price.toFixed(6);
+}
+
+export function relativeTime(unixSeconds?: number | null): string {
+  if (!unixSeconds) return "—";
+  const delta = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+  if (delta < 45) return `${delta}s ago`;
+  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
+  if (delta < 86_400) return `${Math.floor(delta / 3600)}h ago`;
+  return `${Math.floor(delta / 86_400)}d ago`;
+}
+
+export function countdown(unixSeconds?: number | null): string {
+  if (!unixSeconds) return "—";
+  const delta = unixSeconds - Math.floor(Date.now() / 1000);
+  if (delta <= 0) return "closed";
+  const minutes = Math.floor(delta / 60);
+  const seconds = delta % 60;
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
+}
+
+export function bpsToPct(bps?: number | null): string {
+  if (bps === null || bps === undefined) return "—";
+  return `${(bps / 100).toFixed(2)}%`;
+}
+
+export function weightToPct(weight?: number | null): string {
+  if (weight === null || weight === undefined) return "—";
+  return `${(weight / 10_000).toFixed(1)}%`;
+}

@@ -1,0 +1,30 @@
+import {publicEnv} from "./env";
+import type {Envelope, Execution, Health, Keeper, Mandate, MandateDetail, Pool, Proposal, Round} from "./types";
+
+/**
+ * Thin client for the read API. Every call returns the API's envelope so pages can show whether the
+ * numbers came from the chain or from the index, and how far behind the index is.
+ */
+async function request<T>(path: string): Promise<Envelope<T>> {
+  const response = await fetch(`${publicEnv.apiUrl}${path}`, {
+    headers: {accept: "application/json"},
+    cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok) {
+    throw new Error(`${path} failed: ${response.status} ${response.statusText}`);
+  }
+  return (await response.json()) as Envelope<T>;
+}
+
+export const api = {
+  health: () => request<Health>("/api/health"),
+  pools: () => request<Pool[]>("/api/pools"),
+  mandates: () => request<Mandate[]>("/api/mandates"),
+  mandate: (id: string) => request<MandateDetail>(`/api/mandates/${id}`),
+  rounds: (id: string) => request<Round[]>(`/api/mandates/${id}/rounds`),
+  proposals: (roundId: string) => request<{round: Round; proposals: Proposal[]}>(`/api/rounds/${roundId}/proposals`),
+  keepers: () => request<Keeper[]>("/api/keepers"),
+  keeper: (address: string) => request<Keeper>(`/api/keepers/${address}`),
+  execution: (roundId: string) => request<Execution>(`/api/executions/${roundId}`),
+};

@@ -373,8 +373,13 @@ export function applyLog(state: IndexerState, log: DecodedLog): void {
         vaultRecord.liquidity = str(a.newLiquidity);
         vaultRecord.status = "Active";
         vaultRecord.lastEventBlock = log.blockNumber;
+        // The vault event and the coordinator event share a transaction, and the vault emits first.
+        // Remember the id here so the execution created by the coordinator event can pick it up.
+        const executionId = String(a.executionId) as Hex;
+        vaultRecord.lastExecutionId = executionId;
+        vaultRecord.lastExecutionTx = log.txHash;
         for (const execution of Object.values(state.executions)) {
-          if (execution.txHash === log.txHash) execution.executionId = String(a.executionId) as Hex;
+          if (execution.txHash === log.txHash) execution.executionId = executionId;
         }
         break;
       }
@@ -397,6 +402,9 @@ export function applyLog(state: IndexerState, log: DecodedLog): void {
         txHash: log.txHash,
         timestamp: log.blockTimestamp,
       };
+      if (vaultRecord && vaultRecord.lastExecutionTx === log.txHash) {
+        execution.executionId = vaultRecord.lastExecutionId ?? null;
+      }
       state.executions[roundId] = execution;
       if (vaultRecord) {
         vaultRecord.tokenId = str(a.newTokenId);
