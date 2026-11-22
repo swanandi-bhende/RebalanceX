@@ -109,7 +109,7 @@ Untrusted: keepers, third parties, arbitrary tokens, and any caller of a permiss
    can pull, only for this vault's mints.
 8. **No upgradeability or admin rescue.** There is no proxy and no admin path to move LP funds; a bug
    would require LP exit and redeployment.
-9. **`RebalanceCoordinator` is close to EIP-170.** Runtime size is 23,739 B with 837 B of headroom.
+9. **`RebalanceCoordinator` fits EIP-170.** Runtime size is 19,045 B with the build now using via-IR; `PortfolioVault` is 22,313 B and `PortfolioFactory` deploys it as an EIP-1167 clone (2,345 B runtime).
    Scoring and liquidity maths already live in linked libraries (`ScoringLib`, `LiquidityMathLib`).
    No further extraction is needed for the current feature set; if new coordinator logic is added,
    move `_submissionFault` + `_recheckExecution` into a linked proposal-validation library first —
@@ -134,7 +134,7 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **248 tests passing** (221 V1 + 6 V2 feasibility + 21 V2 Phase 1 custody/authorization) in both profiles, `forge fmt --check` clean. Two of the suites
+Current result: **272 tests passing** (221 V1 + 6 V2 feasibility + 45 V2 Phase 1 registry/factory/membership/custody) in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
 

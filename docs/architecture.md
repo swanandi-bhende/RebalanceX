@@ -99,7 +99,8 @@ npm run contracts:setup
 ```
 
 Compiler: `solc 0.8.26`, `evm_version = cancun`, optimizer on with `runs = 44444444`,
-`via_ir = false` for fast test loops (`profile.ci` turns IR on). v4-core and periphery themselves
+`via_ir = true` by default (the V2 portfolio vault needs IR to stay under EIP-170; `lib/**` stays
+non-IR). v4-core and periphery themselves
 build with `via_ir = true`; if a contract hits stack-too-deep, switch that profile rather than
 rewriting logic.
 

@@ -47,6 +47,14 @@ interface IPortfolioVault is IPortfolioMembership, IPortfolioAllocation, IPortfo
     /// @notice Authorization registry the hook consults.
     function authorizationRegistry() external view returns (address);
 
+    /// @notice V1 vault factory used to validate child-vault membership.
+    function childVaultFactory() external view returns (address);
+
+    /// @notice The portfolio's token pair, derived from its first position or child vault.
+    /// @return currency0 Lower-sorted currency, or zero when the portfolio has no membership yet.
+    /// @return currency1 Higher-sorted currency, or zero when the portfolio has no membership yet.
+    function tokenPair() external view returns (address currency0, address currency1);
+
     /// @notice Pause keeper-driven management. Exit stays available.
     function pauseManagement() external;
 

@@ -19,6 +19,7 @@ import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol"
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 
 import {PortfolioAuthorizationRegistry} from "../src/PortfolioAuthorizationRegistry.sol";
+import {PortfolioFactory} from "../src/PortfolioFactory.sol";
 import {PortfolioVault} from "../src/PortfolioVault.sol";
 import {RebalanceXHook} from "../src/RebalanceXHook.sol";
 import {LiquidityAction} from "../src/interfaces/IRebalanceXAuthorization.sol";
@@ -27,6 +28,7 @@ import {IPortfolioMembership} from "../src/interfaces/IPortfolioMembership.sol";
 import {IPortfolioAllocation} from "../src/interfaces/IPortfolioAllocation.sol";
 import {IPortfolioRiskBudget} from "../src/interfaces/IPortfolioRiskBudget.sol";
 import {IPortfolioExecution} from "../src/interfaces/IPortfolioExecution.sol";
+import {MockChildVaultFactory} from "./mocks/MockChildVaults.sol";
 
 /// @notice Phase 1 custody tests: N single-pool NFTs in one LP-owned vault, one atomic multi-pool
 ///         mint, exit to the vault, and withdrawal only to the owner.
@@ -82,8 +84,11 @@ contract PortfolioVaultTest is Test {
         registry.setPoolSupport(poolA, true);
         registry.setPoolSupport(poolB, true);
 
-        vault = new PortfolioVault(address(this), address(registry), MANDATE_ID, PORTFOLIO_ID);
-        registry.registerPortfolio(PORTFOLIO_ID, address(vault), address(this), MANDATE_ID);
+        MockChildVaultFactory childFactory = new MockChildVaultFactory();
+        PortfolioFactory factory = new PortfolioFactory(address(registry), address(childFactory));
+        registry.setFactory(address(factory));
+        (address vaultAddress,) = factory.createPortfolio(MANDATE_ID);
+        vault = PortfolioVault(vaultAddress);
 
         token0.mint(address(this), 1e24);
         token1.mint(address(this), 1e24);
@@ -96,7 +101,8 @@ contract PortfolioVaultTest is Test {
     // ------------------------------------------------------------------ identity and configuration
 
     function test_PortfolioIdentity() public view {
-        assertEq(vault.portfolioId(), PORTFOLIO_ID);
+        assertTrue(vault.portfolioId() != bytes32(0));
+        assertEq(registry.portfolioOf(address(vault)), vault.portfolioId());
         assertEq(vault.mandateId(), MANDATE_ID);
         assertEq(vault.owner(), address(this));
         assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Active));
@@ -104,8 +110,8 @@ contract PortfolioVaultTest is Test {
         assertEq(vault.membershipVersion(), 1);
         assertEq(vault.positionCount(), 0);
         assertEq(vault.authorizationRegistry(), address(registry));
-        assertTrue(registry.isPortfolio(PORTFOLIO_ID));
-        assertEq(registry.vaultOf(PORTFOLIO_ID), address(vault));
+        assertTrue(registry.isPortfolio(vault.portfolioId()));
+        assertEq(registry.vaultOf(vault.portfolioId()), address(vault));
     }
 
     function test_AllocationRequiresMatchingPositionCount() public {

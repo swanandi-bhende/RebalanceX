@@ -1,8 +1,8 @@
 # V2 portfolio data model and interfaces
 
-Status: **Phase 1 implemented** (custody, membership, configuration, authorization context).
-Phase 2 (portfolio rounds, proposal scoring, keeper execution) is specified here but **not implemented**;
-`PortfolioVault.executePlan` reverts `NotImplemented`.
+Status: **Phase 1 implemented** (factory creation, custody, child-vault membership, configuration,
+authorization context). Phase 2 (portfolio rounds, proposal scoring, keeper execution) is specified
+here but **not implemented**; `PortfolioVault.executePlan` reverts `NotImplemented`.
 
 Related: [ADR-0001](adr-0001-portfolio-architecture.md) (decision and feasibility gas),
 [V2 implementation plan](v2-implementation-plan.md), [smart contracts](smart-contracts.md).
@@ -172,7 +172,8 @@ scoring.
 
 | Interface | Responsibility |
 | --- | --- |
-| [`IPortfolioRegistry`](../backend/contracts/src/interfaces/IPortfolioRegistry.sol) | registration, vault lookup, hook/PositionManager/Permit2 addresses, pool support, max positions |
+| [`IPortfolioFactory`](../backend/contracts/src/interfaces/IPortfolioFactory.sol) | the only portfolio creation path; owner-scoped counts, creation pause |
+| [`IPortfolioRegistry`](../backend/contracts/src/interfaces/IPortfolioRegistry.sol) | factory-only registration, vault lookup, owner-scoped lists, hook/PositionManager/Permit2 addresses, pool support, max positions |
 | [`IPortfolioMembership`](../backend/contracts/src/interfaces/IPortfolioMembership.sol) | `positionCount`, `positionAt`, `positions`, `membershipHash`, `membershipVersion`; add/remove/update events |
 | [`IPortfolioAllocation`](../backend/contracts/src/interfaces/IPortfolioAllocation.sol) | allocation reads, per-slot weight, owner-only `setAllocation` |
 | [`IPortfolioRiskBudget`](../backend/contracts/src/interfaces/IPortfolioRiskBudget.sol) | risk-budget read and owner-only `setRiskBudget` |
@@ -185,19 +186,57 @@ consumed in Phase 2.
 
 ## 5. Registration and membership
 
-### Registration
+### Registration and creation
 
-`PortfolioAuthorizationRegistry.registerPortfolio(portfolioId, vault, owner, mandateId)`:
+`PortfolioFactory.createPortfolio(mandateId)` is the only creation path:
 
-- admin-only in Phase 1 (a factory is Phase 3);
-- rejects zero ids/addresses and duplicate ids or vaults;
-- emits `PortfolioRegistered`.
+1. `portfolioId = keccak256(abi.encode(msg.sender, mandateId, perOwnerNonce))`; the creator cannot
+   choose the id, and another LP cannot pre-claim or reproduce it;
+2. the factory deploys an EIP-1167 clone of one `PortfolioVault` implementation and calls
+   `initialize(owner, registry, mandateId, portfolioId, childVaultFactory)`; initialization is
+   callable only by the registry's factory and only once;
+3. the factory calls `registry.registerPortfolio`, which reverts unless `msg.sender == factory`;
+4. the registry stores the vault, the owner and an owner-scoped id list, then emits
+   `PortfolioRegistered`; the factory emits `PortfolioCreated`.
+
+Ownership is immutable: `owner` is set once at initialization and there is no transfer function.
+Owner-scoped lookup (`portfoliosOf`, `portfolioCountOf`, `portfolioAt`) is keyed by that address; a
+foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
+
+`setCreationPaused(bool)` is admin-only. It blocks new creations only: existing vaults keep deposit,
+configuration, pause/resume, membership and `exitAll` rights because those paths never call the
+factory.
+
+Clones keep the factory at 2,345 B runtime and the implementation at 22,313 B (via-IR), both inside
+EIP-170. The implementation constructor locks itself, so the implementation address cannot be used
+as a portfolio.
 
 Pool support is separate: `setPoolSupport(PoolKey, bool)` requires `key.hooks == hook` and locks the
 hook address on the first supported pool. The registry starts with no hook (the hook constructor
 needs the registry address), so `setHook` must be called once before the first pool is supported.
 
-### Membership
+### Child-vault membership
+
+A portfolio may list up to `riskBudget.maxPositions` (4) registered V1 vaults as child members.
+Membership is a coordination relationship only: custody, NFT ownership and transfer rights stay with
+the child vault's LP, and V1 vault behavior is unchanged.
+
+`addChildVault(child)` requires all of:
+
+- caller is the portfolio owner; portfolio is `Active` and has no open round;
+- the child is not already a member and the bound is not reached;
+- `IPositionVaultFactory(childVaultFactory).isRegisteredVault(child)` is true;
+- `child.owner() == portfolio.owner()` (no cross-owner membership);
+- `child.status() == Active`;
+- the child's `poolKey()` currencies equal the portfolio's token pair.
+
+The portfolio token pair is derived from its first position or first child vault. The first child
+therefore establishes the pair when the portfolio is empty; every later position/child must match.
+Adding or removing a child bumps `membershipVersion` and `membershipHash` but not `version`
+(configuration version). Removal is swap-and-pop in slot order. Membership changes are blocked while
+the portfolio is `Paused` or `Closed`.
+
+### Position membership
 
 `PortfolioVault.addPositions(MintRequest, deadline)` mints **one position per pool in a single
 PositionManager batch**:
@@ -215,8 +254,8 @@ PositionManager batch**:
 is built entirely from stored position data; no caller supplies a target, recipient or calldata.
 Portfolio membership is retained after close for audit (`positionCount` stays, status is `Closed`).
 
-`membershipHash = keccak256(abi.encode(poolIds[], tokenIds[]))` over slot order.
-`membershipVersion` and the hash change together on structural changes.
+`membershipHash = keccak256(abi.encode(poolIds[], tokenIds[], childVaults[]))` over slot order.
+`membershipVersion` and the hash change together on every position or child-vault membership change.
 
 ## 6. Pool and token-pair relationships
 
@@ -282,8 +321,12 @@ All are emitted by the vault unless noted. Portfolio id is indexed on every even
 
 | Event | Payload | Consumer |
 | --- | --- | --- |
+| `PortfolioCreated` (factory) | portfolioId, owner, vault, mandateId, nonce | discovery, creation receipt |
 | `PortfolioRegistered` (registry) | portfolioId, owner, vault, mandateId | discovery |
+| `FactoryUpdated` (registry) | factory | wiring audit |
+| `CreationPausedUpdated` (factory) | paused | creation banner |
 | `PoolSupportUpdated` (registry) | poolId, supported | pool picker |
+| `ChildVaultAdded` / `ChildVaultRemoved` | childVault, index | child list |
 | `PositionAdded` | slot, positionId, poolId, tokenId, tickLower, tickUpper | position list, PnL |
 | `PositionUpdated` | slot, tokenId, tickLower, tickUpper | range history (Phase 2) |
 | `PositionRemoved` | slot, positionId, tokenId | Phase 2 |
@@ -331,17 +374,25 @@ positions when it changes.
 | `InvalidRiskBudget` | risk | zero/over-cap budget |
 | `InvalidCompetition` | vault | weights do not sum to 1,000,000 or one exceeds 80% |
 | `NotImplemented` | execution | Phase 2 entry point |
+| `CreationPaused` / `InvalidMandate` / `RegistryNotReady` | factory | creation guards |
+| `ChildVaultNotRegistered` / `ChildVaultNotActive` / `ChildVaultNotOwned` / `ChildVaultPairMismatch` | membership | child validation |
+| `ChildVaultAlreadyMember` / `ChildVaultNotMember` / `ChildVaultLimitReached` | membership | membership guards |
+| `FactoryAlreadySet` / `FactoryNotSet` | registry | factory wiring |
 | `NotPortfolio` / `DuplicateLeg` / `TooManyLegs` / `ExecutionAlreadyOpen` / `ExecutionNotOpen` | registry | authorization context misuse |
 | `UnsupportedPool` / `UnsupportedHook` | registry | pool not enabled for the V2 hook |
 
 ## 12. Phase 1 status and next steps
 
-Implemented and tested (21 tests):
+Implemented and tested (45 tests):
 
-- `PortfolioAuthorizationRegistry` with multi-pool contexts, uniqueness, replay rejection;
+- `PortfolioFactory` creation, owner binding, unique ids, owner-scoped lookup, creation pause;
+- `PortfolioAuthorizationRegistry` factory-only registration, multi-pool contexts, uniqueness,
+  replay rejection;
 - `PortfolioVault` identity, deposits, multi-pool mint, pause/resume, exit, owner-only withdrawal;
+- child-vault membership with registration/active/pair/owner checks, bounds, duplicate and
+  cross-owner rejection, swap-and-pop removal;
 - allocation, risk-budget and competition configuration with versioning;
-- membership views/hash/version, position bound, non-owner and paused rejections.
+- membership views/hash/version, position bound, non-owner and paused/closed rejections.
 
 Not implemented (Phase 2, gated by `executePlan`):
 
@@ -349,8 +400,8 @@ Not implemented (Phase 2, gated by `executePlan`):
 - plan validation implementation (`IPortfolioProposalValidation` has no contract yet);
 - `activeRoundId` transitions and `Exiting` multi-step flow;
 - cross-pair swap allocation (needs ADR-0002);
-- factory-based registration and vault discovery;
-- frontend/indexer wiring for the new events.
+- frontend/indexer wiring for the new events;
+- factory-created child vaults (Phase 1 membership accepts registered V1 vaults only).
 
 Phase 2 must keep the same invariants: one open execution per portfolio, unique legs, exact-match
 authorization, no arbitrary targets or recipients, and the 4-position bound until new gas data exists.

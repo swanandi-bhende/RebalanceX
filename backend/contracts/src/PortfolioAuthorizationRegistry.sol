@@ -32,6 +32,7 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
     }
 
     address public admin;
+    address public override factory;
     address public override hook;
     address public override positionManager;
     address public override permit2;
@@ -47,6 +48,8 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
     mapping(address => Execution) private _executions;
     mapping(address => mapping(uint256 => PortfolioTypes.Leg)) private _legs;
     mapping(address => uint32) private _nonces;
+    /// @dev Owner-scoped discovery. Ownership itself is fixed by the factory at creation.
+    mapping(address => bytes32[]) private _portfoliosOf;
 
     event HookUpdated(address indexed hook);
     event ExecutionOpened(
@@ -88,11 +91,20 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
 
     // ------------------------------------------------------------------ registration
 
+    /// @notice Set the factory exactly once. Every registration must come from it afterwards.
+    function setFactory(address factory_) external override onlyAdmin {
+        if (factory != address(0)) revert FactoryAlreadySet();
+        if (factory_ == address(0)) revert InvalidConfiguration();
+        factory = factory_;
+        emit FactoryUpdated(factory_);
+    }
+
     function registerPortfolio(bytes32 portfolioId, address vault, address owner, bytes32 mandateId)
         external
         override
-        onlyAdmin
     {
+        if (factory == address(0)) revert FactoryNotSet();
+        if (msg.sender != factory) revert Unauthorized();
         if (vaultCreationPaused) revert VaultCreationPaused();
         if (portfolioId == bytes32(0) || vault == address(0) || owner == address(0) || mandateId == bytes32(0)) {
             revert InvalidConfiguration();
@@ -102,6 +114,7 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         }
         _vaults[portfolioId] = vault;
         _portfolios[vault] = portfolioId;
+        _portfoliosOf[owner].push(portfolioId);
         emit PortfolioRegistered(portfolioId, owner, vault, mandateId);
     }
 
@@ -237,6 +250,19 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
 
     function portfolioOf(address vault) external view override returns (bytes32) {
         return _portfolios[vault];
+    }
+
+    function portfoliosOf(address owner) external view override returns (bytes32[] memory) {
+        return _portfoliosOf[owner];
+    }
+
+    function portfolioCountOf(address owner) external view override returns (uint256) {
+        return _portfoliosOf[owner].length;
+    }
+
+    function portfolioAt(address owner, uint256 index) external view override returns (bytes32) {
+        if (index >= _portfoliosOf[owner].length) return bytes32(0);
+        return _portfoliosOf[owner][index];
     }
 
     function portfolioView(bytes32 portfolioId)

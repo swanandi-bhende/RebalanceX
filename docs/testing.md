@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-22**: **248 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15 and 21 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-22**: **272 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15 and 45 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -468,4 +468,34 @@ Phase 1 custody:
 | `test_ExitIsNotReplayable` | exit requires `Active`/`Paused`, replay rejected |
 | `test_PortfolioIdentity` | id, owner, mandate, status, registry wiring |
 
-These 21 tests raise the suite total to **248** (221 V1 + 6 feasibility + 21 V2 Phase 1).
+Factory and child-vault membership (24 tests):
+
+```bash
+forge test --root backend/contracts --match-contract "PortfolioFactoryTest|PortfolioMembershipTest" -vv
+```
+
+| Test | Proves |
+| --- | --- |
+| `test_CreatePortfolioBindsOwnerAndRegisters` | factory deploys and registers; `owner()` is the creating LP |
+| `test_PortfolioIdsAreUniquePerCreation` | per-owner nonce makes every id and vault unique |
+| `test_OwnerScopedLookupDoesNotLeakOtherLpPortfolios` | another LP sees zero portfolios and cannot manage the vault |
+| `test_FactoryIsOnlyRegistrationSource` | a direct `registerPortfolio` call reverts `Unauthorized` |
+| `test_RegistrationRequiresConfiguredFactory` | creation reverts until the registry points at the factory |
+| `test_CreationPauseBlocksNewPortfoliosOnly` | pause blocks creation; an existing LP can still `exitAll` |
+| `test_OnlyAdminCanPauseCreation` | pause is admin-only |
+| `test_NewPortfolioStartsActiveVersionOne` | initial status/versions |
+| `test_StatusTransitionsAreOwnerOnly` | pause/resume authorization and status changes |
+| `test_CreationEmitsPortfolioCreated` | creation event with id/owner/mandate |
+| `test_AddChildVaultBumpsMembership` | child vault added; membership version/hash change, config version does not |
+| `test_RemoveChildVaultBumpsMembership` | removal by swap-and-pop, version bump |
+| `test_OnlyOwnerCanAddOrRemoveChildVaults` | another LP cannot add or remove |
+| `test_ChildOwnedByAnotherLpIsRejected` | child must be controlled by the portfolio owner |
+| `test_UnregisteredChildIsRejected` / `test_NonVaultAddressIsRejected` | child must be factory-registered |
+| `test_InactiveChildIsRejected` | paused/closed child rejected |
+| `test_PairMismatchIsRejected` | child token pair must match the portfolio pair |
+| `test_DuplicateMembershipIsRejected` | no duplicate child |
+| `test_RemovingNonMemberIsRejected` | explicit membership error |
+| `test_ChildLimitIsBounded` | 4-child gas-measured cap |
+| `test_PausedPortfolioCannotChangeMembershipButCanResume` / `test_ClosedPortfolioCannotChangeMembership` | status transitions gate membership |
+
+These 45 tests raise the suite total to **272** (221 V1 + 6 feasibility + 45 V2 Phase 1).

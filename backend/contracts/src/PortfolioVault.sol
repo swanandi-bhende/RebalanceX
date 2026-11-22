@@ -7,6 +7,7 @@ import {PoolKey} from "v4-core/src/types/PoolKey.sol";
 
 import {IPortfolioVault} from "./interfaces/IPortfolioVault.sol";
 import {IPortfolioRegistry} from "./interfaces/IPortfolioRegistry.sol";
+import {IPositionVault, IPositionVaultFactory} from "./interfaces/IPositionVault.sol";
 import {PortfolioAuthorizationRegistry} from "./PortfolioAuthorizationRegistry.sol";
 import {PortfolioTypes} from "./portfolio/PortfolioTypes.sol";
 import {LiquidityAction, LiquidityOperation} from "./interfaces/IRebalanceXAuthorization.sol";
@@ -51,14 +52,16 @@ contract PortfolioVault is IPortfolioVault {
     uint64 public constant MAX_DEADLINE_WINDOW = 30 minutes;
     uint16 private constant MAX_WEIGHT_BPS = 10_000;
 
-    address public immutable override owner;
-    bytes32 public immutable override portfolioId;
-    bytes32 public immutable override mandateId;
-    address public immutable override authorizationRegistry;
-    address public immutable positionManager;
-    address public immutable permit2;
+    address public override owner;
+    bytes32 public override portfolioId;
+    bytes32 public override mandateId;
+    address public override authorizationRegistry;
+    address public override childVaultFactory;
+    address public positionManager;
+    address public permit2;
 
-    IPortfolioRegistry private immutable _registry;
+    IPortfolioRegistry private _registry;
+    bool private _initialized;
 
     PortfolioTypes.Status private _status;
     uint32 private _version;
@@ -69,6 +72,8 @@ contract PortfolioVault is IPortfolioVault {
     address private _coordinator;
 
     PortfolioTypes.Position[] private _positions;
+    address[] private _childVaults;
+    mapping(address => bool) private _isChildVault;
     PortfolioTypes.Allocation private _allocation;
     PortfolioTypes.RiskBudget private _riskBudget;
     PortfolioTypes.Competition private _competition;
@@ -89,14 +94,31 @@ contract PortfolioVault is IPortfolioVault {
         _;
     }
 
-    constructor(address owner_, address registry_, bytes32 mandateId_, bytes32 portfolioId_) {
-        if (owner_ == address(0) || registry_ == address(0)) revert Unauthorized();
+    /// @dev The deployed implementation is locked: a clone runs `initialize` instead.
+    constructor() {
+        _initialized = true;
+    }
+
+    /// @notice Initialize a factory clone exactly once.
+    /// @dev Callable only by the registry's factory, so a clone cannot be claimed after creation.
+    function initialize(
+        address owner_,
+        address registry_,
+        bytes32 mandateId_,
+        bytes32 portfolioId_,
+        address childVaultFactory_
+    ) external {
+        if (_initialized) revert Unauthorized();
+        if (owner_ == address(0) || registry_ == address(0) || childVaultFactory_ == address(0)) revert Unauthorized();
         if (mandateId_ == bytes32(0) || portfolioId_ == bytes32(0)) revert InvalidStatus();
+        if (msg.sender != IPortfolioRegistry(registry_).factory()) revert Unauthorized();
+        _initialized = true;
 
         owner = owner_;
         portfolioId = portfolioId_;
         mandateId = mandateId_;
         authorizationRegistry = registry_;
+        childVaultFactory = childVaultFactory_;
         _registry = IPortfolioRegistry(registry_);
         positionManager = _registry.positionManager();
         permit2 = _registry.permit2();
@@ -197,7 +219,93 @@ contract PortfolioVault is IPortfolioVault {
             poolIds[i] = PoolId.unwrap(_positions[i].poolId);
             tokenIds[i] = _positions[i].tokenId;
         }
-        return keccak256(abi.encode(poolIds, tokenIds));
+        return keccak256(abi.encode(poolIds, tokenIds, _childVaults));
+    }
+
+    // ------------------------------------------------------------------ child-vault membership
+
+    function childVaultCount() external view override returns (uint8) {
+        return uint8(_childVaults.length);
+    }
+
+    function childVaultAt(uint8 index) external view override returns (address) {
+        if (index >= _childVaults.length) revert InvalidPosition(index);
+        return _childVaults[index];
+    }
+
+    function childVaults() external view override returns (address[] memory) {
+        return _childVaults;
+    }
+
+    function isChildVault(address vault) external view override returns (bool) {
+        return _isChildVault[vault];
+    }
+
+    /// @notice Add a registered, active, owner-matching, pair-compatible child vault.
+    /// @dev The portfolio gains a coordination relationship only: custody and transfer rights stay
+    ///      with the child vault's LP. Cross-owner and duplicate membership are rejected.
+    function addChildVault(address childVault) external override onlyOwner {
+        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (_activeRoundId != 0) revert MembershipLocked();
+        uint256 count = _childVaults.length;
+        if (count >= _riskBudget.maxPositions) revert ChildVaultLimitReached(_riskBudget.maxPositions);
+        if (childVault == address(0)) revert ChildVaultNotRegistered(childVault);
+        if (_isChildVault[childVault]) revert ChildVaultAlreadyMember(childVault);
+        if (!IPositionVaultFactory(childVaultFactory).isRegisteredVault(childVault)) {
+            revert ChildVaultNotRegistered(childVault);
+        }
+        if (IPositionVault(childVault).owner() != owner) revert ChildVaultNotOwned(childVault, owner);
+        if (IPositionVault(childVault).status() != IPositionVault.Status.Active) {
+            revert ChildVaultNotActive(childVault);
+        }
+
+        (address pair0, address pair1) = tokenPair();
+        if (pair0 != address(0)) {
+            PoolKey memory key = IPositionVault(childVault).poolKey();
+            if (Currency.unwrap(key.currency0) != pair0 || Currency.unwrap(key.currency1) != pair1) {
+                revert ChildVaultPairMismatch(childVault);
+            }
+        }
+
+        _childVaults.push(childVault);
+        _isChildVault[childVault] = true;
+        _membershipVersion += 1;
+        _membershipHash = computeMembershipHash();
+        emit ChildVaultAdded(portfolioId, childVault, uint8(count));
+    }
+
+    /// @notice Remove a child vault. Custody stays with that vault; only the relationship changes.
+    function removeChildVault(address childVault) external override onlyOwner {
+        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (_activeRoundId != 0) revert MembershipLocked();
+        if (!_isChildVault[childVault]) revert ChildVaultNotMember(childVault);
+
+        uint256 last = _childVaults.length - 1;
+        uint256 index;
+        for (uint256 i; i <= last; ++i) {
+            if (_childVaults[i] == childVault) {
+                index = i;
+                break;
+            }
+        }
+        if (index != last) _childVaults[index] = _childVaults[last];
+        _childVaults.pop();
+        _isChildVault[childVault] = false;
+        _membershipVersion += 1;
+        _membershipHash = computeMembershipHash();
+        emit ChildVaultRemoved(portfolioId, childVault, uint8(index));
+    }
+
+    /// @notice The portfolio's canonical token pair, from its first position or first child vault.
+    function tokenPair() public view override returns (address currency0, address currency1) {
+        if (_positions.length > 0) {
+            return (_positions[0].currency0, _positions[0].currency1);
+        }
+        if (_childVaults.length > 0) {
+            PoolKey memory key = IPositionVault(_childVaults[0]).poolKey();
+            return (Currency.unwrap(key.currency0), Currency.unwrap(key.currency1));
+        }
+        return (address(0), address(0));
     }
 
     // ------------------------------------------------------------------ allocation / budgets

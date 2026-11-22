@@ -20,10 +20,12 @@ import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol"
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 
 import {PortfolioAuthorizationRegistry} from "../src/PortfolioAuthorizationRegistry.sol";
+import {PortfolioFactory} from "../src/PortfolioFactory.sol";
 import {RebalanceXHook} from "../src/RebalanceXHook.sol";
 import {LiquidityAction, LiquidityOperation} from "../src/interfaces/IRebalanceXAuthorization.sol";
 import {PortfolioTypes} from "../src/portfolio/PortfolioTypes.sol";
 import {IPortfolioRegistry} from "../src/interfaces/IPortfolioRegistry.sol";
+import {MockChildVaultFactory} from "./mocks/MockChildVaults.sol";
 
 /// @notice R1 feasibility proof: one V2 authorization registry approves a multi-pool liquidity
 ///         batch through the real hook and rejects replay of the same execution.
@@ -51,8 +53,9 @@ contract PortfolioAuthorizationRegistryTest is Test {
     PoolKey poolA;
     PoolKey poolB;
 
-    bytes32 constant PORTFOLIO_ID = keccak256("portfolio-r1");
     bytes32 constant MANDATE_ID = keccak256("mandate-r1");
+
+    address portfolioVault;
 
     function setUp() public {
         manager = new PoolManager(address(this));
@@ -62,6 +65,10 @@ contract PortfolioAuthorizationRegistryTest is Test {
         );
 
         registry = new PortfolioAuthorizationRegistry(address(this), address(posm), address(permit2), 4);
+        MockChildVaultFactory childFactory = new MockChildVaultFactory();
+        PortfolioFactory portfolioFactory = new PortfolioFactory(address(registry), address(childFactory));
+        registry.setFactory(address(portfolioFactory));
+        (portfolioVault,) = portfolioFactory.createPortfolio(MANDATE_ID);
 
         bytes memory constructorArgs = abi.encode(address(manager), address(posm), address(registry));
         (address minedAddress, bytes32 minedSalt) =
@@ -81,7 +88,6 @@ contract PortfolioAuthorizationRegistryTest is Test {
 
         registry.setPoolSupport(poolA, true);
         registry.setPoolSupport(poolB, true);
-        registry.registerPortfolio(PORTFOLIO_ID, address(this), address(this), MANDATE_ID);
 
         token0.mint(address(this), 1e24);
         token1.mint(address(this), 1e24);
@@ -99,6 +105,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
         (bool secondOk,) = _authorized(executionId, poolB, int256(LIQUIDITY));
         assertTrue(firstOk, "pool A leg not authorized");
         assertTrue(secondOk, "pool B leg not authorized");
+        vm.prank(portfolioVault);
         registry.closeExecution();
     }
 
@@ -115,8 +122,9 @@ contract PortfolioAuthorizationRegistryTest is Test {
         assertEq(posm.getPositionLiquidity(firstTokenId + 1), LIQUIDITY);
         assertEq(_authorizedCallbacks(logs, executionId), 2, "expected one hook approval per pool");
 
+        vm.prank(portfolioVault);
         registry.closeExecution();
-        assertFalse(registry.executionOf(address(this)).open, "execution not closed");
+        assertFalse(registry.executionOf(portfolioVault).open, "execution not closed");
     }
 
     // ------------------------------------------------------------------ R1: replay rejection
@@ -124,6 +132,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
     function test_ClosedExecutionCannotBeReplayed() public {
         bytes32 executionId = _openTwoPoolMint();
         posm.modifyLiquidities(_twoPoolMintCalldata(executionId), block.timestamp);
+        vm.prank(portfolioVault);
         registry.closeExecution();
 
         bytes memory unlockData = _twoPoolMintCalldata(executionId);
@@ -136,10 +145,12 @@ contract PortfolioAuthorizationRegistryTest is Test {
     function test_ReplayIsRejectedEvenWithSameLegs() public {
         bytes32 firstId = _openTwoPoolMint();
         _runMint(firstId);
+        vm.prank(portfolioVault);
         registry.closeExecution();
 
         // Re-open with identical legs: the new execution id is different, the old one stays dead.
         bytes32 secondId = _openTwoPoolMint();
+        vm.prank(portfolioVault);
         registry.closeExecution();
 
         (bool ok,) = _authorized(firstId, poolA, int256(LIQUIDITY));
@@ -151,7 +162,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
     function test_UndeclaredPoolLegIsRejected() public {
         bytes32 executionId = _openTwoPoolMint();
         LiquidityOperation memory operation = LiquidityOperation({
-            vault: address(this),
+            vault: portfolioVault,
             poolId: poolA.toId(),
             action: LiquidityAction.InitialMint,
             executionId: executionId,
@@ -160,6 +171,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
             liquidityDelta: int256(LIQUIDITY) + 1
         });
         assertFalse(registry.isLiquidityOperationAuthorized(operation), "undeclared delta authorized");
+        vm.prank(portfolioVault);
         registry.closeExecution();
     }
 
@@ -168,6 +180,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
         legs[0] = PortfolioTypes.Leg(poolA.toId(), TICK_LOWER, TICK_UPPER, int256(LIQUIDITY));
         legs[1] = PortfolioTypes.Leg(poolA.toId(), TICK_LOWER, TICK_UPPER, int256(LIQUIDITY));
 
+        vm.prank(portfolioVault);
         vm.expectRevert(abi.encodeWithSelector(PortfolioAuthorizationRegistry.DuplicateLeg.selector, 1));
         registry.openExecution(LiquidityAction.InitialMint, legs);
     }
@@ -178,7 +191,10 @@ contract PortfolioAuthorizationRegistryTest is Test {
         PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](1);
         legs[0] = PortfolioTypes.Leg(unsupported.toId(), TICK_LOWER, TICK_UPPER, int256(LIQUIDITY));
 
-        vm.expectRevert(abi.encodeWithSelector(IPortfolioRegistry.UnsupportedPool.selector, unsupported.toId()));
+                vm.prank(portfolioVault);
+        vm.expectRevert(
+            abi.encodeWithSelector(IPortfolioRegistry.UnsupportedPool.selector, unsupported.toId())
+        );
         registry.openExecution(LiquidityAction.InitialMint, legs);
     }
 
@@ -201,6 +217,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
         PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](2);
         legs[0] = PortfolioTypes.Leg(poolA.toId(), TICK_LOWER, TICK_UPPER, int256(LIQUIDITY));
         legs[1] = PortfolioTypes.Leg(poolB.toId(), TICK_LOWER, TICK_UPPER, int256(LIQUIDITY));
+        vm.prank(portfolioVault);
         executionId = registry.openExecution(LiquidityAction.InitialMint, legs);
     }
 
@@ -210,7 +227,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
         returns (bool ok, bytes4 reason)
     {
         LiquidityOperation memory operation = LiquidityOperation({
-            vault: address(this),
+            vault: portfolioVault,
             poolId: key.toId(),
             action: LiquidityAction.InitialMint,
             executionId: executionId,
@@ -222,7 +239,7 @@ contract PortfolioAuthorizationRegistryTest is Test {
     }
 
     function _twoPoolMintCalldata(bytes32 executionId) private view returns (bytes memory) {
-        bytes memory hookData = abi.encode(address(this), executionId, uint8(LiquidityAction.InitialMint));
+        bytes memory hookData = abi.encode(portfolioVault, executionId, uint8(LiquidityAction.InitialMint));
         bytes memory actions = abi.encodePacked(
             uint8(Actions.MINT_POSITION),
             uint8(Actions.MINT_POSITION),
