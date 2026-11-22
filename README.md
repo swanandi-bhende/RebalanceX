@@ -11,8 +11,8 @@ Contracts, indexer, read API, three keeper agents and the Next.js frontend share
 deployment manifest; a complete round — open → three competing proposals → deterministic selection →
 position migration through `PositionManager` → hook authorization → reward payout → reputation
 update — has been executed and recorded here with transaction hashes. Re-verified **2026-11-22**:
-**221 Foundry tests** pass (0 failed), the ABI drift check is clean (102 used, 0 missing), `tsc`
-passes and `next build` exits 0. Not audited, testnet-only.
+**227 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility), the ABI drift check is clean
+(102 used, 0 missing), `tsc` passes and `next build` exits 0. Not audited, testnet-only.
 
 ## Problem statement
 
@@ -213,6 +213,7 @@ npm run build:web             # next build
 | `npm run keepers` | all three keeper agents in one process |
 | `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one agent per process |
 | `npm run local:move` | move the demo pool price (`DEMO_TARGET_TICK`, default 1500) to trigger a round |
+| `npm run deploy:base-sepolia` | deploy the protocol against the official v4 deployment on Base Sepolia (no mock tokens, no Permit2 install) |
 
 A demo round, end to end:
 
@@ -287,10 +288,30 @@ on chain on 2026-11-21 (bytecode present, `poolManager()` cross-checked):
 | Universal Router | `0x492e6456d9528771018deb9e87ef7750ef184104` |
 | Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` |
 
-No RebalanceX contracts are deployed to Base Sepolia for this submission: the deployment needs a
-funded deployer key, and the local integration run is the evidence base. The deployment script is
-chain-agnostic (`DeployLocal.s.sol`), and [docs/deployment.md](docs/deployment.md) §8 records the
-exact order and the pre-flight checks for a public deployment.
+**RebalanceX is deployed to Base Sepolia** (2026-11-22, block 62,096,984) against these official v4
+contracts with canonical USDC/WETH and no mock tokens. Manifest:
+`backend/contracts/deployments/base-sepolia.json`.
+
+| Contract | Base Sepolia address |
+| --- | --- |
+| PositionVaultFactory | `0x83c0d423c623F676770D0539acC69e49A2a64ab9` |
+| RebalanceXHook | `0xC117fb153dA570Abce61dd01C60F662FDfD90A00` |
+| MandateRegistry | `0x69d998618c7AEA1224C4bc5898519613c86EE42d` |
+| RewardEscrow | `0x8dCf0b82b61fa6A2D9CDDFb5efC8603367367427` |
+| KeeperRegistry | `0x05bc92B1d0ed23f33b93E298152Ac75E5EEC2139` |
+| RebalanceCoordinator | `0x1a784a5d71cC3f237900E8264D11B6534113E16A` |
+| Pool id (USDC/WETH 0.30 %, hook) | `0x8ca5caf1f9a8ae8973db2c230e055afe8f34d778d04de717d38795303b9c8057` |
+
+Key transactions: hook CREATE2 `0xf58e3e2d86acf0ec2447d7d8ea277a6a99b7874177daafd1a4d847aa6f57cb51`,
+pool initialize `0xd02718f99eb28107ddbce9fc6dd8855e9a7aa71de4907affe361c7b0f481128d`,
+coordinator `0x479334452663d91f621ed86655cdabad5c6a346d24995be4228c9921b4768863`. The hook's low
+bits are `0xa00`, `factory.isSupportedPool(poolId)` is true, and `StateView.getSlot0` reports tick
+`334380` with `lpFee 3000`. Full address/transaction tables and verification results:
+[docs/deployment.md](docs/deployment.md) §12.
+
+Status: **deployed but not seeded** (`seeded: false`). No LP vault, mandate, escrow funding or keeper
+registration exists there yet, because the deployer holds no testnet USDC and adding a position needs
+both pool currencies. That is a user-funded onboarding step, not a mock-token demo.
 
 ## Partner integrations
 
@@ -311,8 +332,8 @@ directly through its deployed contracts and pinned open-source packages
 - The three keeper agents are demo strategies in one process, not production operators.
 - Local demo tokens are solmate-derived `MockERC20` (AGPL-3.0); see
   [docs/code-provenance.md](docs/code-provenance.md).
-- No fork test against Base Sepolia; local v4 stack only.
-- Testnet deployment not performed for this submission (no funded key); see deployment notes.
+- No fork test against Base Sepolia; the local v4 stack remains the test evidence base.
+- The Base Sepolia deployment is live but unseeded: no LP position, mandate, escrow funding or keeper registration yet, because the deployer holds no testnet USDC.
 
 ## Documentation
 
@@ -328,6 +349,7 @@ directly through its deployed contracts and pinned open-source packages
 | [docs/code-provenance.md](docs/code-provenance.md) | authorship, vendored code, licenses |
 | [docs/v1-implementation-audit.md](docs/v1-implementation-audit.md) | verified V1 state, gaps, tooling review |
 | [docs/v2-implementation-plan.md](docs/v2-implementation-plan.md) | V2 gap matrix, dependency order, compatibility list |
+| [docs/adr-0001-portfolio-architecture.md](docs/adr-0001-portfolio-architecture.md) | V2 architecture, feasibility evidence, authority boundaries, unresolved risks |
 | [docs/local-demo.md](docs/local-demo.md) | step-by-step local demo |
 | [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) | design rationale per module |
 

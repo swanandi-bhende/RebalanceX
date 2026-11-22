@@ -202,12 +202,78 @@ Transaction evidence:
 Broadcast artefacts: `backend/contracts/broadcast/DeployLocal.s.sol/84532/run-latest.json`
 (46 transactions).
 
-### Public testnet status
+## 12. Base Sepolia deployment (2026-11-22)
 
-Base Sepolia's official v4 addresses are recorded in §7 and were re-verified on 2026-11-21.
-RebalanceX itself is **not** deployed there: at the time of writing the root `.env` still targets the
-local chain. As of 2026-11-22 a funded deployer key is configured (address `0x28FB61Dc27a37091f53C0c37b5026AdBbF5E1F46`,
-0.1 ETH on Base Sepolia), so the remaining work is the network-specific deployment described below,
-not funding. To deploy, follow §8 and note two differences from local:
+Deployed with `npm run deploy:base-sepolia` (script `script/DeployBaseSepolia.s.sol`, runner
+`scripts/deploy-base-sepolia.mjs`). Chain id **84532**, deployment block **62,096,984**, total cost
+≈ 0.00011 ETH. Manifest: `backend/contracts/deployments/base-sepolia.json`; broadcast:
+`backend/contracts/broadcast/DeployBaseSepolia.s.sol/84532/run-latest.json`.
+
+This path uses the **official** Uniswap v4 deployment and canonical assets. It does not deploy
+MockERC20 tokens and does not install Permit2 (both are already live on Base Sepolia).
+
+| Contract | Address |
+| --- | --- |
+| PoolManager (official) | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` |
+| PositionManager (official) | `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80` |
+| StateView (official) | `0x571291b572ed32ce6751a2Cb2486EbEe8DEfB9B4` |
+| Permit2 (canonical) | `0x000000000022D473030F116dDEE9F6B43aC78BA3` |
+| PositionVaultFactory | `0x83c0d423c623F676770D0539acC69e49A2a64ab9` |
+| RebalanceXHook | `0xC117fb153dA570Abce61dd01C60F662FDfD90A00` |
+| MandateRegistry | `0x69d998618c7AEA1224C4bc5898519613c86EE42d` |
+| RewardEscrow | `0x8dCf0b82b61fa6A2D9CDDFb5efC8603367367427` |
+| KeeperRegistry | `0x05bc92B1d0ed23f33b93E298152Ac75E5EEC2139` |
+| RebalanceCoordinator | `0x1a784a5d71cC3f237900E8264D11B6534113E16A` |
+| LiquidityMathLib (linked) | `0x69Cf560Fa0051880Cd519d72EE23d5e83aF295BD` |
+| ScoringLib (linked) | `0x228e802E3699262AFFef4a0C5Dd9436c2d0C449b` |
+| USDC (token0) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| WETH (token1, reward + bond) | `0x4200000000000000000000000000000000000006` |
+| Pool id (USDC/WETH 0.30 %, hook) | `0x8ca5caf1f9a8ae8973db2c230e055afe8f34d778d04de717d38795303b9c8057` |
+
+Transactions:
+
+| Step | Transaction |
+| --- | --- |
+| LiquidityMathLib | `0xa75b15985b3753b63f3928d282c732c6a9ddb8f385a50d3acb5559c82df3ea18` |
+| ScoringLib | `0x50abde87ce0215326a7664281583ed55ed4e0e1175b71f04a492e91162c348f7` |
+| Factory | `0x9bfa24e4499f666c386b653d7dd70a87d797e07dc162a37d9fd0451f07b892bf` |
+| Hook (CREATE2, mined) | `0xf58e3e2d86acf0ec2447d7d8ea277a6a99b7874177daafd1a4d847aa6f57cb51` |
+| `factory.setHook` | `0xf0866cae58d11345492ad7fa2ae5ca98bec6f6197d5dfca93b21e8cc1b9f6289` |
+| `factory.setPoolSupport` | `0x4eb603c82dffbcd698d0f7fb714a0165926b2c08f17ae7e0b779a66ae9bdd3bb` |
+| MandateRegistry | `0x5ac3f203fb99eb1266b2ea113de3e20f6016fdb8b4e18264695ffc5c30ed62d8` |
+| `factory.setMandateRegistry` | `0x9dc56ebf2ab79c5bb99e5d90dd4c479b48fef447234b78578e04927e38a31d5b` |
+| RewardEscrow | `0x0d052b3188eac484f8fee0904421eecf2d4e47ceaa1ccedd8cb9574415539ac5` |
+| KeeperRegistry | `0x8da2fcfae3cf79721bf2edf33f4297f4de40a21505dd50f018fcda39d8acdf7f` |
+| RebalanceCoordinator | `0x479334452663d91f621ed86655cdabad5c6a346d24995be4228c9921b4768863` |
+| `keeperRegistry.setOperator(coordinator)` | `0x1f7dd235d3701c4aad6f3c46b10f851242fdb84f381f2da7007fb366822b9b80` |
+| `coordinator.setExecutionWindow(1800)` | `0xb365591c04ac907e5a47f351c7634627d0478e3f60aec992ec27c5b655d5eb29` |
+| Pool `initialize` (USDC/WETH, hook) | `0xd02718f99eb28107ddbce9fc6dd8855e9a7aa71de4907affe361c7b0f481128d` |
+
+Onchain verification after broadcast:
+
+| Check | Result |
+| --- | --- |
+| Hook code + permission bits | code present; `0xC117…0A00 & 0x3fff = 0xa00` (beforeAdd + beforeRemove) |
+| `factory.poolManager()` / `hook()` / `hook.AUTHORIZATION()` | official PoolManager / deployed hook / deployed factory |
+| `coordinator.REWARD_ESCROW()` / `KEEPER_REGISTRY()` | escrow / keeper registry above |
+| `factory.isSupportedPool(poolId)` | `true` |
+| `StateView.getSlot0(poolId)` | sqrtPrice `1.4437e36`, tick `334380`, lpFee `3000` (1 WETH ≈ 3,000 USDC) |
+| `escrow.rewardToken()`, `keeperRegistry.stakeToken()` | WETH `0x4200…0006` |
+| `coordinator.executionWindow()` | `1800` seconds |
+| `keeperRegistry.minStake()` | `0.01` WETH (`1e16`) |
+| `factory.vaultCount()` | `0` (unseeded; see below) |
+
+### Seeding status
+
+`seeded: false`. The deployer holds no Base Sepolia USDC (and only 0.1 ETH), so no LP position,
+mandate, escrow funding or keeper registration was created: adding a position requires both pool
+currencies, and keeper registration requires WETH. This is deliberate — the deployment is the real
+protocol against the real v4 deployment, not a fabricated demo with mock tokens. LP onboarding is a
+user-funded step: wrap ETH for WETH, acquire test USDC, then create a vault and mandate through the
+frontend or the same contract calls used in §11.
+
+Note that Base Sepolia and the local Anvil demo share chain id 84532, so `broadcast/` keeps the two
+runs separate by script name (`DeployLocal.s.sol/84532` vs `DeployBaseSepolia.s.sol/84532`), not by
+chain id. To deploy, follow §8 and note two differences from local:
 Permit2 is already deployed (skip the `anvil_setCode` step) and the demo `MockERC20` tokens should be
 replaced with neutral test tokens (see `code-provenance.md` §2 for the AGPL note).

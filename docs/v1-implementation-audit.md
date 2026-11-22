@@ -18,7 +18,7 @@ not evidence.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Foundry suite | `npm run contracts:test` | **221 passed, 0 failed, 0 skipped**, 10 suites, 38.2 s, exit 0 |
+| Foundry suite | `npm run contracts:test` | **221 V1 tests passed, 0 failed, 0 skipped**, 10 suites, 38.2 s, exit 0 (227 today including the six V2 feasibility tests added later) |
 | Production build | `npm run build:web` | Next.js 16.4.6, compiled successfully, **exit 0**; all nine routes emitted (`/`, `/dashboard`, `/history`, `/keepers`, `/keepers/propose/[mandateId]`, `/mandates/[id]`, `/mandates/new`, `/positions/[vault]`, `/rounds/[id]`) |
 | ABI drift | `node scripts/check-abis.mjs` | 1,251 compiled signatures, 102 used, **0 missing**, exit 0 |
 | Local chain | `cast` against `127.0.0.1:8545` | round 17: reference tick 3200, 3 proposals, status 3 (Executed), selection 32 |

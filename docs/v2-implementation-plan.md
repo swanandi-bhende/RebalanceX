@@ -1,7 +1,9 @@
 # V2 implementation plan (portfolio-level management)
 
 Planning document for PRD v1.1 §31 ("V2 — Portfolio-level management"), grounded in the code as it
-exists on 2026-11-22. No V2 code has been written. The V1 baseline is audited in
+exists on 2026-11-22. No V2 product code has been written. The architecture decision this plan
+depends on is recorded in [adr-0001-portfolio-architecture.md](adr-0001-portfolio-architecture.md);
+where the two differ, the ADR wins. The V1 baseline is audited in
 [v1-implementation-audit.md](v1-implementation-audit.md).
 
 ## 1. What the PRD asks for

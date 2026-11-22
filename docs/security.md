@@ -134,7 +134,7 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **221 tests passing** in both profiles, `forge fmt --check` clean. Two of the suites
+Current result: **227 tests passing** (221 V1 + 6 V2 feasibility) in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
 

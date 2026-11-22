@@ -14,7 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-22**: **221 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-22**: **227 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -402,3 +403,25 @@ npm run local:move       # move price out of the active range
 Rounds 13–16 in the local database are earlier test artefacts (expired, gas-starved, wrong-deadline
 rejection, then a UI-driven execution) kept deliberately to exercise the failure paths; round 17 is
 the clean release demonstration.
+
+## 15. V2 feasibility tests (6)
+
+Added on 2026-11-22 for the portfolio architecture decision
+([adr-0001-portfolio-architecture.md](adr-0001-portfolio-architecture.md)). They run against the
+pinned v4 stack and use pools without the RebalanceX hook, so they isolate what the official
+PositionManager supports; hook gating is analysed in the ADR.
+
+```bash
+forge test --root backend/contracts --match-contract PortfolioFeasibilityTest -vv
+```
+
+| Test | Proves | Gas (inner call) |
+| --- | --- | --- |
+| `test_TwoPoolsMintInOneTransaction` | two mints across two pools in one `modifyLiquidities`, one settlement pair per currency | 660,303 |
+| `test_RebalanceAcrossPoolsWithoutTokenTransfers` | decrease+burn in pool A and mint in pool B move principal with no ERC20 transfer and ≤2 wei drift | 358,536 |
+| `test_FourPositionsInOneTransactionGas` | four positions in one call stay well inside a block | 864,775 |
+| `test_ExitAllPositionsReturnsAssetsInOneCall` | exit-all for two NFTs is one call | test-level 661,234 |
+| `test_PositionNftCannotBeMovedByNonOwner` | ERC721 ownership blocks third-party transfer | — |
+| `test_PositionManagerRejectsSwapAction` | `SWAP_EXACT_IN_SINGLE` is not a PositionManager action | reverts as expected |
+
+These raise the suite total to **227** (221 V1 + 6 feasibility).
