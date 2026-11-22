@@ -117,6 +117,22 @@ library PortfolioTypes {
         uint64 deadline;
     }
 
+    /// @notice Controller-initiated capital reallocation between two positions of one portfolio.
+    /// @dev Both positions are slots of this portfolio, so the source and destination custody
+    ///      contract, LP owner and token pair are the same by construction; the vault still checks
+    ///      them explicitly. No ERC20 transfer, recipient or external target is involved: the batch
+    ///      decreases liquidity on the source position and increases it on the destination.
+    struct AllocationRequest {
+        uint8 sourceSlot;
+        uint8 destinationSlot;
+        uint128 sourceLiquidity;
+        uint128 destinationLiquidity;
+        uint128 amount0Min;
+        uint128 amount1Min;
+        uint128 amount0Max;
+        uint128 amount1Max;
+    }
+
     /// @notice Initial multi-position mint request. One entry per position, all in one batch.
     struct MintRequest {
         PoolKey[] keys;

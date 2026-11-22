@@ -15,13 +15,12 @@ import {IPortfolioExecution} from "./IPortfolioExecution.sol";
 interface IPortfolioVault is IPortfolioMembership, IPortfolioAllocation, IPortfolioRiskBudget, IPortfolioExecution {
     event ManagementPaused(bytes32 indexed portfolioId, address indexed owner);
     event ManagementResumed(bytes32 indexed portfolioId, address indexed owner);
-    event CompetitionUpdated(bytes32 indexed portfolioId, PortfolioTypes.Competition competition);
     event CoordinatorUpdated(bytes32 indexed portfolioId, address indexed coordinator);
 
     error DeadlineTooLong();
     error PositionManagerNotSet();
-    error InvalidCompetition();
     error PoolNotSupported(bytes32 poolId);
+    error PoolNotEnabled(bytes32 poolId);
     error InvalidPoolKey(uint8 index);
     error TokenPairMismatch(uint8 index);
     error UnsupportedHook(address hook);
@@ -41,12 +40,6 @@ interface IPortfolioVault is IPortfolioMembership, IPortfolioAllocation, IPortfo
     /// @notice Creation timestamp.
     function createdAt() external view returns (uint64);
 
-    /// @notice Portfolio keeper competition settings.
-    function competition() external view returns (PortfolioTypes.Competition memory);
-
-    /// @notice Read-only portfolio snapshot used by the indexer and frontend.
-    function portfolioView() external view returns (PortfolioTypes.PortfolioView memory);
-
     /// @notice Authorization registry the hook consults.
     function authorizationRegistry() external view returns (address);
 
@@ -63,9 +56,6 @@ interface IPortfolioVault is IPortfolioMembership, IPortfolioAllocation, IPortfo
 
     /// @notice Resume keeper-driven management.
     function resumeManagement() external;
-
-    /// @notice Set portfolio keeper competition parameters. Owner-only, idle portfolio only.
-    function setCompetition(PortfolioTypes.Competition calldata competition) external;
 
     /// @notice Set the portfolio coordinator once. Owner-only, before the first round.
     function setCoordinator(address coordinator) external;

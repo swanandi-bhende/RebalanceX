@@ -22,7 +22,7 @@ import {PortfolioAuthorizationRegistry} from "../src/PortfolioAuthorizationRegis
 import {PortfolioFactory} from "../src/PortfolioFactory.sol";
 import {PortfolioVault} from "../src/PortfolioVault.sol";
 import {RebalanceXHook} from "../src/RebalanceXHook.sol";
-import {LiquidityAction} from "../src/interfaces/IRebalanceXAuthorization.sol";
+import {LiquidityAction, LiquidityOperation} from "../src/interfaces/IRebalanceXAuthorization.sol";
 import {PortfolioTypes} from "../src/portfolio/PortfolioTypes.sol";
 import {IPortfolioMembership} from "../src/interfaces/IPortfolioMembership.sol";
 import {IPortfolioAllocation} from "../src/interfaces/IPortfolioAllocation.sol";
@@ -58,6 +58,9 @@ contract PortfolioVaultTest is Test {
 
     PoolKey poolA;
     PoolKey poolB;
+
+    address controller = address(0xC0DE);
+    address foreignController = address(0xB0B);
     /// @dev Same hook and fee tier, different token pair: used to prove pair isolation.
     PoolKey poolOtherPair;
 
@@ -102,6 +105,7 @@ contract PortfolioVaultTest is Test {
         registry.setFactory(address(factory));
         (address vaultAddress,) = factory.createPortfolio(MANDATE_ID);
         vault = PortfolioVault(vaultAddress);
+        vault.setCoordinator(controller);
 
         token0.mint(address(this), 1e24);
         token1.mint(address(this), 1e24);
@@ -225,12 +229,180 @@ contract PortfolioVaultTest is Test {
     function test_DeactivatedPoolBlocksNewPositions() public {
         registry.setPoolSupport(poolA, false);
 
-        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.PoolNotSupported.selector, PoolId.unwrap(poolA.toId())));
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.PoolNotEnabled.selector, PoolId.unwrap(poolA.toId())));
         vault.addPositions(_singlePoolRequest(), _deadline());
 
         registry.setPoolSupport(poolA, true);
         vault.addPositions(_singlePoolRequest(), _deadline());
         assertEq(vault.positionCount(), 1, "reactivated pool must be usable");
+    }
+
+    // ------------------------------------------------------------------ capital allocation
+
+    function test_ControllerAllocatesCapitalBetweenPositions() public {
+        uint256[] memory tokenIds = vault.addPositions(_twoPoolRequest(), _deadline());
+        uint256 balance0 = token0.balanceOf(address(vault));
+        uint256 balance1 = token1.balanceOf(address(vault));
+        uint128 moved = LIQUIDITY / 2;
+
+        vm.recordLogs();
+        vm.prank(controller);
+        bytes32 executionId = vault.allocate(_allocation(0, 1, moved, moved), _deadline());
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        PortfolioTypes.Position memory source = vault.positionAt(0);
+        PortfolioTypes.Position memory destination = vault.positionAt(1);
+        assertEq(source.liquidity, LIQUIDITY - moved, "source liquidity not reduced");
+        assertEq(destination.liquidity, LIQUIDITY + moved, "destination liquidity not increased");
+        assertEq(posm.ownerOf(tokenIds[0]), address(vault), "NFT custody changed");
+        assertEq(posm.ownerOf(tokenIds[1]), address(vault), "NFT custody changed");
+        assertApproxEqAbs(token0.balanceOf(address(vault)), balance0, 2, "token0 left custody");
+        assertApproxEqAbs(token1.balanceOf(address(vault)), balance1, 2, "token1 left custody");
+
+        uint256 approvals;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(hook)) continue;
+            if (
+                logs[i].topics[0]
+                    != keccak256("LiquidityModificationAuthorized(address,bytes32,uint8,bytes32,int24,int24,int256)")
+            ) continue;
+            ++approvals;
+            (uint8 action, bytes32 loggedId,,,) = abi.decode(logs[i].data, (uint8, bytes32, int24, int24, int256));
+            assertEq(loggedId, executionId, "legs must share one execution id");
+            assertEq(action, uint8(LiquidityAction.Rebalance));
+        }
+        assertEq(approvals, 2, "expected one hook approval per leg");
+        assertEq(vault.positionCount(), 2, "allocation must not change membership");
+    }
+
+    function test_OnlyControllerCanAllocate() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        PortfolioTypes.AllocationRequest memory request = _allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2);
+
+        vm.expectRevert(IPortfolioExecution.Unauthorized.selector);
+        vault.allocate(request, _deadline());
+
+        vm.prank(foreignController);
+        vm.expectRevert(IPortfolioExecution.Unauthorized.selector);
+        vault.allocate(request, _deadline());
+    }
+
+    function test_ForeignPortfolioControllerCannotAllocate() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        (address otherVault,) = _createPortfolioWithController(MANDATE_ID, foreignController);
+        assertTrue(otherVault != address(vault));
+
+        // The controller of another portfolio is still a stranger to this vault.
+        vm.prank(foreignController);
+        vm.expectRevert(IPortfolioExecution.Unauthorized.selector);
+        vault.allocate(_allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2), _deadline());
+    }
+
+    function test_AllocationRequiresActiveStatus() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        vault.pauseManagement();
+
+        vm.prank(controller);
+        vm.expectRevert(IPortfolioExecution.InvalidStatus.selector);
+        vault.allocate(_allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2), _deadline());
+    }
+
+    function test_AllocationRejectsInvalidSlots() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+
+        vm.startPrank(controller);
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioMembership.InvalidPosition.selector, 5));
+        vault.allocate(_allocation(0, 5, LIQUIDITY / 2, LIQUIDITY / 2), _deadline());
+        vm.expectRevert(IPortfolioExecution.AllocationSamePosition.selector);
+        vault.allocate(_allocation(1, 1, LIQUIDITY / 2, LIQUIDITY / 2), _deadline());
+        vm.stopPrank();
+    }
+
+    function test_AllocationIsBoundedBySourceLiquidity() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+
+        vm.prank(controller);
+        vm.expectRevert(
+            abi.encodeWithSelector(IPortfolioExecution.AllocationExceedsPosition.selector, LIQUIDITY + 1, LIQUIDITY)
+        );
+        vault.allocate(_allocation(0, 1, LIQUIDITY + 1, LIQUIDITY / 2), _deadline());
+    }
+
+    function test_AllocationRespectsPortfolioBudget() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        PortfolioTypes.RiskBudget memory budget = vault.riskBudget();
+        budget.maxAmount0PerPosition = 1e18;
+        vault.setRiskBudget(budget);
+
+        PortfolioTypes.AllocationRequest memory request = _allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2);
+        request.amount0Max = 1e18 + 1;
+
+        vm.prank(controller);
+        vm.expectRevert(IPortfolioExecution.AllocationExceedsBudget.selector);
+        vault.allocate(request, _deadline());
+    }
+
+    function test_AllocationRejectsDisabledDestinationPool() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        registry.setPoolSupport(poolB, false);
+
+        vm.prank(controller);
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.PoolNotEnabled.selector, PoolId.unwrap(poolB.toId())));
+        vault.allocate(_allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2), _deadline());
+    }
+
+    function test_AllocationRejectsLongDeadline() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+
+        vm.prank(controller);
+        vm.expectRevert(IPortfolioVault.DeadlineTooLong.selector);
+        vault.allocate(_allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2), uint64(block.timestamp + 31 minutes));
+    }
+
+    function test_AllocationExecutionCannotBeReplayed() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        uint128 moved = LIQUIDITY / 2;
+
+        vm.prank(controller);
+        bytes32 executionId = vault.allocate(_allocation(0, 1, moved, moved), _deadline());
+
+        assertFalse(registry.executionOf(address(vault)).open, "context must be closed");
+
+        LiquidityOperation memory replay = LiquidityOperation({
+            vault: address(vault),
+            poolId: poolA.toId(),
+            action: LiquidityAction.Rebalance,
+            executionId: executionId,
+            tickLower: TICK_LOWER,
+            tickUpper: TICK_UPPER,
+            liquidityDelta: -int256(uint256(moved))
+        });
+        assertFalse(registry.isLiquidityOperationAuthorized(replay), "replay must not be authorized");
+    }
+
+    function test_LpCanExitAfterAllocation() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        vm.prank(controller);
+        vault.allocate(_allocation(0, 1, LIQUIDITY / 2, LIQUIDITY / 2), _deadline());
+
+        uint128[] memory mins = new uint128[](2);
+        vault.exitAll(mins, mins, _deadline());
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+
+        uint256 amount = token0.balanceOf(address(vault));
+        uint256 before = token0.balanceOf(address(this));
+        vault.withdraw(address(token0), amount);
+        assertEq(token0.balanceOf(address(this)), before + amount);
+    }
+
+    function test_ExitWorksAfterPoolDeactivation() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        registry.setPoolSupport(poolA, false);
+
+        uint128[] memory mins = new uint128[](2);
+        vault.exitAll(mins, mins, _deadline());
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+        assertGt(token0.balanceOf(address(vault)), 0, "assets must return to the LP's vault");
     }
 
     function test_AddPositionsBeyondLimitReverts() public {
@@ -339,6 +511,28 @@ contract PortfolioVaultTest is Test {
 
     function _deadline() private view returns (uint64) {
         return uint64(block.timestamp + 60);
+    }
+
+    function _allocation(uint8 sourceSlot, uint8 destinationSlot, uint128 sourceLiquidity, uint128 destinationLiquidity)
+        private
+        pure
+        returns (PortfolioTypes.AllocationRequest memory request)
+    {
+        request.sourceSlot = sourceSlot;
+        request.destinationSlot = destinationSlot;
+        request.sourceLiquidity = sourceLiquidity;
+        request.destinationLiquidity = destinationLiquidity;
+        request.amount0Max = type(uint128).max;
+        request.amount1Max = type(uint128).max;
+    }
+
+    function _createPortfolioWithController(bytes32 mandateId, address coordinator)
+        private
+        returns (address portfolio, bytes32 id)
+    {
+        PortfolioFactory portfolioFactory = PortfolioFactory(registry.factory());
+        (portfolio, id) = portfolioFactory.createPortfolio(mandateId);
+        PortfolioVault(portfolio).setCoordinator(coordinator);
     }
 
     function _singlePoolRequest() private view returns (PortfolioTypes.MintRequest memory request) {

@@ -62,6 +62,7 @@ contract PortfolioVault is IPortfolioVault {
 
     IPortfolioRegistry private _registry;
     bool private _initialized;
+    bool private _entered;
 
     PortfolioTypes.Status private _status;
     uint32 private _version;
@@ -76,7 +77,6 @@ contract PortfolioVault is IPortfolioVault {
     mapping(address => bool) private _isChildVault;
     PortfolioTypes.Allocation private _allocation;
     PortfolioTypes.RiskBudget private _riskBudget;
-    PortfolioTypes.Competition private _competition;
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert Unauthorized();
@@ -92,6 +92,13 @@ contract PortfolioVault is IPortfolioVault {
         if (_activeRoundId != 0) revert MembershipLocked();
         if (_status != PortfolioTypes.Status.Active && _status != PortfolioTypes.Status.Paused) revert InvalidStatus();
         _;
+    }
+
+    modifier nonReentrant() {
+        if (_entered) revert Reentrancy();
+        _entered = true;
+        _;
+        _entered = false;
     }
 
     /// @dev The deployed implementation is locked: a clone runs `initialize` instead.
@@ -138,14 +145,6 @@ contract PortfolioVault is IPortfolioVault {
             maxWeightDeviationBps: MAX_WEIGHT_BPS,
             maxPositions: MAX_POSITIONS
         });
-        _competition = PortfolioTypes.Competition({
-            proposalWindowSeconds: 45,
-            cooldownSeconds: 60,
-            widthWeight: 250_000,
-            centerWeight: 250_000,
-            rewardWeight: 500_000,
-            maxKeeperReward: 1 ether
-        });
 
         emit PortfolioStatusChanged(portfolioId, PortfolioTypes.Status.Active);
     }
@@ -166,26 +165,6 @@ contract PortfolioVault is IPortfolioVault {
 
     function activeRoundId() external view override returns (uint256) {
         return _activeRoundId;
-    }
-
-    function competition() external view override returns (PortfolioTypes.Competition memory) {
-        return _competition;
-    }
-
-    function portfolioView() external view override returns (PortfolioTypes.PortfolioView memory view_) {
-        view_ = PortfolioTypes.PortfolioView({
-            portfolioId: portfolioId,
-            owner: owner,
-            mandateId: mandateId,
-            status: _status,
-            version: _version,
-            membershipVersion: _membershipVersion,
-            membershipHash: _membershipHash,
-            createdAt: _createdAt,
-            updatedAt: uint64(block.timestamp),
-            activeRoundId: _activeRoundId,
-            positionCount: uint8(_positions.length)
-        });
     }
 
     // ------------------------------------------------------------------ membership views
@@ -362,19 +341,6 @@ contract PortfolioVault is IPortfolioVault {
         emit RiskBudgetUpdated(portfolioId, budget);
     }
 
-    function setCompetition(PortfolioTypes.Competition calldata competition_) external override onlyOwner idle {
-        uint256 weightSum = uint256(competition_.widthWeight) + competition_.centerWeight + competition_.rewardWeight;
-        if (weightSum != 1_000_000) revert InvalidCompetition();
-        if (competition_.proposalWindowSeconds == 0) revert InvalidCompetition();
-        if (
-            competition_.widthWeight > 800_000 || competition_.centerWeight > 800_000
-                || competition_.rewardWeight > 800_000
-        ) revert InvalidCompetition();
-        _competition = competition_;
-        _version += 1;
-        emit CompetitionUpdated(portfolioId, competition_);
-    }
-
     function setCoordinator(address coordinator_) external override onlyOwner idle {
         if (_coordinator != address(0) || coordinator_ == address(0)) revert Unauthorized();
         _coordinator = coordinator_;
@@ -457,7 +423,7 @@ contract PortfolioVault is IPortfolioVault {
             }
             if (address(key.hooks) != expectedHook) revert UnsupportedHook(address(key.hooks));
             PoolId poolId = key.toId();
-            if (!_registry.isSupportedPool(poolId)) revert PoolNotSupported(PoolId.unwrap(poolId));
+            if (!_registry.isPoolEnabled(poolId)) revert PoolNotEnabled(PoolId.unwrap(poolId));
             if (request.tickLower[i] >= request.tickUpper[i]) revert InvalidPosition(uint8(i));
             if (request.liquidity[i] == 0) revert InvalidPosition(uint8(i));
             _approveCurrency(currency0);
@@ -548,11 +514,130 @@ contract PortfolioVault is IPortfolioVault {
         }
     }
 
+    /// @notice Move capital between two positions of this portfolio. Controller-only.
+    /// @dev One PositionManager batch: decrease liquidity on the source, increase it on the
+    ///      destination, close both currencies. Settlement is against this vault only, so no ERC20
+    ///      transfer, recipient or external target exists. The source position's liquidity is the
+    ///      hard bound; the destination pool must still be enabled; per-position amount caps apply.
+    ///      `LiquidityAction.Rebalance` is the existing hook action for a decrease/add pair.
+    function allocate(PortfolioTypes.AllocationRequest calldata request, uint64 deadline)
+        external
+        override
+        onlyCoordinator
+        nonReentrant
+        idle
+        returns (bytes32 executionId)
+    {
+        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        uint256 count = _positions.length;
+        if (request.sourceSlot >= count) revert InvalidPosition(request.sourceSlot);
+        if (request.destinationSlot >= count) revert InvalidPosition(request.destinationSlot);
+        if (request.sourceSlot == request.destinationSlot) revert AllocationSamePosition();
+        if (request.sourceLiquidity == 0 || request.destinationLiquidity == 0) {
+            revert InvalidPosition(request.sourceSlot);
+        }
+        if (deadline > block.timestamp + MAX_DEADLINE_WINDOW) revert DeadlineTooLong();
+        if (
+            request.amount0Max > _riskBudget.maxAmount0PerPosition
+                || request.amount1Max > _riskBudget.maxAmount1PerPosition
+        ) revert AllocationExceedsBudget();
+
+        PortfolioTypes.Position storage source = _positions[request.sourceSlot];
+        PortfolioTypes.Position storage destination = _positions[request.destinationSlot];
+        if (request.sourceLiquidity > source.liquidity) {
+            revert AllocationExceedsPosition(request.sourceLiquidity, source.liquidity);
+        }
+
+        (address pair0, address pair1) = tokenPair();
+        _requireAllocationMember(source, request.sourceSlot, pair0, pair1);
+        _requireAllocationMember(destination, request.destinationSlot, pair0, pair1);
+        if (!_registry.isPoolEnabled(destination.poolId)) {
+            revert PoolNotEnabled(PoolId.unwrap(destination.poolId));
+        }
+
+        executionId = _openAllocation(source, destination, request);
+        _executeAllocation(source, destination, request, executionId, deadline);
+        PortfolioAuthorizationRegistry(authorizationRegistry).closeExecution();
+
+        source.liquidity -= request.sourceLiquidity;
+        destination.liquidity += request.destinationLiquidity;
+
+        emit CapitalAllocated(
+            portfolioId,
+            executionId,
+            request.sourceSlot,
+            request.destinationSlot,
+            request.sourceLiquidity,
+            request.destinationLiquidity
+        );
+        emit ExecutionClosed(portfolioId, executionId);
+    }
+
+    /// @dev Both positions must be slots of this custody contract and of this portfolio. Because
+    ///      the custody contract has one immutable owner, this also proves the same LP owner.
+    function _requireAllocationMember(
+        PortfolioTypes.Position storage position,
+        uint8 slot,
+        address pair0,
+        address pair1
+    ) private view {
+        if (position.vault != address(this)) revert PositionVaultMismatch(slot);
+        if (position.mandateId != mandateId) revert PositionMandateMismatch(slot);
+        if (position.currency0 != pair0 || position.currency1 != pair1) revert TokenPairMismatch(slot);
+    }
+
+    function _openAllocation(
+        PortfolioTypes.Position storage source,
+        PortfolioTypes.Position storage destination,
+        PortfolioTypes.AllocationRequest calldata request
+    ) private returns (bytes32 executionId) {
+        PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](2);
+        legs[0] = PortfolioTypes.Leg({
+            poolId: source.poolId,
+            tickLower: source.tickLower,
+            tickUpper: source.tickUpper,
+            liquidityDelta: -int256(uint256(request.sourceLiquidity))
+        });
+        legs[1] = PortfolioTypes.Leg({
+            poolId: destination.poolId,
+            tickLower: destination.tickLower,
+            tickUpper: destination.tickUpper,
+            liquidityDelta: int256(uint256(request.destinationLiquidity))
+        });
+        executionId =
+            PortfolioAuthorizationRegistry(authorizationRegistry).openExecution(LiquidityAction.Rebalance, legs);
+    }
+
+    /// @dev DECREASE_LIQUIDITY + INCREASE_LIQUIDITY + CLOSE_CURRENCY x2. No token id, recipient or
+    ///      target is caller-chosen: token ids come from stored positions and settlement is always
+    ///      against this vault.
+    function _executeAllocation(
+        PortfolioTypes.Position storage source,
+        PortfolioTypes.Position storage destination,
+        PortfolioTypes.AllocationRequest calldata request,
+        bytes32 executionId,
+        uint64 deadline
+    ) private {
+        bytes memory hookData = abi.encode(address(this), executionId, uint8(LiquidityAction.Rebalance));
+        bytes memory actions = abi.encodePacked(uint8(0x01), uint8(0x00), uint8(0x12), uint8(0x12));
+        bytes[] memory params = new bytes[](4);
+        params[0] = abi.encode(
+            source.tokenId, uint256(request.sourceLiquidity), request.amount0Min, request.amount1Min, hookData
+        );
+        params[1] = abi.encode(
+            destination.tokenId, uint256(request.destinationLiquidity), request.amount0Max, request.amount1Max, hookData
+        );
+        params[2] = abi.encode(source.currency0);
+        params[3] = abi.encode(source.currency1);
+        IPositionManagerPortfolioCalls(positionManager).modifyLiquidities(abi.encode(actions, params), deadline);
+    }
+
     /// @notice Close every position and keep the assets in the vault. Owner-only, available paused.
     function exitAll(uint128[] calldata amount0Min, uint128[] calldata amount1Min, uint64 deadline)
         external
         override
         onlyOwner
+        nonReentrant
     {
         if (_status != PortfolioTypes.Status.Active && _status != PortfolioTypes.Status.Paused) {
             revert InvalidStatus();

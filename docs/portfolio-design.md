@@ -179,7 +179,7 @@ scoring.
 | [`IPortfolioRiskBudget`](../backend/contracts/src/interfaces/IPortfolioRiskBudget.sol) | risk-budget read and owner-only `setRiskBudget` |
 | [`IPortfolioProposalValidation`](../backend/contracts/src/interfaces/IPortfolioProposalValidation.sol) | stateless `validatePlan` and `planHash`; reason codes in `PortfolioPlanReasons` |
 | [`IPortfolioExecution`](../backend/contracts/src/interfaces/IPortfolioExecution.sol) | `executePlan`, `exitAll`, `deposit`, `withdraw`, status, active round, execution events |
-| [`IPortfolioVault`](../backend/contracts/src/interfaces/IPortfolioVault.sol) | aggregate custody surface: identity, membership, allocation, budgets, competition, coordinator, `addPositions` |
+| [`IPortfolioVault`](../backend/contracts/src/interfaces/IPortfolioVault.sol) | aggregate custody surface: identity, membership, allocation weights, risk budgets, coordinator, `addPositions`, `allocate` |
 
 `PortfolioTypes.PortfolioPlan` and `PositionPlan` are part of the validation interface but are only
 consumed in Phase 2.
@@ -207,7 +207,7 @@ foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
 configuration, pause/resume, membership and `exitAll` rights because those paths never call the
 factory.
 
-Clones keep the factory at 2,563 B runtime and the implementation at 22,728 B (via-IR), both inside
+Clones keep the factory at 2,563 B runtime and the implementation at 23,829 B (via-IR), both inside
 EIP-170. The implementation constructor locks itself, so the implementation address cannot be used
 as a portfolio.
 
@@ -234,8 +234,13 @@ callback bits (`ALL_HOOK_MASK & hook == 0xA00`); anything else is a different ho
 A successful registration stores the full `PoolConfig { key, supported, initialized, registeredAt,
 updatedAt }`, appends the id to `poolIds()`, marks it supported and locks the hook. Registration is
 one-time per id: deactivating and re-registering is rejected. `setPoolSupport(key, bool)` only
-toggles an existing registration (`PoolNotRegistered` otherwise) and is how a pool is deactivated for
-new liquidity; existing positions remain exitable.
+toggles an existing registration (`PoolNotRegistered` otherwise).
+
+Support and enablement are deliberately separate. `isSupportedPool` means *registered* and is the
+surface the hook consults, so it stays true after deactivation; `isPoolEnabled` means *accepts new
+liquidity* and is what `addPositions` and allocation destinations check. Deactivating a pool
+therefore blocks new capital while keeping every existing position exitable — the hook still
+authorizes removals, and the LP's `exitAll` keeps working.
 
 A hook can never be retrofitted to an initialized pool. The pool id is
 `keccak256(abi.encode(PoolKey))`, so it commits to the hook address. Describing an existing hookless
@@ -271,7 +276,7 @@ PositionManager batch**:
 
 1. owner-only, `Active` only, no active round;
 2. count `1..4`, total ≤ `riskBudget.maxPositions`;
-3. every pool must be supported and every range non-empty with non-zero liquidity;
+3. every pool must be registered and enabled, and every range non-empty with non-zero liquidity;
 4. approve both currencies to Permit2 and Permit2 to the PositionManager;
 5. open one authorization context declaring every positive leg;
 6. submit `MINT_POSITION × N + CLOSE_CURRENCY × 2N` in one `modifyLiquidities`;
@@ -285,6 +290,42 @@ Portfolio membership is retained after close for audit (`positionCount` stays, s
 `membershipHash = keccak256(abi.encode(poolIds[], tokenIds[], childVaults[]))` over slot order.
 `membershipVersion` and the hash change together on every position or child-vault membership change.
 
+### Capital allocation
+
+The portfolio controller — the coordinator the LP appoints once with `setCoordinator` — may move
+capital between two positions of the same portfolio with `allocate(AllocationRequest, deadline)`.
+In the approved Option B custody model a position is a slot inside one `PortfolioVault`, so source
+and destination are the same custody contract, the same LP owner and the same token pair. The vault
+still checks all three instead of assuming them:
+
+| Check | Enforcement |
+| --- | --- |
+| caller is the LP-authorized controller | `onlyCoordinator` (`_coordinator != 0 && msg.sender == _coordinator`) |
+| portfolio is `Active` and idle | `idle` plus an explicit `Active` check; paused/rounded portfolios reject |
+| both slots exist and differ | `InvalidPosition(slot)`, `AllocationSamePosition` |
+| source and destination belong to this custody contract and mandate | `PositionVaultMismatch(slot)`, `PositionMandateMismatch(slot)` — one immutable owner, therefore the same LP |
+| both positions use the portfolio pair | `TokenPairMismatch(slot)` |
+| destination pool still enabled | `PoolNotEnabled(poolId)`; the source may be deactivated because removals stay allowed |
+| moved liquidity ≤ source liquidity | `AllocationExceedsPosition(requested, available)` |
+| increase amounts ≤ per-position caps | `AllocationExceedsBudget()` on `maxAmount0/1PerPosition` |
+| deadline ≤ 30 minutes | `DeadlineTooLong()` |
+
+Execution is one `modifyLiquidities` batch built from stored position data:
+`DECREASE_LIQUIDITY(source) + INCREASE_LIQUIDITY(destination) + CLOSE_CURRENCY × 2`, under a single
+`Rebalance` execution context with two unique legs. Settlement is always against the vault, so the
+two pool currencies net inside the PoolManager: **there is no ERC20 transfer, no recipient and no
+external target parameter anywhere in the path**. If the increase cannot be funded by the decrease
+plus idle balance, the PositionManager settlement reverts the whole batch — that is the
+available-balance bound. Stored `liquidity` is updated only after the batch succeeds; token ids,
+slots, `membershipVersion` and the membership hash do not change. `CapitalAllocated` (per movement)
+and `ExecutionClosed` are emitted, the context is closed, and the same execution id can never
+authorize another call. All custody entrypoints are `nonReentrant`.
+
+Emergency exit is unaffected: `exitAll` is owner-only, needs no controller, works while paused and
+works after a pool is deactivated because the hook checks registration, not enablement. The LP can
+always close every position and withdraw both currencies; the controller can never withdraw, name a
+recipient or move capital outside this vault.
+
 ## 6. Pool and token-pair relationships
 
 - A portfolio may contain several pools. Each pool is an independent registration, so capital can
@@ -295,9 +336,10 @@ Portfolio membership is retained after close for audit (`positionCount` stays, s
   from the first key in the request. Every later key — in the same batch or a later one — must match
   exactly, or `addPositions` reverts `TokenPairMismatch(index)`. Keys must be canonically ordered
   (`currency0 < currency1`, both non-zero) or revert `InvalidPoolKey(index)`.
-- Every pool must be registered, currently supported and use the registered hook; otherwise
-  `addPositions` reverts `PoolNotSupported` or `UnsupportedHook`. The vault re-checks the hook
-  instead of trusting the pool id alone.
+- Every pool must be registered, currently enabled and use the registered hook; otherwise
+  `addPositions` reverts `PoolNotEnabled` or `UnsupportedHook`. The vault re-checks the hook instead
+  of trusting the pool id alone. Deactivation blocks new capital but never exits: the hook consults
+  `isSupportedPool` (registration), while `isPoolEnabled` gates only new liquidity.
 - Same-pair pools (identical `currency0`/`currency1`) may use weight budgets and weight tolerance.
 - Different-pair positions are rejected by custody, so cross-pair allocation and generic swap
   routing are explicitly out of scope for this release. Supporting them later needs an ADR-0002
@@ -384,8 +426,8 @@ All are emitted by the vault unless noted. Portfolio id is indexed on every even
 | `PositionUpdated` | slot, tokenId, tickLower, tickUpper | range history (Phase 2) |
 | `PositionRemoved` | slot, positionId, tokenId | Phase 2 |
 | `AllocationUpdated` | targetWeightBps[], maxWeightDeviationBps | weights panel |
+| `CapitalAllocated` | executionId, sourceSlot, destinationSlot, sourceLiquidity, destinationLiquidity | capital movements |
 | `RiskBudgetUpdated` | RiskBudget | risk panel |
-| `CompetitionUpdated` | Competition | keeper UI |
 | `ExecutionOpened` / `ExecutionClosed` | executionId, action, legCount | execution timeline |
 | `PlanExecuted` | executionId, activeRoundId | Phase 2 |
 | `PortfolioStatusChanged` | status | lifecycle badge |
@@ -425,7 +467,6 @@ positions when it changes.
 | `InvalidAllocation` | allocation | weights do not sum to 10,000 or tolerance > 10,000 |
 | `AllocationLengthMismatch` | allocation | weights not one per position |
 | `InvalidRiskBudget` | risk | zero/over-cap budget |
-| `InvalidCompetition` | vault | weights do not sum to 1,000,000 or one exceeds 80% |
 | `NotImplemented` | execution | Phase 2 entry point |
 | `CreationPaused` / `InvalidMandate` / `RegistryNotReady` | factory | creation guards |
 | `ChildVaultNotRegistered` / `ChildVaultNotActive` / `ChildVaultNotOwned` / `ChildVaultPairMismatch` | membership | child validation |
@@ -436,12 +477,16 @@ positions when it changes.
 | `PoolAlreadyRegistered` / `PoolNotRegistered` / `PoolNotInitialized` | registry | supported-pool registration guards |
 | `InvalidPoolKey` / `InvalidTickSpacing` / `UnsupportedFee` | registry | malformed or unsupported key |
 | `InvalidHookPermissions` / `IncompatibleHook` / `IncompatiblePoolManager` / `IncompatiblePositionManager` | registry | hook or protocol wiring mismatch |
-| `TokenPairMismatch(index)` | vault | key does not match the portfolio's token pair |
+| `TokenPairMismatch(index)` | vault | key or position does not match the portfolio's token pair |
 | `InvalidPoolKey(index)` | vault | non-canonical or zero-currency key in a mint request |
+| `PoolNotEnabled(poolId)` | vault | pool deactivated for new liquidity |
+| `AllocationSamePosition` / `AllocationExceedsPosition` / `AllocationExceedsBudget` | vault | allocation guards |
+| `PositionVaultMismatch(slot)` / `PositionMandateMismatch(slot)` | vault | position is not this portfolio's custody/mandate |
+| `Reentrancy` | vault | reentrant custody call |
 
 ## 12. Phase 1 status and next steps
 
-Implemented and tested (67 V2 tests in §16):
+Implemented and tested (79 V2 tests in §16):
 
 - `PortfolioFactory` creation, owner binding, unique ids, owner-scoped lookup, creation pause;
 - `PortfolioAuthorizationRegistry` factory-only registration, multi-pool contexts, uniqueness,
@@ -451,7 +496,11 @@ Implemented and tested (67 V2 tests in §16):
 - `PortfolioVault` identity, deposits, multi-pool mint, pause/resume, exit, owner-only withdrawal;
 - child-vault membership with registration/active/pair/owner checks, bounds, duplicate and
   cross-owner rejection, swap-and-pop removal;
-- allocation, risk-budget and competition configuration with versioning;
+- allocation-weight and risk-budget configuration with versioning;
+- controller-only `allocate`: a bounded, atomic decrease+increase batch between two positions of the
+  portfolio, with explicit custody/mandate/pair checks, `nonReentrant`, a closed execution context
+  and `CapitalAllocated` events; no ERC20 transfer, recipient or target exists;
+- position deactivation keeps exits working (`isSupportedPool` vs `isPoolEnabled`);
 - membership views/hash/version, position bound, non-owner and paused/closed rejections.
 
 Not implemented (Phase 2, gated by `executePlan`):
@@ -460,6 +509,8 @@ Not implemented (Phase 2, gated by `executePlan`):
 - plan validation implementation (`IPortfolioProposalValidation` has no contract yet);
 - `activeRoundId` transitions and `Exiting` multi-step flow;
 - cross-pair swap allocation (needs ADR-0002);
+- keeper competition configuration (`setCompetition`) was removed from the Phase 1 vault surface to
+  keep the contract under EIP-170; it returns with the Phase 2 coordinator as its own settings store.
 - frontend/indexer wiring for the new events;
 - factory-created child vaults (Phase 1 membership accepts registered V1 vaults only).
 

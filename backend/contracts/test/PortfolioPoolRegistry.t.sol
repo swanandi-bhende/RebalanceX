@@ -77,6 +77,8 @@ contract PortfolioPoolRegistryTest is Test {
 
         assertTrue(registry.isSupportedPool(pool05.toId()));
         assertTrue(registry.isSupportedPool(pool30.toId()));
+        assertTrue(registry.isPoolEnabled(pool05.toId()));
+        assertTrue(registry.isPoolEnabled(pool30.toId()));
 
         PortfolioTypes.PoolConfig memory config = registry.poolConfig(pool05.toId());
         assertEq(config.key.fee, 500);
@@ -179,7 +181,8 @@ contract PortfolioPoolRegistryTest is Test {
     function test_DeactivatedPoolCannotBeReRegistered() public {
         registry.registerPool(pool05);
         registry.setPoolSupport(pool05, false);
-        assertFalse(registry.isSupportedPool(pool05.toId()));
+        assertFalse(registry.isPoolEnabled(pool05.toId()));
+        assertTrue(registry.isSupportedPool(pool05.toId()), "registration is permanent for exits");
 
         vm.expectRevert(abi.encodeWithSelector(IPortfolioRegistry.PoolAlreadyRegistered.selector, pool05.toId()));
         registry.registerPool(pool05);
@@ -190,11 +193,12 @@ contract PortfolioPoolRegistryTest is Test {
         registry.registerPool(pool30);
 
         registry.setPoolSupport(pool05, false);
-        assertFalse(registry.isSupportedPool(pool05.toId()));
-        assertTrue(registry.isSupportedPool(pool30.toId()));
+        assertFalse(registry.isPoolEnabled(pool05.toId()));
+        assertTrue(registry.isPoolEnabled(pool30.toId()));
+        assertTrue(registry.isSupportedPool(pool05.toId()), "deactivation never unregisters");
 
         registry.setPoolSupport(pool05, true);
-        assertTrue(registry.isSupportedPool(pool05.toId()));
+        assertTrue(registry.isPoolEnabled(pool05.toId()));
         assertEq(registry.poolCount(), 2, "toggle must not create a new registration");
     }
 

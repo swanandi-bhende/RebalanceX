@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-22**: **294 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15 and 67 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-22**: **306 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15 and 79 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -528,6 +528,26 @@ and 0.30 %/60 pools sharing one pair.
 | `test_OnlyAdminCanRegisterOrDeactivate` | both admin-only |
 | `test_PoolIdAtIndexOutOfRangeReverts` | pool list bounds |
 
+### Capital allocation (12 tests, in `PortfolioVaultTest`)
+
+A controller is appointed with `setCoordinator`; the portfolio holds two positions in two enabled
+pools of one pair.
+
+| Test | Proves |
+| --- | --- |
+| `test_ControllerAllocatesCapitalBetweenPositions` | one batch moves liquidity source→destination, both hooks legs share one `Rebalance` execution id, NFTs and token balances stay in custody, membership unchanged |
+| `test_OnlyControllerCanAllocate` | the LP and a stranger are both `Unauthorized` |
+| `test_ForeignPortfolioControllerCannotAllocate` | another portfolio's controller cannot touch this vault |
+| `test_AllocationRequiresActiveStatus` | paused portfolio rejects allocation |
+| `test_AllocationRejectsInvalidSlots` | out-of-range slot, same slot |
+| `test_AllocationIsBoundedBySourceLiquidity` | cannot move more liquidity than the source holds |
+| `test_AllocationRespectsPortfolioBudget` | increase amount cap from `RiskBudget` |
+| `test_AllocationRejectsDisabledDestinationPool` | deactivated destination pool → `PoolNotEnabled` |
+| `test_AllocationRejectsLongDeadline` | 30-minute deadline window |
+| `test_AllocationExecutionCannotBeReplayed` | context closed; the old execution id is not authorized |
+| `test_LpCanExitAfterAllocation` | LP `exitAll` + `withdraw` still work after a controller allocation |
+| `test_ExitWorksAfterPoolDeactivation` | deactivation never blocks the LP's emergency exit |
+
 ### Token-pair invariant (4 tests, in `PortfolioVaultTest`)
 
 | Test | Proves |
@@ -537,4 +557,4 @@ and 0.30 %/60 pools sharing one pair.
 | `test_UnorderedPoolKeyIsRejected` | non-canonical key in a mint request → `InvalidPoolKey(0)` |
 | `test_DeactivatedPoolBlocksNewPositions` | `PoolNotSupported` while disabled, works again after reactivation |
 
-These 67 V2 Phase 1 tests raise the suite total to **294** (221 V1 + 6 feasibility + 67 V2 Phase 1).
+These 79 V2 Phase 1 tests raise the suite total to **306** (221 V1 + 6 feasibility + 79 V2 Phase 1).

@@ -32,6 +32,7 @@ Untrusted: keepers, third parties, arbitrary tokens, and any caller of a permiss
 | --- | --- | --- |
 | `deposit`, `initializePosition`, `pause/resumeManagement`, `exitPosition`, `withdrawTokens`, `withdrawAll` | vault `owner` | `onlyOwner` |
 | `executeRebalance` | vault `coordinator` | `onlyCoordinator` |
+| `allocate` (V2 portfolio) | portfolio `controller` (the LP-appointed coordinator); may only decrease/increase liquidity between two positions of the same portfolio | `onlyCoordinator` + custody/mandate/pair/enabled-pool checks |
 | `createVault` | anyone, for a globally unique mandate id; requires supported pool, factory hook and a configured mandate registry | `PositionVaultFactory.createVault` |
 | `setHook`, `setMandateRegistry`, `setPoolSupport`, `registerPool`, `setCreationPaused`, `setAdmin` | factory/registry admin | `onlyAdmin` |
 | `create/update/pause/resume/closeMandate` | mandate owner (the vault's LP) | `MandateRegistry._requireOwner` |
@@ -134,7 +135,7 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **294 tests passing** (221 V1 + 6 V2 feasibility + 67 V2 Phase 1 registry/factory/membership/custody/supported-pools) in both profiles, `forge fmt --check` clean. Two of the suites
+Current result: **306 tests passing** (221 V1 + 6 V2 feasibility + 79 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation) in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
 

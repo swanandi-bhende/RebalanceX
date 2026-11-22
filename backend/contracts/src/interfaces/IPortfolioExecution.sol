@@ -11,6 +11,14 @@ interface IPortfolioExecution {
     event PlanExecuted(bytes32 indexed portfolioId, bytes32 executionId, uint256 activeRoundId);
     event PortfolioStatusChanged(bytes32 indexed portfolioId, PortfolioTypes.Status status);
     event EmergencyExited(bytes32 indexed portfolioId, uint8 positionsClosed);
+    event CapitalAllocated(
+        bytes32 indexed portfolioId,
+        bytes32 indexed executionId,
+        uint8 indexed sourceSlot,
+        uint8 destinationSlot,
+        uint128 sourceLiquidity,
+        uint128 destinationLiquidity
+    );
     event Deposited(bytes32 indexed portfolioId, address indexed currency, uint256 amount);
     event Withdrawn(bytes32 indexed portfolioId, address indexed currency, uint256 amount);
 
@@ -22,6 +30,12 @@ interface IPortfolioExecution {
     error PositionManagerCallFailed();
     error UnsupportedCurrency(address currency);
     error LengthMismatch();
+    error AllocationSamePosition();
+    error AllocationExceedsPosition(uint128 requested, uint128 available);
+    error AllocationExceedsBudget();
+    error PositionVaultMismatch(uint8 slot);
+    error PositionMandateMismatch(uint8 slot);
+    error Reentrancy();
 
     /// @notice Execute a validated plan. Phase 2 entry point; reverts `NotImplemented` for now.
     function executePlan(PortfolioTypes.PortfolioPlan calldata plan, uint64 deadline)
@@ -30,6 +44,15 @@ interface IPortfolioExecution {
 
     /// @notice Close every position and return all assets to the vault. Owner-only, works paused.
     function exitAll(uint128[] calldata amount0Min, uint128[] calldata amount1Min, uint64 deadline) external;
+
+    /// @notice Move capital between two positions of this portfolio. Controller-only.
+    /// @dev Decreases liquidity on the source position and increases it on the destination in one
+    ///      PositionManager batch. Both settle against this vault, so no token leaves custody and no
+    ///      recipient is named. Bounded by the source position's liquidity, the destination pool's
+    ///      enabled status and the per-position amount caps. The LP's `exitAll` is unaffected.
+    function allocate(PortfolioTypes.AllocationRequest calldata request, uint64 deadline)
+        external
+        returns (bytes32 executionId);
 
     /// @notice Deposit a pool currency into the portfolio.
     function deposit(address currency, uint256 amount) external;

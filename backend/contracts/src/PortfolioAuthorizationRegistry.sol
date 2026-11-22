@@ -57,7 +57,6 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
 
     mapping(bytes32 => address) private _vaults;
     mapping(address => bytes32) private _portfolios;
-    mapping(PoolId => bool) private _supportedPools;
     mapping(PoolId => PortfolioTypes.PoolConfig) private _poolConfigs;
     PoolId[] private _registeredPools;
 
@@ -156,7 +155,6 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
             updatedAt: uint64(block.timestamp)
         });
         _registeredPools.push(poolId);
-        _supportedPools[poolId] = true;
 
         emit PoolRegistered(
             poolId,
@@ -177,7 +175,6 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
 
         config.supported = supported;
         config.updatedAt = uint64(block.timestamp);
-        _supportedPools[poolId] = supported;
         emit PoolSupportUpdated(poolId, supported);
     }
 
@@ -254,7 +251,7 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         if (count == 0 || count > MAX_LEGS) revert TooManyLegs(count, MAX_LEGS);
 
         for (uint256 i; i < count; ++i) {
-            if (!_supportedPools[legs[i].poolId]) revert UnsupportedPool(legs[i].poolId);
+            if (_poolConfigs[legs[i].poolId].registeredAt == 0) revert UnsupportedPool(legs[i].poolId);
             for (uint256 j; j < i; ++j) {
                 if (_sameLeg(legs[i], legs[j])) revert DuplicateLeg(i);
             }
@@ -299,13 +296,19 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
 
     // ------------------------------------------------------------------ hook surface
 
+    /// @dev Registration is permanent so the hook always allows exits; `isPoolEnabled` is the
+    ///      forward-looking flag used to gate new liquidity.
     function isSupportedPool(PoolId poolId)
         external
         view
         override(IPortfolioRegistry, IRebalanceXAuthorization)
         returns (bool)
     {
-        return _supportedPools[poolId];
+        return _poolConfigs[poolId].registeredAt != 0;
+    }
+
+    function isPoolEnabled(PoolId poolId) external view override returns (bool) {
+        return _poolConfigs[poolId].supported;
     }
 
     function isRegisteredVault(address vault) external view override returns (bool) {
@@ -318,7 +321,7 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         override
         returns (bool)
     {
-        if (!_supportedPools[operation.poolId]) return false;
+        if (_poolConfigs[operation.poolId].registeredAt == 0) return false;
         if (_portfolios[operation.vault] == bytes32(0)) return false;
         Execution storage execution = _executions[operation.vault];
         if (!execution.open) return false;
@@ -390,11 +393,18 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
     {
         address vault = _vaults[portfolioId];
         if (vault != address(0)) {
+            IPortfolioVaultView portfolio = IPortfolioVaultView(vault);
             view_.portfolioId = portfolioId;
-            view_.owner = IPortfolioVaultView(vault).owner();
-            view_.mandateId = IPortfolioVaultView(vault).mandateId();
-            view_.status = IPortfolioVaultView(vault).status();
-            view_.positionCount = IPortfolioVaultView(vault).positionCount();
+            view_.owner = portfolio.owner();
+            view_.mandateId = portfolio.mandateId();
+            view_.status = portfolio.status();
+            view_.version = portfolio.version();
+            view_.membershipVersion = portfolio.membershipVersion();
+            view_.membershipHash = portfolio.membershipHash();
+            view_.createdAt = portfolio.createdAt();
+            view_.updatedAt = uint64(block.timestamp);
+            view_.activeRoundId = portfolio.activeRoundId();
+            view_.positionCount = portfolio.positionCount();
         }
     }
 
@@ -409,5 +419,10 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         function owner() external view returns (address);
         function mandateId() external view returns (bytes32);
         function status() external view returns (PortfolioTypes.Status);
+        function version() external view returns (uint32);
+        function membershipVersion() external view returns (uint32);
+        function membershipHash() external view returns (bytes32);
+        function createdAt() external view returns (uint64);
+        function activeRoundId() external view returns (uint256);
         function positionCount() external view returns (uint8);
     }

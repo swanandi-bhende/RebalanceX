@@ -49,9 +49,15 @@ interface IPortfolioRegistry {
     /// @notice Portfolio id for a custody contract; zero when unknown.
     function portfolioOf(address vault) external view returns (bytes32);
 
-    /// @notice Whether a pool is registered and currently enabled for portfolio positions.
-    /// @dev A registered but deactivated pool returns false; existing positions stay exitable.
+    /// @notice Whether a pool is registered for V2 portfolios.
+    /// @dev Registration is permanent so the hook keeps authorizing removals; this is the surface
+    ///      the hook consults. Use `isPoolEnabled` to decide whether new liquidity may be added.
     function isSupportedPool(PoolId poolId) external view returns (bool);
+
+    /// @notice Whether a registered pool currently accepts new liquidity.
+    /// @dev Deactivation blocks new positions and allocation destinations while keeping existing
+    ///      positions exitable, because the hook only ever saw `isSupportedPool`.
+    function isPoolEnabled(PoolId poolId) external view returns (bool);
 
     /// @notice The hook every supported pool must use.
     function hook() external view returns (address);
