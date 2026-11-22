@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-22**: **227 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-22**: **248 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15 and 21 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -425,3 +425,47 @@ forge test --root backend/contracts --match-contract PortfolioFeasibilityTest -v
 | `test_PositionManagerRejectsSwapAction` | `SWAP_EXACT_IN_SINGLE` is not a PositionManager action | reverts as expected |
 
 These raise the suite total to **227** (221 V1 + 6 feasibility).
+
+## 16. V2 Phase 1: portfolio authorization and custody
+
+Status: Phase 1 only. Portfolio rounds, plan validation and keeper execution are Phase 2 and are not
+implemented; `PortfolioVault.executePlan` reverts `NotImplemented`. Design and data model:
+[portfolio-design.md](portfolio-design.md).
+
+```bash
+forge test --root backend/contracts --match-contract "PortfolioAuthorizationRegistryTest|PortfolioVaultTest" -vv
+```
+
+R1 proof — the existing hook bytecode with `PortfolioAuthorizationRegistry` as its authorization
+source:
+
+| Test | Proves |
+| --- | --- |
+| `test_MultiPoolLegsAuthorizedForOneExecution` | both pool legs authorized under one execution id |
+| `test_MultiPoolMintRunsThroughHookInOneBatch` | two mints across two pools in one `modifyLiquidities`, one hook approval per leg |
+| `test_ClosedExecutionCannotBeReplayed` | replay after close reverts with `LiquidityModificationNotAuthorized` |
+| `test_ReplayIsRejectedEvenWithSameLegs` | a closed/old execution never authorizes |
+| `test_UndeclaredPoolLegIsRejected` | undeclared delta is rejected |
+| `test_OpenExecutionWithDuplicateLegsReverts` | duplicate legs rejected at open |
+| `test_UnsupportedPoolCannotBeAuthorized` | pool must be enabled for the V2 hook |
+| `test_OnlyRegisteredPortfolioCanOpenExecution` | only a registered portfolio can open a context |
+
+Phase 1 custody:
+
+| Test | Proves |
+| --- | --- |
+| `test_MintsTwoPoolsIntoOneVault` | two pools become two NFTs owned by one portfolio vault, membership hash/version updated |
+| `test_MultiPoolMintEmitsHookApprovalPerLeg` | the batch is authorized per leg through the real hook |
+| `test_ExitAllClosesPositionsAndReturnsAssetsToVault` | all positions burned, assets back in the vault, `Closed` |
+| `test_WithdrawOnlyAfterCloseAndOnlyToOwner` | withdrawal is owner-only and only after close |
+| `test_AddPositionsBeyondLimitReverts` | 4-position gas-measured bound enforced |
+| `test_NonOwnerCannotMintOrDeposit` | owner-only custody |
+| `test_PausedPortfolioCannotMintOrConfigureButCanExit` | pause blocks mint/configuration, exit still works |
+| `test_AllocationAndBudgetUpdateVersionWhenIdle` | configuration updates bump `version` |
+| `test_AllocationRequiresMatchingPositionCount` | weights must match membership |
+| `test_RiskBudgetCannotExceedMeasuredLimit` | budget cannot exceed the registry cap |
+| `test_ExecutePlanIsNotImplementedInPhase1` | Phase 2 entry point is gated |
+| `test_ExitIsNotReplayable` | exit requires `Active`/`Paused`, replay rejected |
+| `test_PortfolioIdentity` | id, owner, mandate, status, registry wiring |
+
+These 21 tests raise the suite total to **248** (221 V1 + 6 feasibility + 21 V2 Phase 1).

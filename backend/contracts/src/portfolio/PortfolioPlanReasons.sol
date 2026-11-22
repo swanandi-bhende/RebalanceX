@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+/// @notice Stable validation reason codes. `bytes4(0)` means the plan is valid.
+/// @dev Codes are part of the offchain contract: the frontend maps them to messages, so never
+///      renumber or reuse one.
+library PortfolioPlanReasons {
+    bytes4 internal constant NONE = bytes4(0);
+    bytes4 internal constant PORTFOLIO_INACTIVE = bytes4(keccak256("PORTFOLIO_INACTIVE"));
+    bytes4 internal constant POSITION_COUNT = bytes4(keccak256("POSITION_COUNT"));
+    bytes4 internal constant SLOT_OUT_OF_RANGE = bytes4(keccak256("SLOT_OUT_OF_RANGE"));
+    bytes4 internal constant DUPLICATE_SLOT = bytes4(keccak256("DUPLICATE_SLOT"));
+    bytes4 internal constant RANGE_INVALID = bytes4(keccak256("RANGE_INVALID"));
+    bytes4 internal constant STALE_MEMBERSHIP = bytes4(keccak256("STALE_MEMBERSHIP"));
+    bytes4 internal constant STALE_MANDATE = bytes4(keccak256("STALE_MANDATE"));
+    bytes4 internal constant REWARD_ABOVE_CAP = bytes4(keccak256("REWARD_ABOVE_CAP"));
+    bytes4 internal constant DEADLINE_INVALID = bytes4(keccak256("DEADLINE_INVALID"));
+    bytes4 internal constant WEIGHT_OUT_OF_BOUNDS = bytes4(keccak256("WEIGHT_OUT_OF_BOUNDS"));
+}
