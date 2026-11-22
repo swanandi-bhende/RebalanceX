@@ -14,7 +14,7 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result: **221 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-22**: **221 tests passing** (19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream

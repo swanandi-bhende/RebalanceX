@@ -81,7 +81,7 @@ Callback logic: require `msg.sender == POOL_MANAGER`; require the PositionManage
 liquidity sender; decode hook data; require a factory-registered vault and a supported pool; then ask
 `factory.isOperationAuthorized` for the exact `(vault, poolId, action, executionId, legs)` the vault
 is currently submitting. `InitialMint` and `Rebalance` are add-liquidity only, `Exit` is
-remove-liquidity only. The vault keeps at most `MAX_LEGS` (4) legs for the duration of one
+remove-liquidity only. The vault keeps at most `MAX_LEGS` (2) legs for the duration of one
 `modifyLiquidities` batch and clears them before returning, so an approval cannot be replayed.
 
 ### 3.2 `PositionVault`

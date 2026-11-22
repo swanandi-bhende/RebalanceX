@@ -10,8 +10,9 @@ UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 Contracts, indexer, read API, three keeper agents and the Next.js frontend share one chain and one
 deployment manifest; a complete round — open → three competing proposals → deterministic selection →
 position migration through `PositionManager` → hook authorization → reward payout → reputation
-update — has been executed and recorded here with transaction hashes. **221 Foundry tests** pass, the
-ABI drift check is clean, and `tsc` + `next build` pass. Not audited, testnet-only.
+update — has been executed and recorded here with transaction hashes. Re-verified **2026-11-22**:
+**221 Foundry tests** pass (0 failed), the ABI drift check is clean (102 used, 0 missing), `tsc`
+passes and `next build` exits 0. Not audited, testnet-only.
 
 ## Problem statement
 
@@ -325,6 +326,8 @@ directly through its deployed contracts and pinned open-source packages
 | [docs/testing.md](docs/testing.md) | 221-test breakdown, invariants, integrated run |
 | [docs/deployment.md](docs/deployment.md) | runbook, env, local record, testnet plan |
 | [docs/code-provenance.md](docs/code-provenance.md) | authorship, vendored code, licenses |
+| [docs/v1-implementation-audit.md](docs/v1-implementation-audit.md) | verified V1 state, gaps, tooling review |
+| [docs/v2-implementation-plan.md](docs/v2-implementation-plan.md) | V2 gap matrix, dependency order, compatibility list |
 | [docs/local-demo.md](docs/local-demo.md) | step-by-step local demo |
 | [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) | design rationale per module |
 

@@ -205,7 +205,9 @@ Broadcast artefacts: `backend/contracts/broadcast/DeployLocal.s.sol/84532/run-la
 ### Public testnet status
 
 Base Sepolia's official v4 addresses are recorded in §7 and were re-verified on 2026-11-21.
-RebalanceX itself is **not** deployed there for this submission: it needs a funded deployer key and
-the Hookathon rules do not require it. To deploy, follow §8 and note two differences from local:
+RebalanceX itself is **not** deployed there: at the time of writing the root `.env` still targets the
+local chain. As of 2026-11-22 a funded deployer key is configured (address `0x28FB61Dc27a37091f53C0c37b5026AdBbF5E1F46`,
+0.1 ETH on Base Sepolia), so the remaining work is the network-specific deployment described below,
+not funding. To deploy, follow §8 and note two differences from local:
 Permit2 is already deployed (skip the `anvil_setCode` step) and the demo `MockERC20` tokens should be
 replaced with neutral test tokens (see `code-provenance.md` §2 for the AGPL note).
