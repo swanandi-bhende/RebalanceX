@@ -64,7 +64,8 @@ contract PortfolioAuthorizationRegistryTest is Test {
             IPoolManager(address(manager)), permit2, 100_000, IPositionDescriptor(address(0)), IWETH9(address(0))
         );
 
-        registry = new PortfolioAuthorizationRegistry(address(this), address(posm), address(permit2), 4);
+        registry =
+            new PortfolioAuthorizationRegistry(address(this), address(manager), address(posm), address(permit2), 4);
         MockChildVaultFactory childFactory = new MockChildVaultFactory();
         PortfolioFactory portfolioFactory = new PortfolioFactory(address(registry), address(childFactory));
         registry.setFactory(address(portfolioFactory));
@@ -86,8 +87,8 @@ contract PortfolioAuthorizationRegistryTest is Test {
         manager.initialize(poolA, SQRT_PRICE_1_1);
         manager.initialize(poolB, SQRT_PRICE_1_1);
 
-        registry.setPoolSupport(poolA, true);
-        registry.setPoolSupport(poolB, true);
+        registry.registerPool(poolA);
+        registry.registerPool(poolB);
 
         token0.mint(address(this), 1e24);
         token1.mint(address(this), 1e24);
@@ -191,10 +192,8 @@ contract PortfolioAuthorizationRegistryTest is Test {
         PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](1);
         legs[0] = PortfolioTypes.Leg(unsupported.toId(), TICK_LOWER, TICK_UPPER, int256(LIQUIDITY));
 
-                vm.prank(portfolioVault);
-        vm.expectRevert(
-            abi.encodeWithSelector(IPortfolioRegistry.UnsupportedPool.selector, unsupported.toId())
-        );
+        vm.prank(portfolioVault);
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioRegistry.UnsupportedPool.selector, unsupported.toId()));
         registry.openExecution(LiquidityAction.InitialMint, legs);
     }
 

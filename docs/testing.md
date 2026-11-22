@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-22**: **272 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15 and 45 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-22**: **294 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15 and 67 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -498,4 +498,43 @@ forge test --root backend/contracts --match-contract "PortfolioFactoryTest|Portf
 | `test_ChildLimitIsBounded` | 4-child gas-measured cap |
 | `test_PausedPortfolioCannotChangeMembershipButCanResume` / `test_ClosedPortfolioCannotChangeMembership` | status transitions gate membership |
 
-These 45 tests raise the suite total to **272** (221 V1 + 6 feasibility + 45 V2 Phase 1).
+### Supported pools (18 tests)
+
+```bash
+forge test --root backend/contracts --match-contract PortfolioPoolRegistryTest -vv
+```
+
+Real PoolManager, PositionManager, Permit2 and a mined `RebalanceXHook`; two initialized 0.05 %/10
+and 0.30 %/60 pools sharing one pair.
+
+| Test | Proves |
+| --- | --- |
+| `test_RegistersMultipleFeeTiersForOnePair` | two fee tiers register; ids, order, support flag and full `PoolConfig` (key, initialized, timestamps) |
+| `test_UnknownPoolConfigIsEmpty` | unknown pool reads as empty config |
+| `test_UninitializedPoolIsRejected` | key never initialized on this PoolManager → `PoolNotInitialized` |
+| `test_WrongHookIsRejected` | `hooks = 0` → `UnsupportedHook` |
+| `test_HookCannotBeRetrofittedToAnInitializedPool` | hook changes the pool id; the hookless pool fails `UnsupportedHook`, the hook-described id fails `PoolNotInitialized` |
+| `test_UnorderedOrZeroCurrencyIsRejected` | inverted, zero and equal currencies → `InvalidPoolKey` |
+| `test_InvalidTickSpacingIsRejected` | `0` and `40_000` spacing → `InvalidTickSpacing` |
+| `test_InvalidFeeIsRejected` | dynamic-fee flag and `1_000_001` → `UnsupportedFee` |
+| `test_DuplicateRegistrationIsRejected` | same id twice → `PoolAlreadyRegistered` |
+| `test_DeactivatedPoolCannotBeReRegistered` | deactivation does not free the id |
+| `test_DeactivationTogglesSupport` | support flips without adding a second registration |
+| `test_CannotDeactivateUnregisteredPool` | `PoolNotRegistered` |
+| `test_PoolManagerMismatchIsRejected` | PositionManager bound to another PoolManager → `IncompatiblePositionManager` |
+| `test_HookBoundToAnotherRegistryIsRejected` | hook whose `AUTHORIZATION` is another registry → `IncompatibleHook` |
+| `test_HookPermissionFlagsAreValidated` | address without exactly the `0xA00` bits → `InvalidHookPermissions` |
+| `test_HookIsLockedAfterFirstRegistration` | `setHook` after registration reverts |
+| `test_OnlyAdminCanRegisterOrDeactivate` | both admin-only |
+| `test_PoolIdAtIndexOutOfRangeReverts` | pool list bounds |
+
+### Token-pair invariant (4 tests, in `PortfolioVaultTest`)
+
+| Test | Proves |
+| --- | --- |
+| `test_MixedPairMintIsRejected` | a batch containing a second pair reverts `TokenPairMismatch(1)` and records nothing |
+| `test_LaterMintCannotChangeTokenPair` | a later batch cannot switch an existing portfolio's pair |
+| `test_UnorderedPoolKeyIsRejected` | non-canonical key in a mint request → `InvalidPoolKey(0)` |
+| `test_DeactivatedPoolBlocksNewPositions` | `PoolNotSupported` while disabled, works again after reactivation |
+
+These 67 V2 Phase 1 tests raise the suite total to **294** (221 V1 + 6 feasibility + 67 V2 Phase 1).

@@ -28,6 +28,7 @@ import {IPortfolioMembership} from "../src/interfaces/IPortfolioMembership.sol";
 import {IPortfolioAllocation} from "../src/interfaces/IPortfolioAllocation.sol";
 import {IPortfolioRiskBudget} from "../src/interfaces/IPortfolioRiskBudget.sol";
 import {IPortfolioExecution} from "../src/interfaces/IPortfolioExecution.sol";
+import {IPortfolioVault} from "../src/interfaces/IPortfolioVault.sol";
 import {MockChildVaultFactory} from "./mocks/MockChildVaults.sol";
 
 /// @notice Phase 1 custody tests: N single-pool NFTs in one LP-owned vault, one atomic multi-pool
@@ -51,11 +52,14 @@ contract PortfolioVaultTest is Test {
 
     MockERC20 tokenA;
     MockERC20 tokenB;
+    MockERC20 tokenC;
     MockERC20 token0;
     MockERC20 token1;
 
     PoolKey poolA;
     PoolKey poolB;
+    /// @dev Same hook and fee tier, different token pair: used to prove pair isolation.
+    PoolKey poolOtherPair;
 
     function setUp() public {
         manager = new PoolManager(address(this));
@@ -64,7 +68,8 @@ contract PortfolioVaultTest is Test {
             IPoolManager(address(manager)), permit2, 100_000, IPositionDescriptor(address(0)), IWETH9(address(0))
         );
 
-        registry = new PortfolioAuthorizationRegistry(address(this), address(posm), address(permit2), 4);
+        registry =
+            new PortfolioAuthorizationRegistry(address(this), address(manager), address(posm), address(permit2), 4);
 
         bytes memory constructorArgs = abi.encode(address(manager), address(posm), address(registry));
         (address minedAddress, bytes32 minedSalt) =
@@ -79,10 +84,18 @@ contract PortfolioVaultTest is Test {
 
         poolA = PoolKey(Currency.wrap(address(token0)), Currency.wrap(address(token1)), 500, 10, IHooks(address(hook)));
         poolB = PoolKey(Currency.wrap(address(token0)), Currency.wrap(address(token1)), 3000, 60, IHooks(address(hook)));
+
+        tokenC = new MockERC20("Token C", "RXC", 18);
+        (MockERC20 other0, MockERC20 other1) = address(token0) < address(tokenC) ? (token0, tokenC) : (tokenC, token0);
+        poolOtherPair =
+            PoolKey(Currency.wrap(address(other0)), Currency.wrap(address(other1)), 500, 10, IHooks(address(hook)));
+
         manager.initialize(poolA, SQRT_PRICE_1_1);
         manager.initialize(poolB, SQRT_PRICE_1_1);
-        registry.setPoolSupport(poolA, true);
-        registry.setPoolSupport(poolB, true);
+        manager.initialize(poolOtherPair, SQRT_PRICE_1_1);
+        registry.registerPool(poolA);
+        registry.registerPool(poolB);
+        registry.registerPool(poolOtherPair);
 
         MockChildVaultFactory childFactory = new MockChildVaultFactory();
         PortfolioFactory factory = new PortfolioFactory(address(registry), address(childFactory));
@@ -178,6 +191,46 @@ contract PortfolioVaultTest is Test {
         }
         assertEq(approvals, 2, "expected two hook approvals");
         assertTrue(expectedExecution != bytes32(0));
+    }
+
+    // ------------------------------------------------------------------ token-pair invariant
+
+    function test_MixedPairMintIsRejected() public {
+        PortfolioTypes.MintRequest memory request = _twoPoolRequest();
+        request.keys[1] = poolOtherPair;
+
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.TokenPairMismatch.selector, 1));
+        vault.addPositions(request, _deadline());
+        assertEq(vault.positionCount(), 0, "rejected batch must not record positions");
+    }
+
+    function test_LaterMintCannotChangeTokenPair() public {
+        vault.addPositions(_singlePoolRequest(), _deadline());
+
+        PortfolioTypes.MintRequest memory request = _singlePoolRequest();
+        request.keys[0] = poolOtherPair;
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.TokenPairMismatch.selector, 0));
+        vault.addPositions(request, _deadline());
+        assertEq(vault.positionCount(), 1);
+    }
+
+    function test_UnorderedPoolKeyIsRejected() public {
+        PortfolioTypes.MintRequest memory request = _singlePoolRequest();
+        request.keys[0] = PoolKey(poolA.currency1, poolA.currency0, poolA.fee, poolA.tickSpacing, poolA.hooks);
+
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.InvalidPoolKey.selector, 0));
+        vault.addPositions(request, _deadline());
+    }
+
+    function test_DeactivatedPoolBlocksNewPositions() public {
+        registry.setPoolSupport(poolA, false);
+
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioVault.PoolNotSupported.selector, PoolId.unwrap(poolA.toId())));
+        vault.addPositions(_singlePoolRequest(), _deadline());
+
+        registry.setPoolSupport(poolA, true);
+        vault.addPositions(_singlePoolRequest(), _deadline());
+        assertEq(vault.positionCount(), 1, "reactivated pool must be usable");
     }
 
     function test_AddPositionsBeyondLimitReverts() public {

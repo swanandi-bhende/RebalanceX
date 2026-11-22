@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {PoolId} from "v4-core/src/types/PoolId.sol";
+
 import {IPortfolioFactory} from "./interfaces/IPortfolioFactory.sol";
 import {IPortfolioRegistry} from "./interfaces/IPortfolioRegistry.sol";
 import {PortfolioVault} from "./PortfolioVault.sol";
@@ -71,6 +73,10 @@ contract PortfolioFactory is IPortfolioFactory {
 
     function portfolioAt(address owner, uint256 index) external view override returns (bytes32) {
         return IPortfolioRegistry(registry).portfolioAt(owner, index);
+    }
+
+    function isPoolSupported(PoolId poolId) external view override returns (bool) {
+        return IPortfolioRegistry(registry).isSupportedPool(poolId);
     }
 
     // ------------------------------------------------------------------ internals

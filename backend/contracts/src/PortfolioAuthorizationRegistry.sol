@@ -3,6 +3,12 @@ pragma solidity 0.8.26;
 
 import {PoolId, PoolIdLibrary} from "v4-core/src/types/PoolId.sol";
 import {PoolKey} from "v4-core/src/types/PoolKey.sol";
+import {Currency} from "v4-core/src/types/Currency.sol";
+import {Hooks} from "v4-core/src/libraries/Hooks.sol";
+import {LPFeeLibrary} from "v4-core/src/libraries/LPFeeLibrary.sol";
+import {TickMath} from "v4-core/src/libraries/TickMath.sol";
+import {StateLibrary} from "v4-core/src/libraries/StateLibrary.sol";
+import {IPoolManager} from "v4-core/src/interfaces/IPoolManager.sol";
 
 import {IRebalanceXAuthorization, LiquidityAction, LiquidityOperation} from "./interfaces/IRebalanceXAuthorization.sol";
 import {IPortfolioRegistry} from "./interfaces/IPortfolioRegistry.sol";
@@ -17,7 +23,10 @@ import {PortfolioTypes} from "./portfolio/PortfolioTypes.sol";
 ///      - every callback must match a declared leg exactly (pool, ticks, signed liquidity delta) and
 ///        only the declared action direction is allowed by the hook;
 ///      - legs must be unique, so two identical legs cannot be declared.
-///      This registry deliberately holds no funds and performs no external calls.
+///      The registry is also the supported-pool configuration layer: only complete, initialized
+///      PoolKeys built on the canonical PoolManager, PositionManager and hook can be registered,
+///      and only registered pools that stay enabled can receive portfolio liquidity.
+///      This registry deliberately holds no funds.
 contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthorization {
     using PoolIdLibrary for PoolKey;
 
@@ -31,10 +40,15 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         uint8 legCount;
     }
 
+    /// @dev The hook's permission footprint is fixed by its deployed address. V2 requires exactly
+    ///      these callback bits and no delta-returning or swap bits.
+    uint160 private constant REQUIRED_HOOK_FLAGS = Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG;
+
     address public admin;
     address public override factory;
     address public override hook;
     address public override positionManager;
+    address public override poolManager;
     address public override permit2;
     uint8 public override maxPositions;
 
@@ -44,6 +58,8 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
     mapping(bytes32 => address) private _vaults;
     mapping(address => bytes32) private _portfolios;
     mapping(PoolId => bool) private _supportedPools;
+    mapping(PoolId => PortfolioTypes.PoolConfig) private _poolConfigs;
+    PoolId[] private _registeredPools;
 
     mapping(address => Execution) private _executions;
     mapping(address => mapping(uint256 => PortfolioTypes.Leg)) private _legs;
@@ -70,21 +86,28 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
 
     /// @dev The hook is set once, before any pool is supported: the registry address is embedded in
     ///      the hook's constructor, so the two cannot be deployed in one step without CREATE2.
-    constructor(address admin_, address positionManager_, address permit2_, uint8 maxPositions_) {
-        if (admin_ == address(0) || positionManager_ == address(0) || permit2_ == address(0)) {
-            revert InvalidConfiguration();
-        }
+    constructor(address admin_, address poolManager_, address positionManager_, address permit2_, uint8 maxPositions_) {
+        if (
+            admin_ == address(0) || poolManager_ == address(0) || positionManager_ == address(0)
+                || permit2_ == address(0)
+        ) revert InvalidConfiguration();
         if (maxPositions_ == 0 || maxPositions_ > MAX_LEGS) revert InvalidConfiguration();
         admin = admin_;
+        poolManager = poolManager_;
         positionManager = positionManager_;
         permit2 = permit2_;
         maxPositions = maxPositions_;
     }
 
-    /// @notice Set the V2 hook before the first pool is supported. Locked afterwards.
+    /// @notice Set the V2 hook before the first pool is registered. Locked afterwards.
+    /// @dev The hook address must already encode exactly the before-add and before-remove
+    ///      permission bits; anything else is a different hook contract at that address.
     function setHook(address hook_) external onlyAdmin {
         if (_hookLocked) revert InvalidConfiguration();
         if (hook_ == address(0)) revert InvalidConfiguration();
+        if ((uint160(hook_) & Hooks.ALL_HOOK_MASK) != REQUIRED_HOOK_FLAGS) {
+            revert InvalidHookPermissions(hook_);
+        }
         hook = hook_;
         emit HookUpdated(hook_);
     }
@@ -99,10 +122,7 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         emit FactoryUpdated(factory_);
     }
 
-    function registerPortfolio(bytes32 portfolioId, address vault, address owner, bytes32 mandateId)
-        external
-        override
-    {
+    function registerPortfolio(bytes32 portfolioId, address vault, address owner, bytes32 mandateId) external override {
         if (factory == address(0)) revert FactoryNotSet();
         if (msg.sender != factory) revert Unauthorized();
         if (vaultCreationPaused) revert VaultCreationPaused();
@@ -118,13 +138,93 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
         emit PortfolioRegistered(portfolioId, owner, vault, mandateId);
     }
 
+    /// @notice Register an initialized pool. The full key is retained and validated.
+    function registerPool(PoolKey calldata key) external override onlyAdmin {
+        PoolId poolId = key.toId();
+        if (_poolConfigs[poolId].registeredAt != 0) revert PoolAlreadyRegistered(poolId);
+
+        _validatePoolKey(key);
+        _requireProtocolCompatibility(key);
+        _requireInitialized(poolId);
+
+        _hookLocked = true;
+        _poolConfigs[poolId] = PortfolioTypes.PoolConfig({
+            key: key,
+            supported: true,
+            initialized: true,
+            registeredAt: uint64(block.timestamp),
+            updatedAt: uint64(block.timestamp)
+        });
+        _registeredPools.push(poolId);
+        _supportedPools[poolId] = true;
+
+        emit PoolRegistered(
+            poolId,
+            Currency.unwrap(key.currency0),
+            Currency.unwrap(key.currency1),
+            key.fee,
+            key.tickSpacing,
+            address(key.hooks)
+        );
+    }
+
+    /// @notice Enable or disable a registered pool. New liquidity is blocked while disabled.
     function setPoolSupport(PoolKey calldata key, bool supported) external override onlyAdmin {
-        if (supported && (hook == address(0) || address(key.hooks) != hook)) {
-            revert UnsupportedHook(address(key.hooks));
+        PoolId poolId = key.toId();
+        PortfolioTypes.PoolConfig storage config = _poolConfigs[poolId];
+        if (config.registeredAt == 0) revert PoolNotRegistered(poolId);
+        if (supported && address(key.hooks) != hook) revert UnsupportedHook(address(key.hooks));
+
+        config.supported = supported;
+        config.updatedAt = uint64(block.timestamp);
+        _supportedPools[poolId] = supported;
+        emit PoolSupportUpdated(poolId, supported);
+    }
+
+    function _validatePoolKey(PoolKey calldata key) private pure {
+        address currency0 = Currency.unwrap(key.currency0);
+        address currency1 = Currency.unwrap(key.currency1);
+        // v4 canonical ordering: native ETH (zero) sorts first, but V2 custody is ERC20-only and
+        // rejects it; equal or inverted pairs describe a different pool than the key claims.
+        if (currency0 == address(0) || currency1 == address(0) || currency0 >= currency1) revert InvalidPoolKey();
+        if (LPFeeLibrary.isDynamicFee(key.fee) || !LPFeeLibrary.isValid(key.fee)) revert UnsupportedFee(key.fee);
+        if (key.tickSpacing <= 0 || key.tickSpacing > TickMath.MAX_TICK_SPACING) {
+            revert InvalidTickSpacing(key.tickSpacing);
         }
-        if (supported) _hookLocked = true;
-        _supportedPools[key.toId()] = supported;
-        emit PoolSupportUpdated(key.toId(), supported);
+    }
+
+    /// @dev Pool id commits to the whole key, so requiring the canonical hook here is what prevents
+    ///      a hook retrofit: a pool initialized with another hook has a different id, and this id
+    ///      cannot be re-initialized with a different hook.
+    function _requireProtocolCompatibility(PoolKey calldata key) private view {
+        if (hook == address(0)) revert InvalidConfiguration();
+        if (address(key.hooks) != hook) revert UnsupportedHook(address(key.hooks));
+
+        if (_readAddress(positionManager, abi.encodeWithSignature("poolManager()")) != poolManager) {
+            revert IncompatiblePositionManager(positionManager);
+        }
+        if (_readAddress(hook, abi.encodeWithSignature("POOL_MANAGER()")) != poolManager) {
+            revert IncompatiblePoolManager(poolManager);
+        }
+        if (_readAddress(hook, abi.encodeWithSignature("POSITION_MANAGER()")) != positionManager) {
+            revert IncompatiblePositionManager(positionManager);
+        }
+        if (_readAddress(hook, abi.encodeWithSignature("AUTHORIZATION()")) != address(this)) {
+            revert IncompatibleHook(hook);
+        }
+    }
+
+    /// @dev Reads PoolManager storage directly. An uninitialized pool has a zero sqrt price (and
+    ///      an unknown id reads as zero too), so this proves the exact key was initialized here.
+    function _requireInitialized(PoolId poolId) private view {
+        (uint160 sqrtPriceX96,,,) = StateLibrary.getSlot0(IPoolManager(poolManager), poolId);
+        if (sqrtPriceX96 == 0) revert PoolNotInitialized(poolId);
+    }
+
+    function _readAddress(address target, bytes memory callData) private view returns (address value) {
+        (bool ok, bytes memory data) = target.staticcall(callData);
+        if (!ok || data.length != 32) return address(0);
+        value = abi.decode(data, (address));
     }
 
     function setVaultCreationPaused(bool paused) external override onlyAdmin {
@@ -239,6 +339,23 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
     }
 
     // ------------------------------------------------------------------ registry views
+
+    function poolConfig(PoolId poolId) external view override returns (PortfolioTypes.PoolConfig memory) {
+        return _poolConfigs[poolId];
+    }
+
+    function poolCount() external view override returns (uint256) {
+        return _registeredPools.length;
+    }
+
+    function poolIdAt(uint256 index) external view override returns (PoolId) {
+        if (index >= _registeredPools.length) revert IndexOutOfRange(index);
+        return _registeredPools[index];
+    }
+
+    function poolIds() external view override returns (PoolId[] memory) {
+        return _registeredPools;
+    }
 
     function isPortfolio(bytes32 portfolioId) external view override returns (bool) {
         return _vaults[portfolioId] != address(0);

@@ -173,7 +173,7 @@ scoring.
 | Interface | Responsibility |
 | --- | --- |
 | [`IPortfolioFactory`](../backend/contracts/src/interfaces/IPortfolioFactory.sol) | the only portfolio creation path; owner-scoped counts, creation pause |
-| [`IPortfolioRegistry`](../backend/contracts/src/interfaces/IPortfolioRegistry.sol) | factory-only registration, vault lookup, owner-scoped lists, hook/PositionManager/Permit2 addresses, pool support, max positions |
+| [`IPortfolioRegistry`](../backend/contracts/src/interfaces/IPortfolioRegistry.sol) | factory-only registration, vault lookup, owner-scoped lists, hook/PoolManager/PositionManager/Permit2 addresses, supported-pool registry (full-key validation, duplicates, deactivation), max positions |
 | [`IPortfolioMembership`](../backend/contracts/src/interfaces/IPortfolioMembership.sol) | `positionCount`, `positionAt`, `positions`, `membershipHash`, `membershipVersion`; add/remove/update events |
 | [`IPortfolioAllocation`](../backend/contracts/src/interfaces/IPortfolioAllocation.sol) | allocation reads, per-slot weight, owner-only `setAllocation` |
 | [`IPortfolioRiskBudget`](../backend/contracts/src/interfaces/IPortfolioRiskBudget.sol) | risk-budget read and owner-only `setRiskBudget` |
@@ -207,13 +207,41 @@ foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
 configuration, pause/resume, membership and `exitAll` rights because those paths never call the
 factory.
 
-Clones keep the factory at 2,345 B runtime and the implementation at 22,313 B (via-IR), both inside
+Clones keep the factory at 2,563 B runtime and the implementation at 22,728 B (via-IR), both inside
 EIP-170. The implementation constructor locks itself, so the implementation address cannot be used
 as a portfolio.
 
-Pool support is separate: `setPoolSupport(PoolKey, bool)` requires `key.hooks == hook` and locks the
-hook address on the first supported pool. The registry starts with no hook (the hook constructor
-needs the registry address), so `setHook` must be called once before the first pool is supported.
+### Supported pools
+
+The registry is also the supported-pool configuration layer. It starts with no hook (the hook
+constructor needs the registry address), so `setHook` must be called once before the first pool is
+registered. `setHook` requires the address to encode exactly the before-add and before-remove
+callback bits (`ALL_HOOK_MASK & hook == 0xA00`); anything else is a different hook contract.
+
+`registerPool(PoolKey)` is admin-only and validates the complete key, not just the pool id:
+
+| Check | Rule | Error |
+| --- | --- | --- |
+| Token ordering | both currencies non-zero and `currency0 < currency1` | `InvalidPoolKey` |
+| Fee | static and `<= 1_000_000` (`LPFeeLibrary`) | `UnsupportedFee` |
+| Tick spacing | `0 < tickSpacing <= TickMath.MAX_TICK_SPACING` | `InvalidTickSpacing` |
+| Hook | `key.hooks == hook` | `UnsupportedHook` |
+| PositionManager | `positionManager.poolManager() == poolManager` | `IncompatiblePositionManager` |
+| Hook wiring | hook's `POOL_MANAGER`, `POSITION_MANAGER` and `AUTHORIZATION` match this registry | `IncompatiblePoolManager` / `IncompatiblePositionManager` / `IncompatibleHook` |
+| Initialization | `StateLibrary.getSlot0(poolManager, key.toId())` has a non-zero sqrt price | `PoolNotInitialized` |
+| Duplicate | the id is not already registered | `PoolAlreadyRegistered` |
+
+A successful registration stores the full `PoolConfig { key, supported, initialized, registeredAt,
+updatedAt }`, appends the id to `poolIds()`, marks it supported and locks the hook. Registration is
+one-time per id: deactivating and re-registering is rejected. `setPoolSupport(key, bool)` only
+toggles an existing registration (`PoolNotRegistered` otherwise) and is how a pool is deactivated for
+new liquidity; existing positions remain exitable.
+
+A hook can never be retrofitted to an initialized pool. The pool id is
+`keccak256(abi.encode(PoolKey))`, so it commits to the hook address. Describing an existing hookless
+pool with the RebalanceX hook produces a different, uninitialized id, which fails the initialization
+check; the hookless id fails the hook check. The PoolManager would also reject
+`initialize` for an id that already exists, so there is no path that changes a pool's hook.
 
 ### Child-vault membership
 
@@ -259,13 +287,37 @@ Portfolio membership is retained after close for audit (`positionCount` stays, s
 
 ## 6. Pool and token-pair relationships
 
-- A portfolio may contain several pools. Phase 1 proves two pools sharing one currency pair.
-- All pools must be initialized with the V2 hook; the registry enforces `key.hooks == hook`.
+- A portfolio may contain several pools. Each pool is an independent registration, so capital can
+  be spread across fee tiers and tick spacings of one pair (for example 0.05 %/10, 0.30 %/60,
+  1 %/200) in a single `addPositions` batch.
+- **Token-pair invariant:** every position in a portfolio must use the same `(currency0, currency1)`.
+  The pair is derived from the first existing position or child vault; an empty portfolio takes it
+  from the first key in the request. Every later key — in the same batch or a later one — must match
+  exactly, or `addPositions` reverts `TokenPairMismatch(index)`. Keys must be canonically ordered
+  (`currency0 < currency1`, both non-zero) or revert `InvalidPoolKey(index)`.
+- Every pool must be registered, currently supported and use the registered hook; otherwise
+  `addPositions` reverts `PoolNotSupported` or `UnsupportedHook`. The vault re-checks the hook
+  instead of trusting the pool id alone.
 - Same-pair pools (identical `currency0`/`currency1`) may use weight budgets and weight tolerance.
-- Different-pair positions are supported by custody and token-unit budgets, but a cross-pair
-  rebalance needs a swap route and is **not** part of Phase 1. It requires an ADR-0002 and a swap
-  action proof before Stage 2.
+- Different-pair positions are rejected by custody, so cross-pair allocation and generic swap
+  routing are explicitly out of scope for this release. Supporting them later needs an ADR-0002
+  swap-route proof; token-unit budgets alone do not justify mixing pairs.
 - Currency ordering is inherited from the PoolKey; the vault never sorts or guesses.
+
+Limitations of this release:
+
+- **ERC20 pairs only.** A native-ETH currency (`address(0)`) is rejected at registration; the vault
+  has no `msg.value` path.
+- **Static fee tiers only.** Dynamic-fee pools are rejected (`UnsupportedFee`).
+- **No pool initialization.** Pools must already be initialized with the RebalanceX hook; the
+  registry verifies this and never calls `PoolManager.initialize`.
+- **Admin-managed list.** Registration and deactivation are single-admin actions; there is no
+  governance, timelock or per-portfolio allowlist. Support is global: any portfolio may use any
+  enabled pool of its own pair.
+- **Deactivation is forward-only.** It blocks new positions immediately but does not force-exit
+  existing positions; the LP keeps `exitAll`.
+- **No cross-pair allocation or swap routing.** Matching the pair is a hard requirement, not a
+  heuristic; cross-pair plans need ADR-0002 before they can exist.
 
 ## 7. Authorization context (R1)
 
@@ -325,7 +377,8 @@ All are emitted by the vault unless noted. Portfolio id is indexed on every even
 | `PortfolioRegistered` (registry) | portfolioId, owner, vault, mandateId | discovery |
 | `FactoryUpdated` (registry) | factory | wiring audit |
 | `CreationPausedUpdated` (factory) | paused | creation banner |
-| `PoolSupportUpdated` (registry) | poolId, supported | pool picker |
+| `PoolRegistered` (registry) | poolId, currency0, currency1, fee, tickSpacing, hook | supported-pool config |
+| `PoolSupportUpdated` (registry) | poolId, supported | pool picker, deactivation |
 | `ChildVaultAdded` / `ChildVaultRemoved` | childVault, index | child list |
 | `PositionAdded` | slot, positionId, poolId, tokenId, tickLower, tickUpper | position list, PnL |
 | `PositionUpdated` | slot, tokenId, tickLower, tickUpper | range history (Phase 2) |
@@ -379,15 +432,22 @@ positions when it changes.
 | `ChildVaultAlreadyMember` / `ChildVaultNotMember` / `ChildVaultLimitReached` | membership | membership guards |
 | `FactoryAlreadySet` / `FactoryNotSet` | registry | factory wiring |
 | `NotPortfolio` / `DuplicateLeg` / `TooManyLegs` / `ExecutionAlreadyOpen` / `ExecutionNotOpen` | registry | authorization context misuse |
-| `UnsupportedPool` / `UnsupportedHook` | registry | pool not enabled for the V2 hook |
+| `UnsupportedPool` / `UnsupportedHook` | registry/vault | pool not enabled for the V2 hook |
+| `PoolAlreadyRegistered` / `PoolNotRegistered` / `PoolNotInitialized` | registry | supported-pool registration guards |
+| `InvalidPoolKey` / `InvalidTickSpacing` / `UnsupportedFee` | registry | malformed or unsupported key |
+| `InvalidHookPermissions` / `IncompatibleHook` / `IncompatiblePoolManager` / `IncompatiblePositionManager` | registry | hook or protocol wiring mismatch |
+| `TokenPairMismatch(index)` | vault | key does not match the portfolio's token pair |
+| `InvalidPoolKey(index)` | vault | non-canonical or zero-currency key in a mint request |
 
 ## 12. Phase 1 status and next steps
 
-Implemented and tested (45 tests):
+Implemented and tested (67 V2 tests in §16):
 
 - `PortfolioFactory` creation, owner binding, unique ids, owner-scoped lookup, creation pause;
 - `PortfolioAuthorizationRegistry` factory-only registration, multi-pool contexts, uniqueness,
-  replay rejection;
+  replay rejection, and the supported-pool configuration layer (full-key, hook, fee, spacing,
+  PoolManager/PositionManager compatibility, initialization, duplicates and deactivation);
+- single token pair enforced across every batch, with mixed-pair and non-canonical keys rejected;
 - `PortfolioVault` identity, deposits, multi-pool mint, pause/resume, exit, owner-only withdrawal;
 - child-vault membership with registration/active/pair/owner checks, bounds, duplicate and
   cross-owner rejection, swap-and-pop removal;

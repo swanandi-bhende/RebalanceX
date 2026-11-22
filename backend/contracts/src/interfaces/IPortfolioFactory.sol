@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {PoolId} from "v4-core/src/types/PoolId.sol";
+
 /// @notice Portfolio creation surface. The factory is the only address allowed to register a
 ///         portfolio in `PortfolioAuthorizationRegistry`.
 interface IPortfolioFactory {
@@ -41,4 +43,7 @@ interface IPortfolioFactory {
 
     /// @notice Portfolio id at `index` in `owner`'s creation list.
     function portfolioAt(address owner, uint256 index) external view returns (bytes32);
+
+    /// @notice Whether a registered pool is currently enabled for portfolio positions.
+    function isPoolSupported(PoolId poolId) external view returns (bool);
 }

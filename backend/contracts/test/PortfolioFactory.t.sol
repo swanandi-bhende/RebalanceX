@@ -25,7 +25,8 @@ contract PortfolioFactoryTest is Test {
     address otherLp = address(0xB0B);
 
     function setUp() public {
-        registry = new PortfolioAuthorizationRegistry(address(this), address(0x1000), address(0x2000), 4);
+        registry =
+            new PortfolioAuthorizationRegistry(address(this), address(0x3000), address(0x1000), address(0x2000), 4);
         childFactory = new MockChildVaultFactory();
         factory = new PortfolioFactory(address(registry), address(childFactory));
         registry.setFactory(address(factory));
@@ -89,7 +90,7 @@ contract PortfolioFactoryTest is Test {
 
     function test_RegistrationRequiresConfiguredFactory() public {
         PortfolioAuthorizationRegistry bare =
-            new PortfolioAuthorizationRegistry(address(this), address(0x1000), address(0x2000), 4);
+            new PortfolioAuthorizationRegistry(address(this), address(0x3000), address(0x1000), address(0x2000), 4);
         PortfolioFactory bareFactory = new PortfolioFactory(address(bare), address(childFactory));
 
         vm.prank(lp);

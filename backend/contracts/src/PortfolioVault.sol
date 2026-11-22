@@ -431,16 +431,37 @@ contract PortfolioVault is IPortfolioVault {
         emit ExecutionClosed(portfolioId, executionId);
     }
 
+    /// @dev Every position in a portfolio must be the same token pair, in canonical v4 order. The
+    ///      pair comes from the first existing position or child vault, so later batches can never
+    ///      silently mix pairs; an empty portfolio takes the pair from its first requested key.
+    ///      Pools must also still use the registered hook and be supported.
     function _openInitialMint(PortfolioTypes.MintRequest calldata request) private returns (bytes32 executionId) {
         uint256 count = request.keys.length;
+        (address pair0, address pair1) = tokenPair();
+        bool pairKnown = pair0 != address(0);
+        address expectedHook = _registry.hook();
         PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](count);
         for (uint256 i; i < count; ++i) {
-            PoolId poolId = request.keys[i].toId();
+            PoolKey calldata key = request.keys[i];
+            address currency0 = Currency.unwrap(key.currency0);
+            address currency1 = Currency.unwrap(key.currency1);
+            if (currency0 == address(0) || currency1 == address(0) || currency0 >= currency1) {
+                revert InvalidPoolKey(uint8(i));
+            }
+            if (pairKnown) {
+                if (currency0 != pair0 || currency1 != pair1) revert TokenPairMismatch(uint8(i));
+            } else {
+                pair0 = currency0;
+                pair1 = currency1;
+                pairKnown = true;
+            }
+            if (address(key.hooks) != expectedHook) revert UnsupportedHook(address(key.hooks));
+            PoolId poolId = key.toId();
             if (!_registry.isSupportedPool(poolId)) revert PoolNotSupported(PoolId.unwrap(poolId));
             if (request.tickLower[i] >= request.tickUpper[i]) revert InvalidPosition(uint8(i));
             if (request.liquidity[i] == 0) revert InvalidPosition(uint8(i));
-            _approveCurrency(Currency.unwrap(request.keys[i].currency0));
-            _approveCurrency(Currency.unwrap(request.keys[i].currency1));
+            _approveCurrency(currency0);
+            _approveCurrency(currency1);
             legs[i] = PortfolioTypes.Leg({
                 poolId: poolId,
                 tickLower: request.tickLower[i],

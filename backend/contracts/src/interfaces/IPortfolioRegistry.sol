@@ -12,6 +12,9 @@ interface IPortfolioRegistry {
     event PortfolioRegistered(
         bytes32 indexed portfolioId, address indexed owner, address indexed vault, bytes32 mandateId
     );
+    event PoolRegistered(
+        PoolId indexed poolId, address currency0, address currency1, uint24 fee, int24 tickSpacing, address hook
+    );
     event PoolSupportUpdated(PoolId indexed poolId, bool supported);
     event PortfolioVaultImplementationUpdated(address indexed implementation);
     event FactoryUpdated(address indexed factory);
@@ -22,6 +25,17 @@ interface IPortfolioRegistry {
     error PortfolioAlreadyRegistered(bytes32 portfolioId);
     error UnsupportedPool(PoolId poolId);
     error UnsupportedHook(address hook);
+    error PoolAlreadyRegistered(PoolId poolId);
+    error PoolNotRegistered(PoolId poolId);
+    error PoolNotInitialized(PoolId poolId);
+    error InvalidPoolKey();
+    error InvalidTickSpacing(int24 tickSpacing);
+    error UnsupportedFee(uint24 fee);
+    error InvalidHookPermissions(address hook);
+    error IncompatiblePoolManager(address poolManager);
+    error IncompatiblePositionManager(address positionManager);
+    error IncompatibleHook(address hook);
+    error IndexOutOfRange(uint256 index);
     error VaultCreationPaused();
     error FactoryAlreadySet();
     error FactoryNotSet();
@@ -35,11 +49,15 @@ interface IPortfolioRegistry {
     /// @notice Portfolio id for a custody contract; zero when unknown.
     function portfolioOf(address vault) external view returns (bytes32);
 
-    /// @notice Whether a pool uses the RebalanceX hook and may be managed by a portfolio.
+    /// @notice Whether a pool is registered and currently enabled for portfolio positions.
+    /// @dev A registered but deactivated pool returns false; existing positions stay exitable.
     function isSupportedPool(PoolId poolId) external view returns (bool);
 
     /// @notice The hook every supported pool must use.
     function hook() external view returns (address);
+
+    /// @notice PoolManager every supported pool lives in.
+    function poolManager() external view returns (address);
 
     /// @notice Official PositionManager used by every portfolio.
     function positionManager() external view returns (address);
@@ -68,8 +86,28 @@ interface IPortfolioRegistry {
     /// @notice Portfolio id at `index` in `owner`'s list; zero when out of range.
     function portfolioAt(address owner, uint256 index) external view returns (bytes32);
 
-    /// @notice Allow or disallow a pool. Restricted to the registry admin.
+    /// @notice Register an initialized pool built on the canonical PoolManager and hook.
+    /// @dev Validates the complete `PoolKey`, the hook and its permission bits, fee and tick
+    ///      spacing, PositionManager/PoolManager compatibility, and that the PoolManager actually
+    ///      holds this pool id. A hook cannot be retrofitted to an initialized pool: the pool id
+    ///      commits to the hook, so a key with a different hook has a different, uninitialized id.
+    ///      Restricted to the registry admin.
+    function registerPool(PoolKey calldata key) external;
+
+    /// @notice Enable or disable a registered pool. Restricted to the registry admin.
     function setPoolSupport(PoolKey calldata key, bool supported) external;
+
+    /// @notice Full configuration of a registered pool; zero values when unknown.
+    function poolConfig(PoolId poolId) external view returns (PortfolioTypes.PoolConfig memory);
+
+    /// @notice Number of registered pools.
+    function poolCount() external view returns (uint256);
+
+    /// @notice Pool id at `index`; reverts when out of range.
+    function poolIdAt(uint256 index) external view returns (PoolId);
+
+    /// @notice All registered pool ids in registration order.
+    function poolIds() external view returns (PoolId[] memory);
 
     /// @notice Pause new portfolio registration. Restricted to the registry admin.
     function setVaultCreationPaused(bool paused) external;

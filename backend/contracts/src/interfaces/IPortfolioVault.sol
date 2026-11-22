@@ -22,6 +22,9 @@ interface IPortfolioVault is IPortfolioMembership, IPortfolioAllocation, IPortfo
     error PositionManagerNotSet();
     error InvalidCompetition();
     error PoolNotSupported(bytes32 poolId);
+    error InvalidPoolKey(uint8 index);
+    error TokenPairMismatch(uint8 index);
+    error UnsupportedHook(address hook);
 
     /// @notice Deterministic portfolio id: keccak256(owner, mandateId, salt).
     function portfolioId() external view returns (bytes32);

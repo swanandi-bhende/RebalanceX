@@ -37,7 +37,8 @@ contract PortfolioMembershipTest is Test {
 
     function setUp() public {
         // Membership reads only owner/status/poolKey from children; no v4 stack is required.
-        registry = new PortfolioAuthorizationRegistry(address(this), address(0x1000), address(0x2000), 4);
+        registry =
+            new PortfolioAuthorizationRegistry(address(this), address(0x3000), address(0x1000), address(0x2000), 4);
         childFactory = new MockChildVaultFactory();
         factory = new PortfolioFactory(address(registry), address(childFactory));
         registry.setFactory(address(factory));
@@ -115,16 +116,12 @@ contract PortfolioMembershipTest is Test {
 
     function test_UnregisteredChildIsRejected() public {
         MockChildVault child = new MockChildVault(address(this), address(childFactory), pairA);
-        vm.expectRevert(
-            abi.encodeWithSelector(IPortfolioMembership.ChildVaultNotRegistered.selector, address(child))
-        );
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioMembership.ChildVaultNotRegistered.selector, address(child)));
         vault.addChildVault(address(child));
     }
 
     function test_NonVaultAddressIsRejected() public {
-        vm.expectRevert(
-            abi.encodeWithSelector(IPortfolioMembership.ChildVaultNotRegistered.selector, address(0xCAFE))
-        );
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioMembership.ChildVaultNotRegistered.selector, address(0xCAFE)));
         vault.addChildVault(address(0xCAFE));
     }
 
@@ -154,9 +151,7 @@ contract PortfolioMembershipTest is Test {
         MockChildVault child = _child(address(this), pairA);
         vault.addChildVault(address(child));
 
-        vm.expectRevert(
-            abi.encodeWithSelector(IPortfolioMembership.ChildVaultAlreadyMember.selector, address(child))
-        );
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioMembership.ChildVaultAlreadyMember.selector, address(child)));
         vault.addChildVault(address(child));
     }
 

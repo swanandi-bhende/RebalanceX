@@ -51,6 +51,18 @@ library PortfolioTypes {
         uint8 maxPositions;
     }
 
+    /// @notice A pool approved for V2 portfolios.
+    /// @dev The full `PoolKey` is stored because a pool id alone does not prove which hook or fee
+    ///      tier was initialized. `initialized` is set only after the registry confirmed the pool
+    ///      exists in the PoolManager; a supported pool must also be currently enabled.
+    struct PoolConfig {
+        PoolKey key;
+        bool supported;
+        bool initialized;
+        uint64 registeredAt;
+        uint64 updatedAt;
+    }
+
     /// @notice Allocation configuration. `targetWeightBps` has one entry per position and is empty
     ///         until the LP sets it; the sum must be 10,000 when set.
     struct Allocation {
