@@ -87,17 +87,16 @@ library PortfolioTypes {
     }
 
     /// @notice One position inside a keeper plan.
-    /// @dev A leg states the custody contract and mandate it expects to govern the slot, so a plan
-    ///      cannot silently address a position that has left the portfolio. `targetLiquidity` is the
-    ///      capital the plan wants the position to hold (0 means "close this slot"); the declared
-    ///      `amount0`/`amount1` are only a hint and are always checked against the larger of the
-    ///      position's on-chain liquidity and this target.
+    /// @dev A leg names the custody contract it expects to hold the slot, so a plan cannot silently
+    ///      address a position that has left the portfolio. The governing mandate is not repeated
+    ///      per leg: one portfolio has one immutable mandate, already bound by `mandateVersion` and
+    ///      by the vault record. `targetLiquidity` is the capital the plan wants the position to hold
+    ///      (0 means "close this slot"); the declared `amount0`/`amount1` are only a hint and are
+    ///      always checked against the larger of the position's on-chain liquidity and this target.
     struct PositionPlan {
         uint8 slot;
         /// @dev Vault that must currently hold the slot (`positionAt(slot).vault`).
         address vault;
-        /// @dev Mandate that must govern the slot (`positionAt(slot).mandateId`).
-        bytes32 mandateId;
         int24 tickLower;
         int24 tickUpper;
         /// @dev Tick the range was chosen against. The drift budget is measured from here.
@@ -115,7 +114,7 @@ library PortfolioTypes {
     /// @notice A complete portfolio proposal submitted by a keeper for one open round.
     /// @dev The proposal binds to everything it depends on: the portfolio, its mandate/vault/
     ///      membership versions and membership hash, the open round, the keeper, the position set
-    ///      (through the legs, each naming its vault and mandate), the reward and two deadlines.
+    ///      (through the legs, each naming its custody vault), the reward and two deadlines.
     ///      `planHash` is the deterministic commitment to all of it (see `hashPlan`), so a plan
     ///      cannot be edited after it was scored or replayed against another portfolio or round.
     struct PortfolioPlan {
@@ -127,7 +126,8 @@ library PortfolioTypes {
         uint32 membershipVersion;
         /// @dev Portfolio round the plan was scored for; must equal the vault's `activeRoundId`.
         uint256 roundId;
-        /// @dev Keeper that produced and signed the plan.
+        /// @dev Keeper that produced the plan. A binding and display value only: keeper eligibility
+        ///      is the coordinator's concern (its own keeper registry), never a plan permission.
         address keeper;
         bytes32 membershipHash;
         /// @dev Commitment over every other field, in plan order. See `hashPlan`.
@@ -255,7 +255,6 @@ library PortfolioTypes {
                     hash,
                     p.slot,
                     p.vault,
-                    p.mandateId,
                     p.tickLower,
                     p.tickUpper,
                     p.referenceTick,

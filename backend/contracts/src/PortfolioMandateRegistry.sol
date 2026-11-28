@@ -30,7 +30,9 @@ interface IPortfolioMandateVault {
 ///      limit is a token amount or a basis point — there is no oracle, price, or USD valuation.
 ///      The registry never holds tokens and never calls PositionManager. `validatePlan` is the
 ///      enforcement surface: it refuses any plan that exceeds a budget, names a non-permitted pool,
-///      carries a stale version or asks for more than the reward cap.
+///      carries a stale version or round or asks for more than the reward cap. Keeper eligibility
+///      is not checked here: the field is a binding, and the coordinator's keeper registry owns
+///      eligibility.
 ///      Versioning: `version` starts at 1 and increments on every update. `PortfolioPlan` binds to
 ///      `mandateVersion`, `portfolioVersion` (vault config) and `membershipVersion`/`membershipHash`,
 ///      so any budget, pool, membership or vault-config change invalidates outstanding proposals.
@@ -193,9 +195,9 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
     ///      the hard position cap and full coverage of the live position set, slot uniqueness,
     ///      per-leg membership and range/reference sanity, then the per-position, per-pool and
     ///      portfolio token budgets plus the weight band and weight sum.
-    ///      Every leg must name the vault and mandate that currently hold its slot, and the plan must
-    ///      cover every live slot exactly once, so a partial or ambiguous instruction set is
-    ///      rejected instead of being executed as a fragment.
+    ///      Every leg must name the vault that currently holds its slot, and the plan must cover
+    ///      every live slot exactly once, so a partial or ambiguous instruction set is rejected
+    ///      instead of being executed as a fragment.
     ///      `amount0`/`amount1` are the plan's proposed token allocations, in token units. They are
     ///      not trusted: each leg must cover the worst-case split of `max(on-chain liquidity,
     ///      targetLiquidity)` over the planned range (`UNDER_DECLARED_AMOUNT` otherwise), so budgets
@@ -209,16 +211,17 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         returns (bool ok, bytes4 reason)
     {
         PortfolioTypes.PortfolioMandate storage m = _mandates[portfolioId];
-        bytes4 reason = _validateBindings(portfolioId, plan, m);
+        reason = _validateBindings(portfolioId, plan, m);
         if (reason != PortfolioPlanReasons.NONE) return (false, reason);
 
         IPortfolioMandateVault vault = IPortfolioMandateVault(m.vault);
         uint256 live = vault.positionCount();
         uint256 count = plan.positions.length;
-        if (count > MAX_PLAN_POSITIONS) return (false, PortfolioPlanReasons.PLAN_TOO_LARGE);
-        // Full coverage: one leg per live slot. A partial plan cannot express what happens to the
-        // slots it omits, so it is rejected rather than executed with ambiguous intent.
-        if (count == 0 || count > m.maxActivePositions || count != live) {
+        // Full coverage: one leg per live slot, never wider than the 4-slot custody cap or the
+        // mandate's own limit. A partial plan cannot express what happens to the slots it omits, so
+        // it is rejected rather than executed with ambiguous intent; an oversized plan cannot
+        // describe one portfolio at all, so it gets the same code instead of a second one.
+        if (count == 0 || count > MAX_PLAN_POSITIONS || count > m.maxActivePositions || count != live) {
             return (false, PortfolioPlanReasons.POSITION_COUNT);
         }
 
@@ -283,20 +286,23 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
             return PortfolioPlanReasons.STALE_MEMBERSHIP;
         }
         if (plan.roundId != vault.activeRoundId()) return PortfolioPlanReasons.STALE_ROUND;
-        if (plan.keeper == address(0)) return PortfolioPlanReasons.INVALID_KEEPER;
 
         // Integrity before any budget is trusted: the commitment must cover exactly these fields.
         PortfolioTypes.PortfolioPlan memory copy = plan;
         if (PortfolioTypes.hashPlan(copy) != plan.planHash) return PortfolioPlanReasons.PLAN_HASH_MISMATCH;
 
         if (plan.requestedReward > m.maxKeeperReward) return PortfolioPlanReasons.REWARD_ABOVE_CAP;
+        // One code for both deadlines: the proposal deadline must sit inside the proposal window,
+        // and execution must be scheduled after it and inside the execution window. `_validateParams`
+        // guarantees `executionWindowSeconds >= proposalWindowSeconds`, so any acceptable proposal
+        // deadline still admits an execution deadline.
         if (
             plan.proposalDeadline < block.timestamp || plan.proposalDeadline > block.timestamp + m.proposalWindowSeconds
-        ) return PortfolioPlanReasons.PROPOSAL_DEADLINE_INVALID;
+        ) return PortfolioPlanReasons.DEADLINE_INVALID;
         if (
             plan.executionDeadline < plan.proposalDeadline
                 || plan.executionDeadline > block.timestamp + m.executionWindowSeconds
-        ) return PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID;
+        ) return PortfolioPlanReasons.DEADLINE_INVALID;
         return PortfolioPlanReasons.NONE;
     }
 
@@ -310,11 +316,9 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
     ) private view returns (bytes4) {
         PortfolioTypes.Position memory position = vault.positionAt(p.slot);
 
-        // The leg must address the position that actually holds the slot. A plan built against a
-        // different vault or mandate (or a slot that left the portfolio) is not partial: it is invalid.
-        if (p.vault != position.vault || p.mandateId != position.mandateId) {
-            return PortfolioPlanReasons.POSITION_NOT_MEMBER;
-        }
+        // The leg must name the custody contract that actually holds the slot. A plan built against a
+        // different vault (or a slot that left the portfolio) is not partial: it is invalid.
+        if (p.vault != position.vault) return PortfolioPlanReasons.POSITION_NOT_MEMBER;
 
         if (p.tickLower >= p.tickUpper || p.tickLower < TickMath.MIN_TICK || p.tickUpper > TickMath.MAX_TICK) {
             return PortfolioPlanReasons.RANGE_INVALID;
@@ -455,6 +459,10 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
             revert InvalidWindow(p.executionWindowSeconds);
         }
         if (p.cooldownSeconds > MAX_WINDOW) revert InvalidWindow(p.cooldownSeconds);
+        // A shorter execution window than the proposal window can make a valid proposal deadline
+        // unsatisfiable: no execution deadline may precede it and all must fit the execution window.
+        // Rejecting the pair here means a mandate can never be configured with unusable windows.
+        if (p.executionWindowSeconds < p.proposalWindowSeconds) revert InvalidWindow(p.executionWindowSeconds);
 
         uint256 pools = p.permittedPools.length;
         if (pools == 0 || pools > MAX_PERMITTED_POOLS) revert InvalidPoolSet();

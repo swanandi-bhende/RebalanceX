@@ -176,7 +176,6 @@ contract PortfolioAllocationLibTest is Test {
         plans[0] = PortfolioTypes.PositionPlan({
             slot: 0,
             vault: address(0),
-            mandateId: bytes32(0),
             tickLower: TICK_LOWER,
             tickUpper: TICK_UPPER,
             referenceTick: 0,
@@ -192,7 +191,6 @@ contract PortfolioAllocationLibTest is Test {
         plans[1] = PortfolioTypes.PositionPlan({
             slot: 1,
             vault: address(0),
-            mandateId: bytes32(0),
             tickLower: TICK_LOWER,
             tickUpper: TICK_UPPER,
             referenceTick: 0,
@@ -262,7 +260,6 @@ contract PortfolioAllocationLibTest is Test {
         plans[0] = PortfolioTypes.PositionPlan({
             slot: 0,
             vault: address(0),
-            mandateId: bytes32(0),
             tickLower: TICK_LOWER,
             tickUpper: TICK_UPPER,
             referenceTick: 0,

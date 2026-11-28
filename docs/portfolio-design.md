@@ -217,7 +217,6 @@ struct PortfolioPlan {
 struct PositionPlan {
     uint8 slot;
     address vault;               // vault that must currently hold the slot
-    bytes32 mandateId;           // mandate that must govern the slot
     int24 tickLower;
     int24 tickUpper;
     int24 referenceTick;         // tick the range was chosen against
@@ -231,19 +230,23 @@ struct PositionPlan {
 
 **What a proposal binds to.** Every field above is a binding, and each one is checked against live
 state before any budget is trusted: the portfolio id (a plan for one portfolio is rejected by any
-other), the three version fields, the round (must equal `activeRoundId`), the keeper (nonzero, and
-covered by the hash), the membership hash, and — per leg — the custody vault and mandate that
-currently hold that slot. `proposalDeadline` must lie in `now .. now + proposalWindowSeconds` and
-`executionDeadline` in `proposalDeadline .. now + executionWindowSeconds`, so a plan can never be
-scored after it stopped being fresh or executed after its window closed.
+other), the three version fields, the round (must equal `activeRoundId`), the keeper (covered by the
+hash; keeper *eligibility* belongs to the coordinator's keeper registry, not to the plan), the
+membership hash, and — per leg — the custody vault that currently holds that slot. `proposalDeadline`
+must lie in `now .. now + proposalWindowSeconds` and `executionDeadline` in
+`proposalDeadline .. now + executionWindowSeconds`, so a plan can never be scored after it stopped
+being fresh or executed after its window closed. Both deadline failures share `DEADLINE_INVALID`, and
+`_validateParams` requires `executionWindowSeconds >= proposalWindowSeconds`: a shorter execution
+window could otherwise make a valid proposal deadline unsatisfiable.
 
 **Full coverage, no ambiguity.** `positions.length` must equal `vault.positionCount()`, be at most the
 mandate's `maxActivePositions` and at most the hard cap `MAX_PLAN_POSITIONS = 4`. Each slot must be in
-range, appear exactly once, and name the vault/mandate that hold it. A partial plan cannot express
-what happens to the slots it omits, so it is rejected (`POSITION_COUNT`) instead of being executed as
-a fragment; an unknown slot is `SLOT_OUT_OF_RANGE`, a repeated one `DUPLICATE_SLOT`, a slot whose
-vault or mandate no longer matches `POSITION_NOT_MEMBER`, and a plan wider than the hard cap
-`PLAN_TOO_LARGE`.
+range, appear exactly once, and name the vault that holds it. A partial plan cannot express what
+happens to the slots it omits, so it is rejected (`POSITION_COUNT`) instead of being executed as a
+fragment — and the same code covers an oversized plan, since more than four legs cannot describe a
+portfolio either. An unknown slot is `SLOT_OUT_OF_RANGE`, a repeated one `DUPLICATE_SLOT`, and a slot
+whose custody vault no longer matches is `POSITION_NOT_MEMBER`. The mandate is not repeated per leg:
+one portfolio has one immutable mandate, already bound by `mandateVersion`.
 
 **Range and reference.** `tickLower < tickUpper`, both inside `TickMath` bounds (`RANGE_INVALID`).
 `referenceTick` must lie inside the planned range and `maxTickDrift` may not exceed the range width, so
@@ -266,10 +269,10 @@ not part of the hash.
 
 **Check order** (first failing check wins, so a reason code is stable): portfolio id, portfolio
 liveness, mandate and vault liveness, `mandateVersion`, `portfolioVersion`, `membershipVersion` +
-`membershipHash`, `roundId`, `keeper`, `planHash`, reward cap, proposal deadline, execution deadline,
-hard size cap, coverage, slot range/duplicates, then per leg: membership, range, reference/drift,
-liquidity domain, capital bound, per-position cap, weight band, permitted pool; then per-pool sums,
-portfolio sums and the weight sum.
+`membershipHash`, `roundId`, `planHash`, reward cap, proposal and execution deadlines, coverage and
+hard size cap, slot range/duplicates, then per leg: membership, range, reference/drift, liquidity
+domain, capital bound, per-position cap, weight band, permitted pool; then per-pool sums, portfolio
+sums and the weight sum.
 
 `activeRoundId` in `PortfolioView` is the portfolio-level round pointer. It is 0 in Phase 1 and
 nonzero only while a round is open in Phase 2; plans are validated *during* a round, so an open round
@@ -284,6 +287,11 @@ new deposits cannot be pushed past a pool or portfolio budget by a plan scored a
 position. The allocation and risk arithmetic lives in
 [`PortfolioAllocationLib`](../backend/contracts/src/portfolio/PortfolioAllocationLib.sol), documented
 in [portfolio-allocation.md](portfolio-allocation.md); it is not part of `RebalanceCoordinator`.
+
+Scoring is a second pure library, [`PortfolioScoringLib`](../backend/contracts/src/portfolio/PortfolioScoringLib.sol),
+which ranks validated plans on allocation deviation, range width, centre deviation, reward and
+risk-budget utilisation. It is documented in [portfolio-scoring.md](portfolio-scoring.md); Phase 1 only
+validates, so scoring is deliberately not wired into the registry.
 
 ## 4. Interfaces
 
@@ -326,7 +334,7 @@ configuration, pause/resume, membership and `exitAll` rights because those paths
 factory.
 
 Clones keep the factory at 2,563 B runtime and the implementation at 23,983 B (593 B of EIP-170
-headroom, via-IR); the mandate registry adds 16,447 B. The implementation constructor locks itself, so the implementation address cannot be used
+headroom, via-IR); the mandate registry adds 16,339 B. The implementation constructor locks itself, so the implementation address cannot be used
 as a portfolio.
 
 ### Supported pools

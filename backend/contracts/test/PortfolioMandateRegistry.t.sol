@@ -25,6 +25,7 @@ import {RebalanceXHook} from "../src/RebalanceXHook.sol";
 import {IPortfolioMandate} from "../src/interfaces/IPortfolioMandate.sol";
 import {PortfolioPlanReasons} from "../src/portfolio/PortfolioPlanReasons.sol";
 import {PortfolioAllocationLib} from "../src/portfolio/PortfolioAllocationLib.sol";
+import {PortfolioScoringLib} from "../src/portfolio/PortfolioScoringLib.sol";
 import {PortfolioTypes} from "../src/portfolio/PortfolioTypes.sol";
 import {MockChildVaultFactory} from "./mocks/MockChildVaults.sol";
 
@@ -564,35 +565,41 @@ contract PortfolioMandateRegistryTest is Test {
         assertEq(_reason(_resign(plan)), PortfolioPlanReasons.REWARD_ABOVE_CAP);
     }
 
-    function test_ValidatePlanRejectsInvalidExecutionDeadline() public {
+    function test_ValidatePlanRejectsInvalidDeadlines() public {
         _mintTwo();
         mandates.createMandate(portfolioId, _params());
 
+        // Execution outside the execution window, in either direction.
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.executionDeadline = uint64(block.timestamp + 601);
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.DEADLINE_INVALID);
 
         plan = _plan();
         plan.executionDeadline = uint64(block.timestamp - 1);
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.DEADLINE_INVALID);
 
         // Execution may never be scheduled before the proposal window closes.
         plan = _plan();
         plan.executionDeadline = plan.proposalDeadline - 1;
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID);
-    }
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.DEADLINE_INVALID);
 
-    function test_ValidatePlanRejectsInvalidProposalDeadline() public {
-        _mintTwo();
-        mandates.createMandate(portfolioId, _params());
-
-        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        // Proposal outside the proposal window, in either direction.
+        plan = _plan();
         plan.proposalDeadline = uint64(block.timestamp + 301);
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PROPOSAL_DEADLINE_INVALID);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.DEADLINE_INVALID);
 
         plan = _plan();
         plan.proposalDeadline = uint64(block.timestamp - 1);
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PROPOSAL_DEADLINE_INVALID);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.DEADLINE_INVALID);
+    }
+
+    /// @dev A shorter execution window than the proposal window can leave a valid proposal deadline
+    ///      with no acceptable execution deadline, so the pair is rejected when the mandate is set.
+    function test_CreateMandateRejectsExecutionWindowShorterThanProposalWindow() public {
+        PortfolioTypes.MandateParams memory params = _params();
+        params.executionWindowSeconds = params.proposalWindowSeconds - 1;
+        vm.expectRevert(abi.encodeWithSelector(IPortfolioMandate.InvalidWindow.selector, params.executionWindowSeconds));
+        mandates.createMandate(portfolioId, params);
     }
 
     function test_ValidatePlanRejectsWeightOutOfBand() public {
@@ -679,16 +686,6 @@ contract PortfolioMandateRegistryTest is Test {
         assertEq(_reason(_resign(plan)), PortfolioPlanReasons.STALE_ROUND);
     }
 
-    function test_ValidatePlanRejectsZeroKeeper() public {
-        _mintTwo();
-        mandates.createMandate(portfolioId, _params());
-
-        PortfolioTypes.PortfolioPlan memory plan = _plan();
-        plan.keeper = address(0);
-
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.INVALID_KEEPER);
-    }
-
     function test_ValidatePlanRejectsTamperedPlan() public {
         _mintTwo();
         mandates.createMandate(portfolioId, _params());
@@ -769,10 +766,6 @@ contract PortfolioMandateRegistryTest is Test {
         assertTrue(mandates.planHash(plan) != expected, "vault");
 
         plan = _plan();
-        plan.positions[0].mandateId = keccak256("other-mandate");
-        assertTrue(mandates.planHash(plan) != expected, "mandateId");
-
-        plan = _plan();
         plan.positions[0].tickLower = TICK_LOWER - 1;
         assertTrue(mandates.planHash(plan) != expected, "tickLower");
 
@@ -810,16 +803,12 @@ contract PortfolioMandateRegistryTest is Test {
         assertEq(mandates.planHash(plan), expected, "planHash excluded from its preimage");
     }
 
-    function test_ValidatePlanRejectsForeignVaultOrMandate() public {
+    function test_ValidatePlanRejectsForeignVault() public {
         _mintTwo();
         mandates.createMandate(portfolioId, _params());
 
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.positions[0].vault = address(0xDEAD);
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POSITION_NOT_MEMBER);
-
-        plan = _plan();
-        plan.positions[1].mandateId = keccak256("other-mandate");
         assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POSITION_NOT_MEMBER);
     }
 
@@ -828,6 +817,8 @@ contract PortfolioMandateRegistryTest is Test {
         mandates.createMandate(portfolioId, _params());
         assertEq(mandates.MAX_PLAN_POSITIONS(), 4);
 
+        // Five legs cannot describe a portfolio with at most four slots, and cannot cover two live
+        // slots either, so both the width cap and coverage reject it with the same code.
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         PortfolioTypes.PositionPlan memory leg = plan.positions[0];
         PortfolioTypes.PositionPlan[] memory legs = new PortfolioTypes.PositionPlan[](5);
@@ -836,7 +827,7 @@ contract PortfolioMandateRegistryTest is Test {
         }
         plan.positions = legs;
 
-        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PLAN_TOO_LARGE);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POSITION_COUNT);
     }
 
     function test_ValidatePlanRejectsInvalidReferenceTick() public {
@@ -938,6 +929,39 @@ contract PortfolioMandateRegistryTest is Test {
         plan.positions[0].amount1 = uint128(bound1);
 
         assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POOL_BUDGET_EXCEEDED);
+    }
+
+    // ------------------------------------------------------------------ scoring immutability
+
+    /// @dev A breakdown is a pure function of the snapshot it was computed from, so capturing the
+    ///      scoring parameters at submission keeps a stored score stable across mandate updates.
+    ///      Rebuilding the snapshot from the updated mandate does change it, which is exactly why the
+    ///      copy, not a live re-read, is what must be stored.
+    function test_ScoreIsImmutableAcrossMandateUpdates() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+
+        PortfolioScoringLib.Params memory snapshot = _scoringParams();
+        uint16[] memory targets = mandates.mandateOf(portfolioId).targetWeightBps;
+        PortfolioScoringLib.Breakdown memory before = _score(plan, targets, snapshot);
+
+        PortfolioTypes.MandateParams memory updated = _params();
+        updated.maxKeeperReward = 2e18;
+        updated.maxPortfolioAmount0 = 300e18;
+        updated.maxPortfolioAmount1 = 300e18;
+        mandates.updateMandate(portfolioId, updated);
+
+        PortfolioScoringLib.Breakdown memory afterUpdate = _score(plan, targets, snapshot);
+        assertEq(afterUpdate.score, before.score, "score is fixed by its inputs");
+        assertEq(afterUpdate.rewardPenalty, before.rewardPenalty);
+        assertEq(afterUpdate.budgetPenalty, before.budgetPenalty);
+        assertEq(afterUpdate.widthPenalty, before.widthPenalty);
+
+        PortfolioScoringLib.Breakdown memory rescored = _score(plan, targets, _scoringParams());
+        assertLt(rescored.rewardPenalty, before.rewardPenalty, "a doubled reward cap halves the reward penalty");
+        assertLt(rescored.budgetPenalty, before.budgetPenalty, "wider budgets reduce utilisation");
+        assertLt(rescored.score, before.score);
     }
 
     // ------------------------------------------------------------------ portfolio isolation
@@ -1054,7 +1078,6 @@ contract PortfolioMandateRegistryTest is Test {
             plan.positions[i] = PortfolioTypes.PositionPlan({
                 slot: uint8(i),
                 vault: address(vault),
-                mandateId: vault.positionAt(uint8(i)).mandateId,
                 tickLower: TICK_LOWER,
                 tickUpper: TICK_UPPER,
                 referenceTick: 0,
@@ -1081,6 +1104,33 @@ contract PortfolioMandateRegistryTest is Test {
 
     function _deadline() private view returns (uint64) {
         return uint64(block.timestamp + 60);
+    }
+
+    /// @dev Scoring parameters snapshotted from the live mandate, mirroring how a coordinator copies
+    ///      them at submission so a later update cannot rescore a stored proposal.
+    function _scoringParams() private view returns (PortfolioScoringLib.Params memory params) {
+        PortfolioTypes.PortfolioMandate memory m = mandates.mandateOf(portfolioId);
+        params.targetWidthTicks = uint32(uint24(TICK_UPPER - TICK_LOWER));
+        params.maxWidthForPenalty = 2_400;
+        params.maxCenterDeviationTicks = 300;
+        params.maxKeeperReward = m.maxKeeperReward;
+        params.maxPortfolioAmount0 = m.maxPortfolioAmount0;
+        params.maxPortfolioAmount1 = m.maxPortfolioAmount1;
+        params.weights = PortfolioScoringLib.Weights({
+            allocation: 250_000, width: 250_000, center: 200_000, reward: 200_000, budget: 100_000
+        });
+    }
+
+    function _score(
+        PortfolioTypes.PortfolioPlan memory plan,
+        uint16[] memory targets,
+        PortfolioScoringLib.Params memory params
+    ) private pure returns (PortfolioScoringLib.Breakdown memory) {
+        int24[] memory referenceTicks = new int24[](plan.positions.length);
+        return
+            PortfolioScoringLib.score(
+                plan.positions, targets, referenceTicks, 75e18, 75e18, plan.requestedReward, params
+            );
     }
 
     function _singlePoolRequest() private view returns (PortfolioTypes.MintRequest memory request) {

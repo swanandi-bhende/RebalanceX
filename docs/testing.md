@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-28**: **393 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15 and 166 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-28**: **411 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15, 166 V2 Phase 1 tests in §16 and 18 scoring-library tests in §16a; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -596,15 +596,15 @@ forge test --root backend/contracts --match-contract PortfolioMandateRegistryTes
 | `test_ValidatePlanRejectsPoolBudgetExceeded` | per-pool aggregate cap enforced |
 | `test_ValidatePlanRejectsPortfolioBudgetExceeded` | portfolio-wide token cap enforced |
 | `test_ValidatePlanRejectsRewardAboveCap` | keeper reward cap enforced |
-| `test_ValidatePlanRejectsInvalidExecutionDeadline` | execution deadline must lie in `proposalDeadline .. now + executionWindow` |
-| `test_ValidatePlanRejectsInvalidProposalDeadline` | proposal deadline must lie inside the proposal window |
+| `test_ValidatePlanRejectsInvalidDeadlines` | proposal deadline must lie inside its window, execution in `proposalDeadline .. now + executionWindow`, and never before the proposal deadline — all `DEADLINE_INVALID` |
+| `test_CreateMandateRejectsExecutionWindowShorterThanProposalWindow` | the window pair must admit at least one execution deadline, so `executionWindowSeconds >= proposalWindowSeconds` |
 | `test_ValidatePlanRejectsForeignPortfolioId` | a plan bound to one portfolio is rejected by another before membership or budgets |
 | `test_ValidatePlanRejectsStaleRound` | a plan scored for another round → `STALE_ROUND` |
-| `test_ValidatePlanRejectsZeroKeeper` | a plan with no keeper → `INVALID_KEEPER` |
 | `test_ValidatePlanRejectsTamperedPlan` | editing amounts, target liquidity or keeper after scoring, or forging the hash → `PLAN_HASH_MISMATCH` |
-| `test_PlanHashIsDeterministicAndFieldSensitive` | the hash is deterministic, every field (portfolio, versions, round, keeper, reward, deadlines, each leg field) changes it, and `planHash` is excluded from its own preimage |
-| `test_ValidatePlanRejectsForeignVaultOrMandate` | a leg naming another vault or mandate → `POSITION_NOT_MEMBER` |
-| `test_ValidatePlanRejectsOversizedPlan` | more than `MAX_PLAN_POSITIONS = 4` legs → `PLAN_TOO_LARGE` |
+| `test_PlanHashIsDeterministicAndFieldSensitive` | the hash is deterministic, every committed field (portfolio, versions, round, keeper, reward, deadlines, each leg field) changes it, and `planHash` is excluded from its own preimage |
+| `test_ScoreIsImmutableAcrossMandateUpdates` | a breakdown computed from a mandate snapshot keeps its score after `updateMandate`; a snapshot rebuilt from the new mandate scores lower |
+| `test_ValidatePlanRejectsForeignVault` | a leg naming another custody vault → `POSITION_NOT_MEMBER` |
+| `test_ValidatePlanRejectsOversizedPlan` | more than `MAX_PLAN_POSITIONS = 4` legs → `POSITION_COUNT`, the same code that rejects partial coverage |
 | `test_ValidatePlanRejectsInvalidReferenceTick` | reference outside the range, drift wider than the range; the exact width and a boundary reference are accepted |
 | `test_ValidatePlanRejectsUnboundedLiquidity` | target liquidity above `type(uint96).max` → `LIQUIDITY_TOO_LARGE` instead of a price-math revert |
 | `test_ValidatePlanRejectsUnderDeclaredGrowth` | declaring today's capital while targeting 10x liquidity → `UNDER_DECLARED_AMOUNT` |
@@ -657,4 +657,34 @@ forge test --root backend/contracts --match-contract PortfolioAllocationLibTest 
 | `test_ConservationWithinRoundingTolerance` / `test_AbsDiff` | conservation is symmetric and bounded by one wei per position |
 | `test_Token1ValueAtParity` / `test_Token1ValueOverflowReverts` | same-pair valuation at 1:1 and a hard revert instead of a wrap |
 
-These 166 V2 Phase 1 tests raise the suite total to **393** (221 V1 + 6 feasibility + 166 V2 Phase 1).
+These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a, bring the suite total to **411**
+(221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring).
+
+## 16a. Portfolio scoring (18 tests)
+
+`PortfolioScoringLibTest` exercises the pure scoring library through a thin harness, so every assertion
+is exact integer arithmetic with no chain state.
+
+```bash
+forge test --root backend/contracts --match-contract PortfolioScoringLibTest -vv
+```
+
+| Test | Proves |
+| --- | --- |
+| `test_PerfectPlanScoresZero` | a plan matching every preference scores 0 on all five components |
+| `test_AllocationPenaltyIsTotalVariation` | `Σ|diff|/2` gives 1,000 bps → `1e17`, and a disjoint allocation saturates at `1e18` |
+| `test_WidthPenaltyAveragesLegsEqually` | per-leg width deviation is exact and averaged `1/n` across legs |
+| `test_WidthPenaltyClampsAboveTheNormaliser` | a width deviation above the normaliser saturates instead of exceeding the scale |
+| `test_CenterPenaltyUsesIntegerMidpoint` | the V1 midpoint convention, zero at the reference, and clamping at the normaliser |
+| `test_RewardPenaltyBoundaries` | zero, half the cap, above the cap and `type(uint256).max` all stay bounded |
+| `test_BudgetPenaltyUsesTheLargerLeg` | utilisation of each token cap separately; the larger one wins; above-cap clamps |
+| `test_ZeroNormalisersDisableComponents` | zero normalisers switch a component off rather than dividing by zero |
+| `test_EmptyTargetsDisableAllocationComponent` | no configured targets means no allocation preference |
+| `test_ScoreIsBoundedForExtremeInputs` | full tick range, 1-tick normalisers and maximum amounts still score `<= 1e18` |
+| `test_WeightedScoreIsExact` | all five components and the ppm weighted sum equal a hand-computed value |
+| `test_ScoreIsDeterministic` | identical inputs give identical breakdowns, including from a second harness instance |
+| `test_WeightsMustSumToOneMillion` / `test_WeightAboveMaximumIsRejected` | sum and 50 % per-component cap validation |
+| `test_ComponentAboveScaleIsRejected` | `computeScore` refuses a tampered component above `SCORE_SCALE` |
+| `test_BreakdownRecomputesToItsScore` | the exposed breakdown is self-consistent through `computeScore` |
+| `test_InvalidInputsAreRejected` | empty/oversized plans, mismatched target or reference lengths, weights above 10,000 |
+| `test_EqualScoreTieBreaksAreTotalAndOrdered` | equal scores break on reward, then deadline, then keeper, then plan hash, and a lower score always wins |
