@@ -56,6 +56,7 @@ contract PortfolioMandateRegistryTest is Test {
     PoolKey poolB;
 
     address coordinator = address(0xC0DE);
+    address constant KEEPER = address(0xB0B);
 
     function setUp() public {
         manager = new PoolManager(address(this));
@@ -444,7 +445,7 @@ contract PortfolioMandateRegistryTest is Test {
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.positions[0].amount0 = 101e18;
 
-        assertEq(_reason(plan), PortfolioPlanReasons.POSITION_ABOVE_CAP);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POSITION_ABOVE_CAP);
     }
 
     function test_ValidatePlanRejectsPoolBudgetExceeded() public {
@@ -483,7 +484,7 @@ contract PortfolioMandateRegistryTest is Test {
         plan.positions[0].amount1 = uint128(bound1);
         plan.positions[1].amount0 = uint128(bound0);
         plan.positions[1].amount1 = uint128(bound1);
-        assertEq(_reason(plan), PortfolioPlanReasons.NONE);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.NONE);
     }
 
     function test_ValidatePlanRejectsAmountOneWeiBelowBound() public {
@@ -493,7 +494,7 @@ contract PortfolioMandateRegistryTest is Test {
         (uint256 bound0,) = PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.positions[0].amount0 = uint128(bound0 - 1);
-        assertEq(_reason(plan), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
     }
 
     /// @dev A pool cap set exactly to the capital bound is inclusive: the same declared amounts pass
@@ -515,12 +516,12 @@ contract PortfolioMandateRegistryTest is Test {
             plan.positions[i].amount0 = uint128(bound0);
             plan.positions[i].amount1 = uint128(bound1);
         }
-        assertEq(_reason(plan), PortfolioPlanReasons.NONE);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.NONE);
 
         params.poolMaxAmount0[1] = uint128(bound0 - 1);
         mandates.updateMandate(portfolioId, params);
         plan.mandateVersion = mandates.mandateVersionOf(portfolioId);
-        assertEq(_reason(plan), PortfolioPlanReasons.POOL_BUDGET_EXCEEDED);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POOL_BUDGET_EXCEEDED);
     }
 
     /// @dev The plan's declared amounts fit every budget, but the position's real liquidity does
@@ -550,7 +551,7 @@ contract PortfolioMandateRegistryTest is Test {
         plan.positions[0].amount0 = 1;
         plan.positions[0].amount1 = 1;
 
-        assertEq(_reason(plan), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
     }
 
     function test_ValidatePlanRejectsRewardAboveCap() public {
@@ -560,19 +561,38 @@ contract PortfolioMandateRegistryTest is Test {
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.requestedReward = 1e18 + 1;
 
-        assertEq(_reason(plan), PortfolioPlanReasons.REWARD_ABOVE_CAP);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.REWARD_ABOVE_CAP);
     }
 
-    function test_ValidatePlanRejectsInvalidDeadline() public {
+    function test_ValidatePlanRejectsInvalidExecutionDeadline() public {
         _mintTwo();
         mandates.createMandate(portfolioId, _params());
 
         PortfolioTypes.PortfolioPlan memory plan = _plan();
-        plan.deadline = uint64(block.timestamp + 601);
-        assertEq(_reason(plan), PortfolioPlanReasons.DEADLINE_INVALID);
+        plan.executionDeadline = uint64(block.timestamp + 601);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID);
 
-        plan.deadline = uint64(block.timestamp - 1);
-        assertEq(_reason(plan), PortfolioPlanReasons.DEADLINE_INVALID);
+        plan = _plan();
+        plan.executionDeadline = uint64(block.timestamp - 1);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID);
+
+        // Execution may never be scheduled before the proposal window closes.
+        plan = _plan();
+        plan.executionDeadline = plan.proposalDeadline - 1;
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID);
+    }
+
+    function test_ValidatePlanRejectsInvalidProposalDeadline() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.proposalDeadline = uint64(block.timestamp + 301);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PROPOSAL_DEADLINE_INVALID);
+
+        plan = _plan();
+        plan.proposalDeadline = uint64(block.timestamp - 1);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PROPOSAL_DEADLINE_INVALID);
     }
 
     function test_ValidatePlanRejectsWeightOutOfBand() public {
@@ -582,7 +602,7 @@ contract PortfolioMandateRegistryTest is Test {
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.positions[0].targetWeightBps = 3_000;
         plan.positions[1].targetWeightBps = 7_000;
-        assertEq(_reason(plan), PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
     }
 
     function test_ValidatePlanRejectsWeightSum() public {
@@ -598,7 +618,7 @@ contract PortfolioMandateRegistryTest is Test {
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.positions[0].targetWeightBps = 5_000;
         plan.positions[1].targetWeightBps = 4_000;
-        assertEq(_reason(plan), PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
     }
 
     function test_ValidatePlanRejectsBadSlotsAndRanges() public {
@@ -607,15 +627,15 @@ contract PortfolioMandateRegistryTest is Test {
 
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         plan.positions[0].slot = 2;
-        assertEq(_reason(plan), PortfolioPlanReasons.SLOT_OUT_OF_RANGE);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.SLOT_OUT_OF_RANGE);
 
         plan = _plan();
         plan.positions[0].slot = 1;
-        assertEq(_reason(plan), PortfolioPlanReasons.DUPLICATE_SLOT);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.DUPLICATE_SLOT);
 
         plan = _plan();
         plan.positions[0].tickLower = TICK_UPPER;
-        assertEq(_reason(plan), PortfolioPlanReasons.RANGE_INVALID);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.RANGE_INVALID);
     }
 
     function test_ValidatePlanRejectsPausedMandate() public {
@@ -632,6 +652,292 @@ contract PortfolioMandateRegistryTest is Test {
         mandates.closeMandate(portfolioId);
 
         assertEq(_reason(_plan()), PortfolioPlanReasons.PORTFOLIO_INACTIVE);
+    }
+
+    // ------------------------------------------------------------------ proposal bindings
+
+    function test_ValidatePlanRejectsForeignPortfolioId() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.portfolioId = keccak256("another-portfolio");
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PORTFOLIO_ID_MISMATCH);
+    }
+
+    function test_ValidatePlanRejectsStaleRound() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        // No round is open in Phase 1, so 0 is the only current round id; a plan bound to any other
+        // round was scored against a round this portfolio is no longer in.
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        assertEq(plan.roundId, 0);
+        plan.roundId = 3;
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.STALE_ROUND);
+    }
+
+    function test_ValidatePlanRejectsZeroKeeper() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.keeper = address(0);
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.INVALID_KEEPER);
+    }
+
+    function test_ValidatePlanRejectsTamperedPlan() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        // Every edit after scoring changes the commitment, so a plan cannot be altered in flight.
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].amount0 = 91e18;
+        assertEq(_reason(plan), PortfolioPlanReasons.PLAN_HASH_MISMATCH);
+
+        plan = _plan();
+        plan.positions[0].targetLiquidity = LIQUIDITY * 2;
+        assertEq(_reason(plan), PortfolioPlanReasons.PLAN_HASH_MISMATCH);
+
+        plan = _plan();
+        plan.keeper = address(0xCAFE);
+        assertEq(_reason(plan), PortfolioPlanReasons.PLAN_HASH_MISMATCH);
+
+        plan = _plan();
+        plan.planHash = keccak256("forged");
+        assertEq(_reason(plan), PortfolioPlanReasons.PLAN_HASH_MISMATCH);
+    }
+
+    function test_PlanHashIsDeterministicAndFieldSensitive() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory baseline = _plan();
+        bytes32 expected = mandates.planHash(baseline);
+        assertEq(expected, baseline.planHash, "helper plan is self-consistent");
+        assertEq(mandates.planHash(baseline), expected, "hashing is deterministic");
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.portfolioId = keccak256("other");
+        assertTrue(mandates.planHash(plan) != expected, "portfolioId");
+
+        plan = _plan();
+        plan.mandateVersion = 2;
+        assertTrue(mandates.planHash(plan) != expected, "mandateVersion");
+
+        plan = _plan();
+        plan.portfolioVersion = 2;
+        assertTrue(mandates.planHash(plan) != expected, "portfolioVersion");
+
+        plan = _plan();
+        plan.membershipVersion = 3; // the vault is already at 2 after one mint batch
+        assertTrue(mandates.planHash(plan) != expected, "membershipVersion");
+
+        plan = _plan();
+        plan.membershipHash = keccak256("other-membership");
+        assertTrue(mandates.planHash(plan) != expected, "membershipHash");
+
+        plan = _plan();
+        plan.roundId = 1;
+        assertTrue(mandates.planHash(plan) != expected, "roundId");
+
+        plan = _plan();
+        plan.keeper = address(0xCAFE);
+        assertTrue(mandates.planHash(plan) != expected, "keeper");
+
+        plan = _plan();
+        plan.requestedReward = 2e17;
+        assertTrue(mandates.planHash(plan) != expected, "requestedReward");
+
+        plan = _plan();
+        plan.proposalDeadline += 1;
+        assertTrue(mandates.planHash(plan) != expected, "proposalDeadline");
+
+        plan = _plan();
+        plan.executionDeadline += 1;
+        assertTrue(mandates.planHash(plan) != expected, "executionDeadline");
+
+        plan = _plan();
+        plan.positions[0].slot = 1;
+        assertTrue(mandates.planHash(plan) != expected, "slot");
+
+        plan = _plan();
+        plan.positions[0].vault = address(0xDEAD);
+        assertTrue(mandates.planHash(plan) != expected, "vault");
+
+        plan = _plan();
+        plan.positions[0].mandateId = keccak256("other-mandate");
+        assertTrue(mandates.planHash(plan) != expected, "mandateId");
+
+        plan = _plan();
+        plan.positions[0].tickLower = TICK_LOWER - 1;
+        assertTrue(mandates.planHash(plan) != expected, "tickLower");
+
+        plan = _plan();
+        plan.positions[0].tickUpper = TICK_UPPER + 1;
+        assertTrue(mandates.planHash(plan) != expected, "tickUpper");
+
+        plan = _plan();
+        plan.positions[0].referenceTick = 1;
+        assertTrue(mandates.planHash(plan) != expected, "referenceTick");
+
+        plan = _plan();
+        plan.positions[0].maxTickDrift = 1;
+        assertTrue(mandates.planHash(plan) != expected, "maxTickDrift");
+
+        plan = _plan();
+        plan.positions[0].targetWeightBps = 5_999;
+        assertTrue(mandates.planHash(plan) != expected, "targetWeightBps");
+
+        plan = _plan();
+        plan.positions[0].targetLiquidity = LIQUIDITY + 1;
+        assertTrue(mandates.planHash(plan) != expected, "targetLiquidity");
+
+        plan = _plan();
+        plan.positions[0].amount0 = 90e18 + 1;
+        assertTrue(mandates.planHash(plan) != expected, "amount0");
+
+        plan = _plan();
+        plan.positions[0].amount1 = 90e18 + 1;
+        assertTrue(mandates.planHash(plan) != expected, "amount1");
+
+        // The hash field itself is not part of its own preimage.
+        plan = _plan();
+        plan.planHash = bytes32(0);
+        assertEq(mandates.planHash(plan), expected, "planHash excluded from its preimage");
+    }
+
+    function test_ValidatePlanRejectsForeignVaultOrMandate() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].vault = address(0xDEAD);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POSITION_NOT_MEMBER);
+
+        plan = _plan();
+        plan.positions[1].mandateId = keccak256("other-mandate");
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POSITION_NOT_MEMBER);
+    }
+
+    function test_ValidatePlanRejectsOversizedPlan() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+        assertEq(mandates.MAX_PLAN_POSITIONS(), 4);
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        PortfolioTypes.PositionPlan memory leg = plan.positions[0];
+        PortfolioTypes.PositionPlan[] memory legs = new PortfolioTypes.PositionPlan[](5);
+        for (uint256 i; i < 5; ++i) {
+            legs[i] = leg;
+        }
+        plan.positions = legs;
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.PLAN_TOO_LARGE);
+    }
+
+    function test_ValidatePlanRejectsInvalidReferenceTick() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].referenceTick = TICK_UPPER + 1;
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.REFERENCE_TICK_INVALID);
+
+        plan = _plan();
+        plan.positions[0].referenceTick = TICK_LOWER - 1;
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.REFERENCE_TICK_INVALID);
+
+        // The drift budget may not exceed the planned range width.
+        plan = _plan();
+        plan.positions[0].maxTickDrift = uint24(TICK_UPPER - TICK_LOWER + 1);
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.REFERENCE_TICK_INVALID);
+
+        // Exactly the range width is accepted, and a reference on a boundary is inside the range.
+        plan = _plan();
+        plan.positions[0].maxTickDrift = uint24(TICK_UPPER - TICK_LOWER);
+        plan.positions[0].referenceTick = TICK_LOWER;
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.NONE);
+    }
+
+    function test_ValidatePlanRejectsUnboundedLiquidity() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].targetLiquidity = type(uint128).max;
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.LIQUIDITY_TOO_LARGE);
+    }
+
+    // ------------------------------------------------------------------ capital growth
+
+    /// @dev The plan declares exactly the current capital but asks for ten times the liquidity. The
+    ///      declared amounts fit every budget, yet the plan is rejected because the bound is taken at
+    ///      the larger of current and target liquidity. Without the target binding this plan would
+    ///      pass and could grow the position far past the pool and portfolio caps.
+    function test_ValidatePlanRejectsUnderDeclaredGrowth() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        (uint256 currentBound0, uint256 currentBound1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
+        uint128 target = LIQUIDITY * 10;
+        (uint256 targetBound0,) = PortfolioAllocationLib.positionAmountBounds(target, TICK_LOWER, TICK_UPPER);
+        assertGt(targetBound0, currentBound0, "target capital raises the bound");
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        for (uint256 i; i < 2; ++i) {
+            plan.positions[i].targetLiquidity = target;
+            plan.positions[i].amount0 = uint128(currentBound0);
+            plan.positions[i].amount1 = uint128(currentBound1);
+        }
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
+    }
+
+    /// @dev A growth plan that declares the target capital explicitly is accepted: the bound is the
+    ///      target's worst-case split, which fits the default 100/150 token caps.
+    function test_ValidatePlanAcceptsGrowthDeclaredAtTargetBound() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        uint128 target = LIQUIDITY * 10;
+        (uint256 bound0, uint256 bound1) = PortfolioAllocationLib.positionAmountBounds(target, TICK_LOWER, TICK_UPPER);
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        for (uint256 i; i < 2; ++i) {
+            plan.positions[i].targetLiquidity = target;
+            plan.positions[i].amount0 = uint128(bound0);
+            plan.positions[i].amount1 = uint128(bound1);
+        }
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.NONE);
+    }
+
+    /// @dev The same growth plan is rejected once its target capital exceeds the per-pool budget,
+    ///      even though the current position is tiny.
+    function test_ValidatePlanRejectsGrowthPastPoolBudget() public {
+        _mintTwo();
+
+        PortfolioTypes.MandateParams memory params = _params();
+        params.poolMaxAmount0[0] = 3e17;
+        params.poolMaxAmount1[0] = 3e17;
+        mandates.createMandate(portfolioId, params);
+
+        uint128 target = LIQUIDITY * 10;
+        (uint256 bound0, uint256 bound1) = PortfolioAllocationLib.positionAmountBounds(target, TICK_LOWER, TICK_UPPER);
+        assertGt(bound0, 3e17, "growth exceeds the pool budget");
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].targetLiquidity = target;
+        plan.positions[0].amount0 = uint128(bound0);
+        plan.positions[0].amount1 = uint128(bound1);
+
+        assertEq(_reason(_resign(plan)), PortfolioPlanReasons.POOL_BUDGET_EXCEEDED);
     }
 
     // ------------------------------------------------------------------ portfolio isolation
@@ -679,12 +985,12 @@ contract PortfolioMandateRegistryTest is Test {
         vm.prank(address(0xBEEF));
         mandates.createMandate(otherId, _params());
 
-        // A plan stamped with this portfolio's membership is meaningless for the empty portfolio.
-        // The two mandates share version 1, so the membership hash is the differing binding.
+        // A plan is bound to one portfolio id: re-presenting it against another portfolio is
+        // rejected on the identity binding, before any membership or budget comparison.
         PortfolioTypes.PortfolioPlan memory plan = _plan();
         (bool ok, bytes4 reason) = mandates.validatePlan(otherId, plan);
         assertFalse(ok);
-        assertEq(reason, PortfolioPlanReasons.STALE_MEMBERSHIP);
+        assertEq(reason, PortfolioPlanReasons.PORTFOLIO_ID_MISMATCH);
         assertEq(PortfolioVault(otherVault).positionCount(), 0);
     }
 
@@ -730,27 +1036,47 @@ contract PortfolioMandateRegistryTest is Test {
         return _plan(2);
     }
 
-    /// @dev Builds a complete plan for the first `count` slots with weights 60/40 and amounts that
-    ///      fit the default mandate (90 + 60 = 150 token units per currency).
+    /// @dev Builds a complete, self-consistent plan for the first `count` slots with weights 60/40
+    ///      and amounts that fit the default mandate (90 + 60 = 150 token units per currency).
     function _plan(uint256 count) private view returns (PortfolioTypes.PortfolioPlan memory plan) {
+        plan.portfolioId = portfolioId;
         plan.mandateVersion = mandates.mandateVersionOf(portfolioId);
         plan.portfolioVersion = vault.version();
         plan.membershipVersion = vault.membershipVersion();
+        plan.roundId = vault.activeRoundId();
+        plan.keeper = KEEPER;
         plan.membershipHash = vault.membershipHash();
         plan.requestedReward = 1e17;
-        plan.deadline = _deadline();
+        plan.proposalDeadline = _deadline();
+        plan.executionDeadline = uint64(block.timestamp + 300);
         plan.positions = new PortfolioTypes.PositionPlan[](count);
         for (uint256 i; i < count; ++i) {
             plan.positions[i] = PortfolioTypes.PositionPlan({
                 slot: uint8(i),
+                vault: address(vault),
+                mandateId: vault.positionAt(uint8(i)).mandateId,
                 tickLower: TICK_LOWER,
                 tickUpper: TICK_UPPER,
+                referenceTick: 0,
                 maxTickDrift: 0,
                 targetWeightBps: i == 0 ? 6_000 : 4_000,
+                targetLiquidity: LIQUIDITY,
                 amount0: i == 0 ? 90e18 : 60e18,
                 amount1: i == 0 ? 90e18 : 60e18
             });
         }
+        plan.planHash = mandates.planHash(plan);
+    }
+
+    /// @dev Re-stamp the integrity commitment after a test mutates a plan, so the mutation is
+    ///      validated on its own merits instead of tripping the hash check.
+    function _resign(PortfolioTypes.PortfolioPlan memory plan)
+        private
+        view
+        returns (PortfolioTypes.PortfolioPlan memory)
+    {
+        plan.planHash = mandates.planHash(plan);
+        return plan;
     }
 
     function _deadline() private view returns (uint64) {

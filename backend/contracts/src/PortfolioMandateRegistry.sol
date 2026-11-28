@@ -39,6 +39,13 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
     uint256 public constant MAX_PERMITTED_POOLS = 16;
     /// @dev Longest proposal, execution or cooldown window; keeps deadline arithmetic bounded.
     uint32 public constant MAX_WINDOW = 30 days;
+    /// @dev Hard cap on a plan's width, matching the vault's own position cap. A plan wider than
+    ///      this can never describe one portfolio, so it is rejected before any slot work.
+    uint256 public constant MAX_PLAN_POSITIONS = PortfolioAllocationLib.MAX_POSITIONS;
+    /// @dev Upper bound on the liquidity a leg may be checked against. Above this the capital bound
+    ///      is unreachable by any `uint128` amount, and keeping it explicit means `validatePlan`
+    ///      always returns a reason code instead of reverting inside the price math.
+    uint128 public constant MAX_PLAN_LIQUIDITY = type(uint96).max;
     uint16 private constant MAX_BPS = 10_000;
 
     IPortfolioRegistry public immutable registry;
@@ -181,13 +188,19 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
     // ------------------------------------------------------------------ plan validation
 
     /// @notice Validate a complete plan against the mandate and current portfolio state.
-    /// @dev Checks, in order: mandate/vault liveness, all three version bindings, reward cap,
-    ///      deadline window, position count, slot uniqueness and range sanity, then the per-position,
-    ///      per-pool and portfolio token budgets plus the weight band and weight sum.
+    /// @dev Checks, in order: portfolio identity, mandate/vault liveness, the three version
+    ///      bindings, the round binding, the keeper, the plan hash, the reward cap, both deadlines,
+    ///      the hard position cap and full coverage of the live position set, slot uniqueness,
+    ///      per-leg membership and range/reference sanity, then the per-position, per-pool and
+    ///      portfolio token budgets plus the weight band and weight sum.
+    ///      Every leg must name the vault and mandate that currently hold its slot, and the plan must
+    ///      cover every live slot exactly once, so a partial or ambiguous instruction set is
+    ///      rejected instead of being executed as a fragment.
     ///      `amount0`/`amount1` are the plan's proposed token allocations, in token units. They are
-    ///      not trusted: each leg must cover the worst-case split of the position's on-chain
-    ///      liquidity over the planned range (`UNDER_DECLARED_AMOUNT` otherwise), so budgets are
-    ///      enforced against real capital rather than against a cheap declaration.
+    ///      not trusted: each leg must cover the worst-case split of `max(on-chain liquidity,
+    ///      targetLiquidity)` over the planned range (`UNDER_DECLARED_AMOUNT` otherwise), so budgets
+    ///      are enforced against the real capital the plan would control — including capital it
+    ///      would add — rather than against a cheap declaration.
     ///      Weights are basis points and are only enforced when the mandate sets targets.
     function validatePlan(bytes32 portfolioId, PortfolioTypes.PortfolioPlan calldata plan)
         external
@@ -196,25 +209,15 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         returns (bool ok, bytes4 reason)
     {
         PortfolioTypes.PortfolioMandate storage m = _mandates[portfolioId];
-        if (m.status != PortfolioTypes.Status.Active) return (false, PortfolioPlanReasons.PORTFOLIO_INACTIVE);
+        bytes4 reason = _validateBindings(portfolioId, plan, m);
+        if (reason != PortfolioPlanReasons.NONE) return (false, reason);
 
         IPortfolioMandateVault vault = IPortfolioMandateVault(m.vault);
-        if (vault.status() != PortfolioTypes.Status.Active) return (false, PortfolioPlanReasons.PORTFOLIO_INACTIVE);
-        // Plans are submitted while a round is open, so an active round is not a rejection reason.
-        // Mandate, membership and vault-config changes are blocked during a round, so the versions
-        // bound above cannot move underneath the open round.
-        if (plan.mandateVersion != m.version) return (false, PortfolioPlanReasons.STALE_MANDATE);
-        if (plan.portfolioVersion != vault.version()) return (false, PortfolioPlanReasons.STALE_PORTFOLIO);
-        if (plan.membershipVersion != vault.membershipVersion() || plan.membershipHash != vault.membershipHash()) {
-            return (false, PortfolioPlanReasons.STALE_MEMBERSHIP);
-        }
-        if (plan.requestedReward > m.maxKeeperReward) return (false, PortfolioPlanReasons.REWARD_ABOVE_CAP);
-        if (plan.deadline < block.timestamp || plan.deadline > block.timestamp + m.executionWindowSeconds) {
-            return (false, PortfolioPlanReasons.DEADLINE_INVALID);
-        }
-
         uint256 live = vault.positionCount();
         uint256 count = plan.positions.length;
+        if (count > MAX_PLAN_POSITIONS) return (false, PortfolioPlanReasons.PLAN_TOO_LARGE);
+        // Full coverage: one leg per live slot. A partial plan cannot express what happens to the
+        // slots it omits, so it is rejected rather than executed with ambiguous intent.
         if (count == 0 || count > m.maxActivePositions || count != live) {
             return (false, PortfolioPlanReasons.POSITION_COUNT);
         }
@@ -234,41 +237,8 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         c.pool1 = new uint256[](m.poolLimits.length);
 
         for (uint256 i; i < count; ++i) {
-            PortfolioTypes.PositionPlan calldata p = plan.positions[i];
-            if (p.tickLower >= p.tickUpper || p.tickLower < TickMath.MIN_TICK || p.tickUpper > TickMath.MAX_TICK) {
-                return (false, PortfolioPlanReasons.RANGE_INVALID);
-            }
-
-            PortfolioTypes.Position memory position = vault.positionAt(p.slot);
-            // Amounts are bound to real capital: the declared split must cover the worst-case split
-            // of the position's on-chain liquidity over the planned range. Without this, a plan
-            // could declare one wei and still move the whole position past every budget.
-            (uint256 bound0, uint256 bound1) =
-                PortfolioAllocationLib.positionAmountBounds(position.liquidity, p.tickLower, p.tickUpper);
-            if (PortfolioAllocationLib.isUnderDeclared(p.amount0, p.amount1, bound0, bound1)) {
-                return (false, PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
-            }
-            if (p.amount0 > m.maxAmount0PerPosition || p.amount1 > m.maxAmount1PerPosition) {
-                return (false, PortfolioPlanReasons.POSITION_ABOVE_CAP);
-            }
-
-            c.total0 += p.amount0;
-            c.total1 += p.amount1;
-            c.weightSum += p.targetWeightBps;
-
-            if (m.targetWeightBps.length != 0) {
-                if (!PortfolioAllocationLib.withinDeviation(
-                        p.targetWeightBps, m.targetWeightBps[p.slot], m.maxWeightDeviationBps
-                    )) {
-                    return (false, PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
-                }
-            }
-
-            bytes32 poolId = PoolId.unwrap(position.poolId);
-            (bool found, uint256 k) = _poolIndex(m, poolId);
-            if (!found) return (false, PortfolioPlanReasons.POOL_NOT_PERMITTED);
-            c.pool0[k] += p.amount0;
-            c.pool1[k] += p.amount1;
+            reason = _validateLeg(m, vault, plan.positions[i], c);
+            if (reason != PortfolioPlanReasons.NONE) return (false, reason);
         }
 
         for (uint256 k; k < c.pool0.length; ++k) {
@@ -289,9 +259,115 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         return (true, PortfolioPlanReasons.NONE);
     }
 
-    /// @notice Stable hash of a plan, for audit and duplicate detection.
+    /// @dev Everything a plan promises about itself: identity, liveness, versions, round, keeper,
+    ///      integrity hash, reward and both deadlines. Kept separate from the leg loop so the
+    ///      reason ordering stays readable and each check has room to breathe.
+    function _validateBindings(
+        bytes32 portfolioId,
+        PortfolioTypes.PortfolioPlan calldata plan,
+        PortfolioTypes.PortfolioMandate storage m
+    ) private view returns (bytes4) {
+        if (plan.portfolioId != portfolioId) {
+            return PortfolioPlanReasons.PORTFOLIO_ID_MISMATCH;
+        }
+        if (m.status != PortfolioTypes.Status.Active) return PortfolioPlanReasons.PORTFOLIO_INACTIVE;
+
+        IPortfolioMandateVault vault = IPortfolioMandateVault(m.vault);
+        if (vault.status() != PortfolioTypes.Status.Active) return PortfolioPlanReasons.PORTFOLIO_INACTIVE;
+        // Plans are submitted while a round is open, so an active round is not a rejection reason;
+        // the plan simply has to name the round it was scored for. Mandate, membership and
+        // vault-config changes are blocked during a round, so those bindings cannot move underneath it.
+        if (plan.mandateVersion != m.version) return PortfolioPlanReasons.STALE_MANDATE;
+        if (plan.portfolioVersion != vault.version()) return PortfolioPlanReasons.STALE_PORTFOLIO;
+        if (plan.membershipVersion != vault.membershipVersion() || plan.membershipHash != vault.membershipHash()) {
+            return PortfolioPlanReasons.STALE_MEMBERSHIP;
+        }
+        if (plan.roundId != vault.activeRoundId()) return PortfolioPlanReasons.STALE_ROUND;
+        if (plan.keeper == address(0)) return PortfolioPlanReasons.INVALID_KEEPER;
+
+        // Integrity before any budget is trusted: the commitment must cover exactly these fields.
+        PortfolioTypes.PortfolioPlan memory copy = plan;
+        if (PortfolioTypes.hashPlan(copy) != plan.planHash) return PortfolioPlanReasons.PLAN_HASH_MISMATCH;
+
+        if (plan.requestedReward > m.maxKeeperReward) return PortfolioPlanReasons.REWARD_ABOVE_CAP;
+        if (
+            plan.proposalDeadline < block.timestamp || plan.proposalDeadline > block.timestamp + m.proposalWindowSeconds
+        ) return PortfolioPlanReasons.PROPOSAL_DEADLINE_INVALID;
+        if (
+            plan.executionDeadline < plan.proposalDeadline
+                || plan.executionDeadline > block.timestamp + m.executionWindowSeconds
+        ) return PortfolioPlanReasons.EXECUTION_DEADLINE_INVALID;
+        return PortfolioPlanReasons.NONE;
+    }
+
+    /// @dev One leg: membership, range and reference sanity, the capital bound, caps, weight band
+    ///      and the pool's permitted set. Accumulates the pool and portfolio totals in `c`.
+    function _validateLeg(
+        PortfolioTypes.PortfolioMandate storage m,
+        IPortfolioMandateVault vault,
+        PortfolioTypes.PositionPlan calldata p,
+        Check memory c
+    ) private view returns (bytes4) {
+        PortfolioTypes.Position memory position = vault.positionAt(p.slot);
+
+        // The leg must address the position that actually holds the slot. A plan built against a
+        // different vault or mandate (or a slot that left the portfolio) is not partial: it is invalid.
+        if (p.vault != position.vault || p.mandateId != position.mandateId) {
+            return PortfolioPlanReasons.POSITION_NOT_MEMBER;
+        }
+
+        if (p.tickLower >= p.tickUpper || p.tickLower < TickMath.MIN_TICK || p.tickUpper > TickMath.MAX_TICK) {
+            return PortfolioPlanReasons.RANGE_INVALID;
+        }
+        // The reference price must sit inside the range it justifies, and the drift budget may not
+        // exceed the range width: a wider drift would make the reference meaningless.
+        if (
+            p.referenceTick < p.tickLower || p.referenceTick > p.tickUpper
+                || uint256(p.maxTickDrift) > uint256(int256(p.tickUpper) - int256(p.tickLower))
+        ) return PortfolioPlanReasons.REFERENCE_TICK_INVALID;
+
+        // Amounts are bound to real capital: the declared split must cover the worst-case split of
+        // the capital the plan would control — the larger of the position's current on-chain
+        // liquidity and the plan's target liquidity — over the planned range. Without the target, a
+        // plan could grow a position past every budget; without the current value, a declaration
+        // could hide the capital already there.
+        uint128 effective = PortfolioAllocationLib.effectiveLiquidity(position.liquidity, p.targetLiquidity);
+        if (effective > MAX_PLAN_LIQUIDITY) return PortfolioPlanReasons.LIQUIDITY_TOO_LARGE;
+        (uint256 bound0, uint256 bound1) =
+            PortfolioAllocationLib.positionAmountBounds(effective, p.tickLower, p.tickUpper);
+        if (PortfolioAllocationLib.isUnderDeclared(p.amount0, p.amount1, bound0, bound1)) {
+            return PortfolioPlanReasons.UNDER_DECLARED_AMOUNT;
+        }
+        if (p.amount0 > m.maxAmount0PerPosition || p.amount1 > m.maxAmount1PerPosition) {
+            return PortfolioPlanReasons.POSITION_ABOVE_CAP;
+        }
+
+        c.total0 += p.amount0;
+        c.total1 += p.amount1;
+        c.weightSum += p.targetWeightBps;
+
+        if (m.targetWeightBps.length != 0) {
+            if (!PortfolioAllocationLib.withinDeviation(
+                    p.targetWeightBps, m.targetWeightBps[p.slot], m.maxWeightDeviationBps
+                )) {
+                return PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS;
+            }
+        }
+
+        (bool found, uint256 k) = _poolIndex(m, PoolId.unwrap(position.poolId));
+        if (!found) return PortfolioPlanReasons.POOL_NOT_PERMITTED;
+        c.pool0[k] += p.amount0;
+        c.pool1[k] += p.amount1;
+        return PortfolioPlanReasons.NONE;
+    }
+
+    /// @notice Deterministic hash of a plan, for audit, deduplication and integrity checks.
+    /// @dev Covers every field except `planHash` itself; see `PortfolioTypes.hashPlan`. Keepers and
+    ///      the frontend compute the same value before submitting, and `validatePlan` rejects a plan
+    ///      whose stored `planHash` does not match its contents.
     function planHash(PortfolioTypes.PortfolioPlan calldata plan) external pure override returns (bytes32) {
-        return keccak256(abi.encode(plan));
+        PortfolioTypes.PortfolioPlan memory copy = plan;
+        return PortfolioTypes.hashPlan(copy);
     }
 
     // ------------------------------------------------------------------ internals

@@ -15,6 +15,8 @@ interface IPortfolioProposalValidation {
         view
         returns (bool ok, bytes4 reason);
 
-    /// @notice Hash of the plan's position vector, for audit and duplicate detection.
+    /// @notice Deterministic commitment to every plan field except `planHash` itself.
+    /// @dev The same value keepers and the frontend compute before submitting; a plan whose stored
+    ///      `planHash` does not match its contents fails validation with `PLAN_HASH_MISMATCH`.
     function planHash(PortfolioTypes.PortfolioPlan calldata plan) external pure returns (bytes32);
 }

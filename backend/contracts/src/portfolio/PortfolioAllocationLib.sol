@@ -112,10 +112,31 @@ library PortfolioAllocationLib {
         }
     }
 
+    /// @notice Liquidity a leg is checked against: `max(current on-chain liquidity, target)`.
+    /// @dev A plan may grow a position, so current capital alone is not an upper bound on what the
+    ///      plan can allocate. Using the larger of the two closes that gap in both directions:
+    ///      shrinking cannot hide capital, and growth cannot be financed by under-declaring.
+    function effectiveLiquidity(uint128 currentLiquidity, uint128 targetLiquidity) internal pure returns (uint128) {
+        return targetLiquidity > currentLiquidity ? targetLiquidity : currentLiquidity;
+    }
+
+    /// @notice Worst-case token split of the liquidity a plan leg is checked against.
+    /// @dev Same price-free bound as `positionAmountBounds`, taken at
+    ///      `effectiveLiquidity(currentLiquidity, targetLiquidity)`. A target above the current
+    ///      capital therefore raises the bound, so a growth plan is budgeted for the capital it
+    ///      asks for rather than the capital the position happens to hold now.
+    function effectiveAmountBounds(uint128 currentLiquidity, uint128 targetLiquidity, int24 tickLower, int24 tickUpper)
+        internal
+        pure
+        returns (uint256 maxAmount0, uint256 maxAmount1)
+    {
+        return positionAmountBounds(effectiveLiquidity(currentLiquidity, targetLiquidity), tickLower, tickUpper);
+    }
+
     /// @notice Effective per-position amounts for a plan: `max(declared, worst-case capital)`.
-    /// @dev The bound comes from the position's on-chain liquidity, so a plan can only overstate its
-    ///      capital, never hide it. `liquidity` is one current on-chain liquidity value per plan leg,
-    ///      in plan order.
+    /// @dev The bound comes from `max(on-chain liquidity, plan target liquidity)`, so a plan can only
+    ///      overstate its capital, never hide it, and a growth plan is bounded by the capital it
+    ///      asks for. `liquidity` is one current on-chain liquidity value per plan leg, in plan order.
     function effectiveAmounts(PortfolioTypes.PositionPlan[] memory plans, uint128[] memory liquidity)
         internal
         pure
@@ -127,7 +148,7 @@ library PortfolioAllocationLib {
         amount1 = new uint256[](count);
         for (uint256 i; i < count; ++i) {
             (uint256 bound0, uint256 bound1) =
-                positionAmountBounds(liquidity[i], plans[i].tickLower, plans[i].tickUpper);
+                effectiveAmountBounds(liquidity[i], plans[i].targetLiquidity, plans[i].tickLower, plans[i].tickUpper);
             amount0[i] = plans[i].amount0 > bound0 ? plans[i].amount0 : bound0;
             amount1[i] = plans[i].amount1 > bound1 ? plans[i].amount1 : bound1;
         }

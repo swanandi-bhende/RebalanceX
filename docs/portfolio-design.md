@@ -163,12 +163,14 @@ registered. `updateMandate`, `pauseMandate`, `resumeMandate` and `closeMandate` 
 updates are blocked while `activeRoundId != 0`, and `Closed` is terminal. Closing or pausing a
 mandate never touches custody: the LP can still `exitAll` and withdraw.
 
-**Versioning and stale proposals.** A plan binds four values: `mandateVersion`, `portfolioVersion`
-(the vault's configuration version), `membershipVersion` and `membershipHash`. `updateMandate` bumps
-`mandateVersion`; `setAllocation`/`setRiskBudget` and membership changes bump the vault fields. Any
-membership, permitted-pool or risk-budget change therefore invalidates in-flight proposals through
-`STALE_MANDATE`, `STALE_PORTFOLIO` or `STALE_MEMBERSHIP` without a history table: only the live
-value can match.
+**Versioning and stale proposals.** A plan binds `mandateVersion`, `portfolioVersion` (the vault's
+configuration version), `membershipVersion` + `membershipHash`, `roundId` and `keeper`, all inside the
+plan hash. `updateMandate` bumps `mandateVersion`; `setAllocation`/`setRiskBudget` and membership
+changes bump the vault fields. Any membership, permitted-pool or risk-budget change therefore
+invalidates in-flight proposals through `STALE_MANDATE`, `STALE_PORTFOLIO` or `STALE_MEMBERSHIP`, and
+a new round invalidates them through `STALE_ROUND`, without a history table: only the live value can
+match. An edit after scoring is caught by `PLAN_HASH_MISMATCH`, and a plan presented against another
+portfolio by `PORTFOLIO_ID_MISMATCH`.
 
 **Adding, removing and replacing positions.** Adding goes through `PortfolioVault.addPositions`:
 owner-only, idle, at most 4, one pair, enabled pools, and each new position must land in the
@@ -189,40 +191,97 @@ invariant, pool registration/enablement, the 4-position bound and the vault's pe
 budget on direct `allocate`. A direct controller `allocate` is bounded by the vault `RiskBudget`;
 mandate budgets apply to plan-driven allocation, which is the Phase 2 path.
 
-### Execution state
+### Proposal model
+
+V1's proposal is one new range. A V2 portfolio proposal is a **complete plan over the whole managed
+position set**: every live slot appears exactly once, and each leg states the range, the reference
+price, the drift budget, the target weight, the target capital and the token amounts that capital
+needs.
 
 ```solidity
 struct PortfolioPlan {
-    uint32 mandateVersion;
-    uint32 portfolioVersion;
-    uint32 membershipVersion;
-    bytes32 membershipHash;
-    PositionPlan[] positions;
-    uint256 requestedReward;
-    uint64 deadline;
+    bytes32 portfolioId;         // portfolio this plan belongs to
+    uint32 mandateVersion;       // mandate rules it was scored against
+    uint32 portfolioVersion;     // vault configuration version (allocation + risk budget)
+    uint32 membershipVersion;    // position-set version
+    uint256 roundId;             // portfolio round it was scored for
+    address keeper;              // keeper that produced the plan
+    bytes32 membershipHash;      // commitment to the position set (pools, token ids, child vaults)
+    bytes32 planHash;            // commitment to every other field; see below
+    PositionPlan[] positions;    // one leg per live slot, no gaps and no duplicates
+    uint256 requestedReward;     // keeper reward, capped by the mandate
+    uint64 proposalDeadline;     // last moment the proposal may be accepted for scoring
+    uint64 executionDeadline;    // last moment an accepted plan may execute
 }
 
 struct PositionPlan {
     uint8 slot;
+    address vault;               // vault that must currently hold the slot
+    bytes32 mandateId;           // mandate that must govern the slot
     int24 tickLower;
     int24 tickUpper;
-    uint24 maxTickDrift;
+    int24 referenceTick;         // tick the range was chosen against
+    uint24 maxTickDrift;         // permitted drift from the reference, at most the range width
     uint16 targetWeightBps;
-    uint128 amount0; // token0 units the plan would allocate
-    uint128 amount1; // token1 units the plan would allocate
+    uint128 targetLiquidity;     // capital the plan wants in the slot (0 closes it)
+    uint128 amount0;             // declared token0 need; never trusted
+    uint128 amount1;             // declared token1 need; never trusted
 }
 ```
 
+**What a proposal binds to.** Every field above is a binding, and each one is checked against live
+state before any budget is trusted: the portfolio id (a plan for one portfolio is rejected by any
+other), the three version fields, the round (must equal `activeRoundId`), the keeper (nonzero, and
+covered by the hash), the membership hash, and — per leg — the custody vault and mandate that
+currently hold that slot. `proposalDeadline` must lie in `now .. now + proposalWindowSeconds` and
+`executionDeadline` in `proposalDeadline .. now + executionWindowSeconds`, so a plan can never be
+scored after it stopped being fresh or executed after its window closed.
+
+**Full coverage, no ambiguity.** `positions.length` must equal `vault.positionCount()`, be at most the
+mandate's `maxActivePositions` and at most the hard cap `MAX_PLAN_POSITIONS = 4`. Each slot must be in
+range, appear exactly once, and name the vault/mandate that hold it. A partial plan cannot express
+what happens to the slots it omits, so it is rejected (`POSITION_COUNT`) instead of being executed as
+a fragment; an unknown slot is `SLOT_OUT_OF_RANGE`, a repeated one `DUPLICATE_SLOT`, a slot whose
+vault or mandate no longer matches `POSITION_NOT_MEMBER`, and a plan wider than the hard cap
+`PLAN_TOO_LARGE`.
+
+**Range and reference.** `tickLower < tickUpper`, both inside `TickMath` bounds (`RANGE_INVALID`).
+`referenceTick` must lie inside the planned range and `maxTickDrift` may not exceed the range width, so
+the reference cannot sit outside the range it justifies and the drift budget is never wider than the
+position itself (`REFERENCE_TICK_INVALID`).
+
+**Deterministic plan hash.** `planHash` is the commitment `PortfolioTypes.hashPlan` builds from every
+other field: one `keccak256(abi.encode(...))` over the header (`portfolioId`, versions, `roundId`,
+`keeper`, `membershipHash`, reward, both deadlines), then one `keccak256(abi.encode(previous, <leg
+fields>))` per leg in plan order. Because the header commits to the portfolio, round and keeper, a
+plan cannot be replayed against another portfolio or round or presented under another keeper's name;
+because the leg count is folded in, no two different plans share a hash. `validatePlan` recomputes it
+and returns `PLAN_HASH_MISMATCH` on any edit after scoring, including a forged `planHash` field.
+`PortfolioMandateRegistry.planHash(plan)` exposes the same value for keepers and the frontend.
+
+**No free-form strategy text.** The structs contain no strings, notes or strategy metadata. A
+proposal's permissions come only from the numeric fields above, so prose in an API payload or a
+description field can never influence what executes. Offchain descriptions are display data and are
+not part of the hash.
+
+**Check order** (first failing check wins, so a reason code is stable): portfolio id, portfolio
+liveness, mandate and vault liveness, `mandateVersion`, `portfolioVersion`, `membershipVersion` +
+`membershipHash`, `roundId`, `keeper`, `planHash`, reward cap, proposal deadline, execution deadline,
+hard size cap, coverage, slot range/duplicates, then per leg: membership, range, reference/drift,
+liquidity domain, capital bound, per-position cap, weight band, permitted pool; then per-pool sums,
+portfolio sums and the weight sum.
+
 `activeRoundId` in `PortfolioView` is the portfolio-level round pointer. It is 0 in Phase 1 and
-nonzero only while a round is open in Phase 2. `PortfolioMandateRegistry.validatePlan` compares the
-plan's `mandateVersion`, `portfolioVersion`, `membershipVersion` and `membershipHash` with live state
-and rejects stale plans before scoring.
+nonzero only while a round is open in Phase 2; plans are validated *during* a round, so an open round
+is never itself a rejection reason — only a round mismatch is.
 
 `amount0`/`amount1` are not trusted declarations. `validatePlan` computes each leg's worst-case
-capital from the position's on-chain `liquidity` and the plan's own tick range
-(`PortfolioAllocationLib.positionAmountBounds`) and rejects a leg that declares less
-(`UNDER_DECLARED_AMOUNT`), so a cheap declaration cannot slip a large allocation past the
-per-position, per-pool or portfolio budgets. The allocation and risk arithmetic lives in
+capital from `max(position.liquidity, targetLiquidity)` over the planned range
+(`PortfolioAllocationLib.effectiveAmountBounds`) and rejects a leg that declares less
+(`UNDER_DECLARED_AMOUNT`). The current-liquidity side stops a cheap declaration from hiding existing
+capital; the `targetLiquidity` side stops a growth plan from allocating capital it never declared, so
+new deposits cannot be pushed past a pool or portfolio budget by a plan scored against today's small
+position. The allocation and risk arithmetic lives in
 [`PortfolioAllocationLib`](../backend/contracts/src/portfolio/PortfolioAllocationLib.sol), documented
 in [portfolio-allocation.md](portfolio-allocation.md); it is not part of `RebalanceCoordinator`.
 
@@ -266,8 +325,8 @@ foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
 configuration, pause/resume, membership and `exitAll` rights because those paths never call the
 factory.
 
-Clones keep the factory at 2,563 B runtime and the implementation at 24,015 B (via-IR), both inside
-EIP-170; the mandate registry adds 12,806 B. The implementation constructor locks itself, so the implementation address cannot be used
+Clones keep the factory at 2,563 B runtime and the implementation at 23,983 B (593 B of EIP-170
+headroom, via-IR); the mandate registry adds 16,447 B. The implementation constructor locks itself, so the implementation address cannot be used
 as a portfolio.
 
 ### Supported pools
@@ -567,9 +626,11 @@ Implemented and tested (117 V2 tests in §16):
 - allocation-weight and risk-budget configuration with versioning;
 - portfolio mandate registry: owner-only create/update/pause/resume/close, token-unit and
   basis-point budgets (position count, per-position, per-pool and portfolio caps, permitted pools,
-  weight band and sum, reward cap, proposal/execution/cooldown windows), versioned plan validation
-  with stale-mandate, stale-portfolio and stale-membership rejection, declared amounts bound to real
-  position capital (`UNDER_DECLARED_AMOUNT`), and cross-portfolio isolation;
+  weight band and sum, reward cap, proposal/execution/cooldown windows), complete-proposal validation
+  with portfolio/round/keeper/two-deadline bindings, a deterministic plan hash, a hard width cap,
+  full-coverage, membership, range and reference-tick checks, stale-mandate/portfolio/membership/round
+  rejection, declared amounts bound to `max(current capital, target liquidity)`
+  (`UNDER_DECLARED_AMOUNT`), and cross-portfolio isolation;
 - `PortfolioAllocationLib`: price-free capital bounds, current/proposed allocation, per-pool and
   portfolio budget checks, weight rounding and deviation bands, token conservation with a documented
   rounding tolerance, and bounded/overflow-safe inputs, reproducible offchain;

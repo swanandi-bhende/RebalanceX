@@ -27,8 +27,10 @@ and keeps the mandatory custody surface small.
 | --- | --- | --- |
 | `positionAmountBounds(liquidity, tickLower, tickUpper)` | worst-case `(maxAmount0, maxAmount1)` of a position | token units |
 | `positionAmounts(liquidity, tickLower, tickUpper, sqrtPriceX96)` | `(amount0, amount1)` at that pool price | token units |
+| `effectiveLiquidity(current, target)` | `max(current, target)`, the liquidity a plan leg is checked against | liquidity units |
+| `effectiveAmountBounds(current, target, tickLower, tickUpper)` | worst-case `(maxAmount0, maxAmount1)` at the effective liquidity | token units |
 | `currentAllocation(liquidity[], tickLower[], tickUpper[], sqrtPriceX96[])` | `Totals{amount0, amount1}` for the portfolio | token units |
-| `effectiveAmounts(plans[], liquidity[])` | `max(declared, capital bound)` per plan leg | token units |
+| `effectiveAmounts(plans[], liquidity[])` | `max(declared, bound at max(current, targetLiquidity))` per plan leg | token units |
 | `proposedAllocation(plans[], liquidity[])` | `Totals` after the plan | token units |
 | `isUnderDeclared(amount0, amount1, bound0, bound1)` | whether a leg hides capital | bool |
 | `exceedsPoolBudget(total0, total1, cap0, cap1)` | per-pool over-budget | bool |
@@ -108,6 +110,38 @@ range narrowing) are not part of any budget until a leg claims them, and a leg c
 declaring an amount that is itself capped, so idle balances cannot be used to bypass a limit — they
 are simply outside the risk budgets, which is worth stating because the LP owns them regardless.
 
+## 5a. Growth: why the plan also declares target liquidity
+
+A bound built only from the position's *current* `liquidity` protects existing capital but not new
+capital. A plan can legitimately grow a position, and a keeper that controls the smaller of the two
+numbers decides what the budgets see:
+
+- current liquidity `L = 1e18` over `[-600, 600]` bounds each leg at `0.0600` tokens;
+- the same plan asks for `targetLiquidity = 10e18`, whose bound is `0.6006` tokens;
+- declaring `0.0600` would fit a `0.3`-token pool budget while the plan actually allocates `0.6006`.
+
+So every leg carries `targetLiquidity`, and the bound is evaluated at
+`effectiveLiquidity(current, targetLiquidity) = max(current, targetLiquidity)`:
+
+| Current | Target | Checked against | Effect |
+| --- | --- | --- | --- |
+| `1e18` | `0` | `1e18` | a close or shrink cannot hide the capital that is there |
+| `1e18` | `1e18` | `1e18` | unchanged |
+| `1e18` | `10e18` | `10e18` | growth is budgeted for the capital it asks for |
+| `10e18` | `1e18` | `10e18` | an under-stated target cannot release existing capital |
+
+`targetLiquidity = 0` is a meaningful instruction ("close this slot"), which is why the check is not
+a plain upper bound on the target. `validatePlan` rejects a leg whose declared amounts are below the
+bound at the effective liquidity with `UNDER_DECLARED_AMOUNT`; over-declaring stays allowed and only
+tightens the caps. `effectiveAmountBounds` and `effectiveAmounts` are the reproducible helpers: a
+frontend or keeper can compute the same number the chain will use from the position's liquidity, the
+plan's target and the plan's ticks — still with no price input.
+
+The effective liquidity is also domain-checked: `validatePlan` rejects a leg above
+`type(uint96).max` with `LIQUIDITY_TOO_LARGE`, so the worst-case bound stays inside `FullMath`'s
+range and validation always returns a reason code instead of reverting. No realistic position
+reaches that bound, and a `uint128` declaration could not cover it anyway.
+
 ## 6. Budgets
 
 Both checks are inclusive, so a total exactly at the cap passes:
@@ -171,6 +205,7 @@ before submitting it, and for tests to assert the invariant.
 | weights | `0..10,000` bps | invalid configuration / clamped display value |
 | ticks | `TickMath.MIN_TICK..MAX_TICK` | `InvalidInput` (and `TickMath` reverts beyond its domain) |
 | token amounts | `< 2^192` for any supported liquidity and range | `FullMath` reverts instead of wrapping |
+| plan target liquidity | `<= type(uint96).max` | `LIQUIDITY_TOO_LARGE` from `validatePlan` |
 
 `positionAmountBounds(type(uint128).max, -600, 600)` returns finite values and does not overflow.
 `token1Value(type(uint256).max, 0, MAX_SQRT_PRICE)` reverts in `FullMath`, which is the documented

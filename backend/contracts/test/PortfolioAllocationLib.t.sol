@@ -175,10 +175,14 @@ contract PortfolioAllocationLibTest is Test {
         // Slot 0 under-declares: the bound wins so declared capital can never hide exposure.
         plans[0] = PortfolioTypes.PositionPlan({
             slot: 0,
+            vault: address(0),
+            mandateId: bytes32(0),
             tickLower: TICK_LOWER,
             tickUpper: TICK_UPPER,
+            referenceTick: 0,
             maxTickDrift: 0,
             targetWeightBps: 6_000,
+            targetLiquidity: 0,
             amount0: 1,
             amount1: 1
         });
@@ -187,10 +191,14 @@ contract PortfolioAllocationLibTest is Test {
         // Slot 1 over-declares: the declaration wins, keeping the check conservative both ways.
         plans[1] = PortfolioTypes.PositionPlan({
             slot: 1,
+            vault: address(0),
+            mandateId: bytes32(0),
             tickLower: TICK_LOWER,
             tickUpper: TICK_UPPER,
+            referenceTick: 0,
             maxTickDrift: 0,
             targetWeightBps: 4_000,
+            targetLiquidity: LIQUIDITY,
             amount0: type(uint128).max,
             amount1: type(uint128).max
         });
@@ -210,6 +218,70 @@ contract PortfolioAllocationLibTest is Test {
         PortfolioTypes.PositionPlan[] memory plans = new PortfolioTypes.PositionPlan[](1);
         vm.expectRevert(PortfolioAllocationLib.InvalidInput.selector);
         this.effective(plans, new uint128[](0));
+    }
+
+    function test_EffectiveLiquidityUsesTheLargerSide() public pure {
+        assertEq(PortfolioAllocationLib.effectiveLiquidity(0, 0), 0);
+        assertEq(PortfolioAllocationLib.effectiveLiquidity(5, 3), 5, "current capital wins");
+        assertEq(PortfolioAllocationLib.effectiveLiquidity(3, 5), 5, "target capital wins");
+        assertEq(PortfolioAllocationLib.effectiveLiquidity(5, 5), 5);
+        assertEq(PortfolioAllocationLib.effectiveLiquidity(type(uint128).max, type(uint128).max), type(uint128).max);
+    }
+
+    function test_EffectiveAmountBoundsFollowTargetLiquidity() public pure {
+        (uint256 current0, uint256 current1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
+        (uint256 grown0, uint256 grown1) =
+            PortfolioAllocationLib.effectiveAmountBounds(LIQUIDITY, LIQUIDITY * 10, TICK_LOWER, TICK_UPPER);
+        (uint256 target0, uint256 target1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY * 10, TICK_LOWER, TICK_UPPER);
+        assertEq(grown0, target0, "growth is bounded by the target");
+        assertEq(grown1, target1);
+        assertGt(grown0, current0);
+
+        // A target below current capital never lowers the bound.
+        (uint256 shrunk0, uint256 shrunk1) =
+            PortfolioAllocationLib.effectiveAmountBounds(LIQUIDITY, 1, TICK_LOWER, TICK_UPPER);
+        assertEq(shrunk0, current0);
+        assertEq(shrunk1, current1);
+
+        // Zero on both sides is zero, not a revert.
+        (uint256 zero0, uint256 zero1) = PortfolioAllocationLib.effectiveAmountBounds(0, 0, TICK_LOWER, TICK_UPPER);
+        assertEq(zero0, 0);
+        assertEq(zero1, 0);
+    }
+
+    function test_EffectiveAmountsGrowWithTargetLiquidity() public pure {
+        PortfolioTypes.PositionPlan[] memory plans = new PortfolioTypes.PositionPlan[](1);
+        uint128[] memory liquidity = new uint128[](1);
+        liquidity[0] = LIQUIDITY;
+        (uint256 currentBound0, uint256 currentBound1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
+
+        // Declares exactly the current capital but targets ten times the liquidity.
+        plans[0] = PortfolioTypes.PositionPlan({
+            slot: 0,
+            vault: address(0),
+            mandateId: bytes32(0),
+            tickLower: TICK_LOWER,
+            tickUpper: TICK_UPPER,
+            referenceTick: 0,
+            maxTickDrift: 0,
+            targetWeightBps: 10_000,
+            targetLiquidity: LIQUIDITY * 10,
+            amount0: uint128(currentBound0),
+            amount1: uint128(currentBound1)
+        });
+
+        (uint256[] memory amount0, uint256[] memory amount1) = PortfolioAllocationLib.effectiveAmounts(plans, liquidity);
+        (uint256 targetBound0, uint256 targetBound1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY * 10, TICK_LOWER, TICK_UPPER);
+        assertEq(amount0[0], targetBound0, "the growth bound wins over the declaration");
+        assertEq(amount1[0], targetBound1);
+
+        PortfolioAllocationLib.Totals memory totals = PortfolioAllocationLib.proposedAllocation(plans, liquidity);
+        assertEq(totals.amount0, targetBound0);
+        assertEq(totals.amount1, targetBound1);
     }
 
     function test_IsUnderDeclared() public pure {

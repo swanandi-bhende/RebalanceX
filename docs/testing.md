@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-28**: **377 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15 and 150 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-28**: **393 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15 and 166 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -558,7 +558,7 @@ pools of one pair.
 | `test_UnorderedPoolKeyIsRejected` | non-canonical key in a mint request → `InvalidPoolKey(0)` |
 | `test_DeactivatedPoolBlocksNewPositions` | `PoolNotSupported` while disabled, works again after reactivation |
 
-### Portfolio mandate and risk budget (41 tests)
+### Portfolio mandate and risk budget (54 tests)
 
 `PortfolioMandateRegistryTest` runs against the real PoolManager/PositionManager/Permit2 stack, a
 mined hook and two registered pools, so every mandate is validated against live portfolio state.
@@ -596,7 +596,20 @@ forge test --root backend/contracts --match-contract PortfolioMandateRegistryTes
 | `test_ValidatePlanRejectsPoolBudgetExceeded` | per-pool aggregate cap enforced |
 | `test_ValidatePlanRejectsPortfolioBudgetExceeded` | portfolio-wide token cap enforced |
 | `test_ValidatePlanRejectsRewardAboveCap` | keeper reward cap enforced |
-| `test_ValidatePlanRejectsInvalidDeadline` | deadline must lie inside the execution window |
+| `test_ValidatePlanRejectsInvalidExecutionDeadline` | execution deadline must lie in `proposalDeadline .. now + executionWindow` |
+| `test_ValidatePlanRejectsInvalidProposalDeadline` | proposal deadline must lie inside the proposal window |
+| `test_ValidatePlanRejectsForeignPortfolioId` | a plan bound to one portfolio is rejected by another before membership or budgets |
+| `test_ValidatePlanRejectsStaleRound` | a plan scored for another round → `STALE_ROUND` |
+| `test_ValidatePlanRejectsZeroKeeper` | a plan with no keeper → `INVALID_KEEPER` |
+| `test_ValidatePlanRejectsTamperedPlan` | editing amounts, target liquidity or keeper after scoring, or forging the hash → `PLAN_HASH_MISMATCH` |
+| `test_PlanHashIsDeterministicAndFieldSensitive` | the hash is deterministic, every field (portfolio, versions, round, keeper, reward, deadlines, each leg field) changes it, and `planHash` is excluded from its own preimage |
+| `test_ValidatePlanRejectsForeignVaultOrMandate` | a leg naming another vault or mandate → `POSITION_NOT_MEMBER` |
+| `test_ValidatePlanRejectsOversizedPlan` | more than `MAX_PLAN_POSITIONS = 4` legs → `PLAN_TOO_LARGE` |
+| `test_ValidatePlanRejectsInvalidReferenceTick` | reference outside the range, drift wider than the range; the exact width and a boundary reference are accepted |
+| `test_ValidatePlanRejectsUnboundedLiquidity` | target liquidity above `type(uint96).max` → `LIQUIDITY_TOO_LARGE` instead of a price-math revert |
+| `test_ValidatePlanRejectsUnderDeclaredGrowth` | declaring today's capital while targeting 10x liquidity → `UNDER_DECLARED_AMOUNT` |
+| `test_ValidatePlanAcceptsGrowthDeclaredAtTargetBound` | a growth plan declaring the target's worst-case bound passes |
+| `test_ValidatePlanRejectsGrowthPastPoolBudget` | the same growth plan past a 0.3-token pool cap → `POOL_BUDGET_EXCEEDED` |
 | `test_ValidatePlanRejectsWeightOutOfBand` / `test_ValidatePlanRejectsWeightSum` | slot target band and 10,000 sum enforced |
 | `test_ValidatePlanAcceptsAmountsAtTheCapitalBound` | declaring exactly the worst-case capital of each leg is accepted |
 | `test_ValidatePlanRejectsAmountOneWeiBelowBound` | one wei below the capital bound → `UNDER_DECLARED_AMOUNT` |
@@ -607,7 +620,7 @@ forge test --root backend/contracts --match-contract PortfolioMandateRegistryTes
 | `test_PortfolioIsolationBetweenOwners` | mandates are keyed per portfolio; no LP can read-drive or mutate another's |
 | `test_PortfolioIsolationBetweenPlans` | a plan stamped for one portfolio is stale for another |
 
-### Portfolio allocation and risk math (29 tests)
+### Portfolio allocation and risk math (32 tests)
 
 `PortfolioAllocationLibTest` exercises the pure library directly with no chain state, so every branch
 is a boundary, rounding or domain test.
@@ -629,6 +642,9 @@ forge test --root backend/contracts --match-contract PortfolioAllocationLibTest 
 | `test_CurrentAllocationRejectsLengthMismatch` | mismatched array lengths are rejected instead of reading garbage |
 | `test_EffectiveAmountsUseWorstCaseCapital` | under-declared legs take the bound; over-declared legs stay declared |
 | `test_EffectiveAmountsRejectEmptyAndMismatched` | a plan with no liquidity vector is rejected |
+| `test_EffectiveLiquidityUsesTheLargerSide` | `max(current, target)` including both zero and both at `type(uint128).max` |
+| `test_EffectiveAmountBoundsFollowTargetLiquidity` | growth raises the bound to the target's, a smaller target never lowers it, zero/zero is zero |
+| `test_EffectiveAmountsGrowWithTargetLiquidity` | a leg declaring today's capital but targeting 10x is bounded by the target, so the declared amounts cannot hide the growth |
 | `test_IsUnderDeclared` | each leg is compared independently, equality is not under-declared |
 | `test_PoolBudgetBoundaryIsInclusive` / `test_PortfolioBudgetBoundaryIsInclusive` | `cap` passes, `cap + 1` fails, zero caps reject any amount |
 | `test_PositionLimitBoundary` | `0` and above-max counts are rejected, `1..max` accepted |
@@ -641,4 +657,4 @@ forge test --root backend/contracts --match-contract PortfolioAllocationLibTest 
 | `test_ConservationWithinRoundingTolerance` / `test_AbsDiff` | conservation is symmetric and bounded by one wei per position |
 | `test_Token1ValueAtParity` / `test_Token1ValueOverflowReverts` | same-pair valuation at 1:1 and a hard revert instead of a wrap |
 
-These 150 V2 Phase 1 tests raise the suite total to **377** (221 V1 + 6 feasibility + 150 V2 Phase 1).
+These 166 V2 Phase 1 tests raise the suite total to **393** (221 V1 + 6 feasibility + 166 V2 Phase 1).
