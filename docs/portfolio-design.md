@@ -1,8 +1,9 @@
 # V2 portfolio data model and interfaces
 
-Status: **Phase 1 implemented** (factory creation, custody, child-vault membership, configuration,
-authorization context). Phase 2 (portfolio rounds, proposal scoring, keeper execution) is specified
-here but **not implemented**; `PortfolioVault.executePlan` reverts `NotImplemented`.
+Status: **Phases 1 and 2 implemented** (factory creation, custody, child-vault membership,
+configuration, authorization context; portfolio rounds, proposal scoring and keeper execution).
+`PortfolioVault.executePlan` delegatecalls `PortfolioExecutionModule`, which performs the whole
+multi-pool batch against the vault's slot-0 storage.
 
 Related: [ADR-0001](adr-0001-portfolio-architecture.md) (decision and feasibility gas),
 [V2 implementation plan](v2-implementation-plan.md), [smart contracts](smart-contracts.md).
@@ -339,9 +340,12 @@ foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
 configuration, pause/resume, membership and `exitAll` rights because those paths never call the
 factory.
 
-Clones keep the factory at 2,563 B runtime and the implementation at 24,385 B (191 B of EIP-170
-headroom, via-IR); the mandate registry adds 17,781 B and the portfolio coordinator 20,580 B. The implementation constructor locks itself, so the implementation address cannot be used
-as a portfolio.
+Clones keep the factory at 2,563 B runtime and the implementation at 24,475 B (101 B of EIP-170
+headroom, via-IR); the mandate registry adds 17,781 B and the portfolio coordinator 20,583 B. Plan
+execution is a delegatecall module (`PortfolioExecutionModule`, 8,746 B) sharing the vault's slot-0
+layout with batch construction in the linked `PortfolioExecutionLib` (8,192 B), which is what keeps
+the 24 KB implementation within the limit. The implementation constructor locks itself, so the
+implementation address cannot be used as a portfolio.
 
 ### Supported pools
 
@@ -603,7 +607,7 @@ positions when it changes.
 | `InvalidAllocation` | allocation | weights do not sum to 10,000 or tolerance > 10,000 |
 | `AllocationLengthMismatch` | allocation | weights not one per position |
 | `InvalidRiskBudget` | risk | zero/over-cap budget |
-| `NotImplemented` | execution | Phase 2 entry point |
+| `PoolNotEnabled(poolId)` | execution module | a slot's pool is no longer enabled |
 | `CreationPaused` / `InvalidMandate` / `RegistryNotReady` | factory | creation guards |
 | `ChildVaultNotRegistered` / `ChildVaultNotActive` / `ChildVaultNotOwned` / `ChildVaultPairMismatch` | membership | child validation |
 | `ChildVaultAlreadyMember` / `ChildVaultNotMember` / `ChildVaultLimitReached` | membership | membership guards |

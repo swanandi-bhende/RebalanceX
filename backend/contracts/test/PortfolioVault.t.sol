@@ -521,7 +521,7 @@ contract PortfolioVaultTest is Test {
         assertEq(vault.version(), 3);
     }
 
-    function test_ExecutePlanIsNotImplementedInPhase1() public {
+    function test_ExecutePlanIsCoordinatorOnly() public {
         PortfolioTypes.PortfolioPlan memory plan;
         vm.expectRevert(IPortfolioExecution.Unauthorized.selector);
         vault.executePlan(plan, _deadline());

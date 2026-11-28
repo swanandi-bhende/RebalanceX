@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-28**: **440 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15, 166 V2 Phase 1 tests in §16, 18 scoring-library tests in §16a and 29 portfolio-coordinator tests in §16b; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-28**: **445 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15, 166 V2 Phase 1 tests in §16, 18 scoring-library tests in §16a and 34 portfolio-coordinator tests in §16b; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -428,8 +428,8 @@ These raise the suite total to **227** (221 V1 + 6 feasibility).
 
 ## 16. V2 Phase 1: portfolio authorization and custody
 
-Status: Phase 1 only. Portfolio rounds, plan validation and keeper execution are Phase 2 and are not
-implemented; `PortfolioVault.executePlan` reverts `NotImplemented`. Design and data model:
+Status: Phase 1 evidence below; Phase 2 (portfolio rounds, plan validation and keeper execution) is
+covered in §16b. Design and data model:
 [portfolio-design.md](portfolio-design.md).
 
 ```bash
@@ -464,7 +464,7 @@ Phase 1 custody:
 | `test_AllocationAndBudgetUpdateVersionWhenIdle` | configuration updates bump `version` |
 | `test_AllocationRequiresMatchingPositionCount` | weights must match membership |
 | `test_RiskBudgetCannotExceedMeasuredLimit` | budget cannot exceed the registry cap |
-| `test_ExecutePlanIsNotImplementedInPhase1` | Phase 2 entry point is gated |
+| `test_ExecutePlanIsCoordinatorOnly` | only the bound coordinator can reach the execution entry point |
 | `test_ExitIsNotReplayable` | exit requires `Active`/`Paused`, replay rejected |
 | `test_PortfolioIdentity` | id, owner, mandate, status, registry wiring |
 
@@ -657,8 +657,8 @@ forge test --root backend/contracts --match-contract PortfolioAllocationLibTest 
 | `test_ConservationWithinRoundingTolerance` / `test_AbsDiff` | conservation is symmetric and bounded by one wei per position |
 | `test_Token1ValueAtParity` / `test_Token1ValueOverflowReverts` | same-pair valuation at 1:1 and a hard revert instead of a wrap |
 
-These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a and the 29 coordinator tests in §16b,
-bring the suite total to **440** (221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring + 29
+These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a and the 34 coordinator tests in §16b,
+bring the suite total to **445** (221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring + 34
 portfolio coordinator).
 
 ## 16a. Portfolio scoring (18 tests)
@@ -690,7 +690,7 @@ forge test --root backend/contracts --match-contract PortfolioScoringLibTest -vv
 | `test_InvalidInputsAreRejected` | empty/oversized plans, mismatched target or reference lengths, weights above 10,000 |
 | `test_EqualScoreTieBreaksAreTotalAndOrdered` | equal scores break on reward, then deadline, then keeper, then plan hash, and a lower score always wins |
 
-## 16b. Portfolio coordinator (29 tests)
+## 16b. Portfolio coordinator (34 tests)
 
 `PortfolioCoordinatorTest` runs the full V2 stack on a local v4 deployment: PoolManager, per-pool
 PositionManager, mined hook, authorization registry, portfolio factory/vault, portfolio mandate
@@ -725,7 +725,12 @@ forge test --root backend/contracts --match-contract PortfolioCoordinatorTest -v
 | `test_ExecuteRechecksCampaignTickDrift` | a plan valid at submission is refused when the live tick is outside its drift budget |
 | `test_ExecuteRechecksPoolEnablement` | a pool disabled after selection blocks execution |
 | `test_ExecuteRechecksKeeperEligibility` | a keeper who unstakes after selection cannot execute |
-| `test_ExecuteFailureRecordsFailedStateAndPaysNothing` | the vault revert is recorded as `Failed`, the lock is released, nothing is paid, and the round is terminal |
+| `test_ExecuteSucceedsAcrossTwoPools` | the real module runs: both pools decrease, both new positions mint at the plan's range, old ids burn, token ids/epochs/`membershipVersion`/`membershipHash` all move, the authorization context closes, the reward is paid once and the round is terminal |
+| `test_ExecuteFinalLegFailureRevertsWholeBatch` | a revert in the last minting leg (ticks misaligned to pool B) rolls the whole batch back: no token id, liquidity, tick, epoch, version or digest moves, the context stays closed, the round is `Failed` and nothing is paid |
+| `test_ExecuteSuccessWithStubbedVaultPaysKeeper` | with the vault call stubbed, the coordinator's success branch is isolated: `Executed`, one payout, reward accounting, lock released, custody untouched |
+| `test_SubmitRejectsSeventeenthProposal` | a round stores at most `MAX_PROPOSALS_PER_ROUND` (16) proposals and the next one reverts `TooManyProposals(roundId)` |
+| `test_SubmitRejectsPlanFromAnotherRound` | a plan naming a previous round is rejected with `STALE_ROUND` and stored as `Rejected` |
+| `test_FinalizeTieBreakPrefersEarlierProposalDeadline` | equal score and reward resolve on the earlier proposal deadline, ahead of the keeper-address tie-break |
 | `test_ExpireAfterExecutionDeadline` | permissionless expiry records the keeper's missed commitment and blocks execution |
 | `test_ExpireBeforeDeadlineReverts` | expiry is only after the execution deadline |
 | `test_CancelByOwnerAndAdmin` | owner/admin cancellation, stranger rejection, double cancel rejection, selected proposal cancelled too |

@@ -31,7 +31,9 @@ contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthor
     using PoolIdLibrary for PoolKey;
 
     /// @dev Gas-bounded: four positions per plan (see docs/adr-0001-portfolio-architecture.md §10).
-    uint8 public constant MAX_LEGS = 4;
+    ///      A plan execution declares one decreasing leg per funded slot and one mint leg per target
+    ///      slot, so four positions changing range need eight legs.
+    uint8 public constant MAX_LEGS = 8;
 
     struct Execution {
         bytes32 executionId;

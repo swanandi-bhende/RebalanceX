@@ -11,7 +11,7 @@ Contracts, indexer, read API, three keeper agents and the Next.js frontend share
 deployment manifest; a complete round — open → three competing proposals → deterministic selection →
 position migration through `PositionManager` → hook authorization → reward payout → reputation
 update — has been executed and recorded here with transaction hashes. Re-verified **2026-11-28**:
-**440 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 29 portfolio-coordinator), the ABI drift check is clean
+**445 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 34 portfolio-coordinator), the ABI drift check is clean
 (102 used, 0 missing), `tsc` passes and `next build` exits 0. Not audited, testnet-only.
 
 ## Problem statement

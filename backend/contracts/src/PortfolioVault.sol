@@ -10,6 +10,8 @@ import {IPortfolioRegistry} from "./interfaces/IPortfolioRegistry.sol";
 import {IPositionVault, IPositionVaultFactory} from "./interfaces/IPositionVault.sol";
 import {PortfolioAuthorizationRegistry} from "./PortfolioAuthorizationRegistry.sol";
 import {PortfolioTypes} from "./portfolio/PortfolioTypes.sol";
+import {PortfolioVaultStorage} from "./portfolio/PortfolioVaultStorage.sol";
+import {PortfolioExecutionModule} from "./PortfolioExecutionModule.sol";
 import {LiquidityAction, LiquidityOperation} from "./interfaces/IRebalanceXAuthorization.sol";
 
 /// @dev Minimal PositionManager surface used by custody.
@@ -52,6 +54,12 @@ contract PortfolioVault is IPortfolioVault {
     uint64 public constant MAX_DEADLINE_WINDOW = 30 minutes;
     uint16 private constant MAX_WEIGHT_BPS = 10_000;
 
+    /// @dev Shared storage root (slot 0); see PortfolioVaultStorage.
+    PortfolioVaultStorage private _s;
+
+    /// @dev Delegatecall target holding the plan-execution path.
+    address public immutable executionModule;
+
     address public override owner;
     bytes32 public override portfolioId;
     bytes32 public override mandateId;
@@ -60,50 +68,35 @@ contract PortfolioVault is IPortfolioVault {
     address public positionManager;
     address public permit2;
 
-    IPortfolioRegistry private _registry;
-    bool private _initialized;
-    bool private _entered;
-
-    PortfolioTypes.Status private _status;
-    uint32 private _version;
-    uint64 private _createdAt;
-    uint32 private _membershipVersion;
-    bytes32 private _membershipHash;
-    uint256 private _activeRoundId;
-    address private _coordinator;
-
-    PortfolioTypes.Position[] private _positions;
-    address[] private _childVaults;
-    mapping(address => bool) private _isChildVault;
-    PortfolioTypes.Allocation private _allocation;
-    PortfolioTypes.RiskBudget private _riskBudget;
-
     modifier onlyOwner() {
         if (msg.sender != owner) revert Unauthorized();
         _;
     }
 
     modifier onlyCoordinator() {
-        if (_coordinator == address(0) || msg.sender != _coordinator) revert Unauthorized();
+        if (_s.coordinator == address(0) || msg.sender != _s.coordinator) revert Unauthorized();
         _;
     }
 
     modifier idle() {
-        if (_activeRoundId != 0) revert MembershipLocked();
-        if (_status != PortfolioTypes.Status.Active && _status != PortfolioTypes.Status.Paused) revert InvalidStatus();
+        if (_s.activeRoundId != 0) revert MembershipLocked();
+        if (_s.status != PortfolioTypes.Status.Active && _s.status != PortfolioTypes.Status.Paused) {
+            revert InvalidStatus();
+        }
         _;
     }
 
     modifier nonReentrant() {
-        if (_entered) revert Reentrancy();
-        _entered = true;
+        if (_s.entered) revert Reentrancy();
+        _s.entered = true;
         _;
-        _entered = false;
+        _s.entered = false;
     }
 
     /// @dev The deployed implementation is locked: a clone runs `initialize` instead.
     constructor() {
-        _initialized = true;
+        executionModule = address(new PortfolioExecutionModule());
+        _s.initialized = true;
     }
 
     /// @notice Initialize a factory clone exactly once.
@@ -115,28 +108,28 @@ contract PortfolioVault is IPortfolioVault {
         bytes32 portfolioId_,
         address childVaultFactory_
     ) external {
-        if (_initialized) revert Unauthorized();
+        if (_s.initialized) revert Unauthorized();
         if (owner_ == address(0) || registry_ == address(0) || childVaultFactory_ == address(0)) revert Unauthorized();
         if (mandateId_ == bytes32(0) || portfolioId_ == bytes32(0)) revert InvalidStatus();
         if (msg.sender != IPortfolioRegistry(registry_).factory()) revert Unauthorized();
-        _initialized = true;
+        _s.initialized = true;
 
         owner = owner_;
         portfolioId = portfolioId_;
         mandateId = mandateId_;
         authorizationRegistry = registry_;
         childVaultFactory = childVaultFactory_;
-        _registry = IPortfolioRegistry(registry_);
-        positionManager = _registry.positionManager();
-        permit2 = _registry.permit2();
+        _s.registry = IPortfolioRegistry(registry_);
+        positionManager = _s.registry.positionManager();
+        permit2 = _s.registry.permit2();
         if (positionManager == address(0) || permit2 == address(0)) revert PositionManagerNotSet();
 
-        _status = PortfolioTypes.Status.Active;
-        _version = 1;
-        _createdAt = uint64(block.timestamp);
-        _membershipVersion = 1;
+        _s.status = PortfolioTypes.Status.Active;
+        _s.version = 1;
+        _s.createdAt = uint64(block.timestamp);
+        _s.membershipVersion = 1;
 
-        _riskBudget = PortfolioTypes.RiskBudget({
+        _s.riskBudget = PortfolioTypes.RiskBudget({
             maxAmount0PerPosition: type(uint128).max,
             maxAmount1PerPosition: type(uint128).max,
             maxPortfolioAmount0: type(uint256).max,
@@ -152,89 +145,89 @@ contract PortfolioVault is IPortfolioVault {
     // ------------------------------------------------------------------ identity views
 
     function status() external view override returns (PortfolioTypes.Status) {
-        return _status;
+        return _s.status;
     }
 
     function version() external view override returns (uint32) {
-        return _version;
+        return _s.version;
     }
 
     function createdAt() external view override returns (uint64) {
-        return _createdAt;
+        return _s.createdAt;
     }
 
     function activeRoundId() external view override returns (uint256) {
-        return _activeRoundId;
+        return _s.activeRoundId;
     }
 
     /// @notice Address allowed to start and execute portfolio rounds; zero until the LP sets it.
     function coordinator() external view override returns (address) {
-        return _coordinator;
+        return _s.coordinator;
     }
 
     // ------------------------------------------------------------------ membership views
 
     function positionCount() external view override returns (uint8) {
-        return uint8(_positions.length);
+        return uint8(_s.positions.length);
     }
 
     function positionAt(uint8 slot) external view override returns (PortfolioTypes.Position memory) {
-        if (slot >= _positions.length) revert InvalidPosition(slot);
-        return _positions[slot];
+        if (slot >= _s.positions.length) revert InvalidPosition(slot);
+        return _s.positions[slot];
     }
 
     function positions() external view override returns (PortfolioTypes.Position[] memory) {
-        return _positions;
+        return _s.positions;
     }
 
     function membershipHash() external view override returns (bytes32) {
-        return _membershipHash;
+        return _s.membershipHash;
     }
 
     function membershipVersion() external view override returns (uint32) {
-        return _membershipVersion;
+        return _s.membershipVersion;
     }
 
     function computeMembershipHash() public view override returns (bytes32) {
-        uint256 count = _positions.length;
+        uint256 count = _s.positions.length;
         bytes32[] memory poolIds = new bytes32[](count);
         uint256[] memory tokenIds = new uint256[](count);
         for (uint256 i; i < count; ++i) {
-            poolIds[i] = PoolId.unwrap(_positions[i].poolId);
-            tokenIds[i] = _positions[i].tokenId;
+            poolIds[i] = PoolId.unwrap(_s.positions[i].poolId);
+            tokenIds[i] = _s.positions[i].tokenId;
         }
-        return keccak256(abi.encode(poolIds, tokenIds, _childVaults));
+        return keccak256(abi.encode(poolIds, tokenIds, _s.childVaults));
     }
 
     // ------------------------------------------------------------------ child-vault membership
 
     function childVaultCount() external view override returns (uint8) {
-        return uint8(_childVaults.length);
+        return uint8(_s.childVaults.length);
     }
 
     function childVaultAt(uint8 index) external view override returns (address) {
-        if (index >= _childVaults.length) revert InvalidPosition(index);
-        return _childVaults[index];
+        if (index >= _s.childVaults.length) revert InvalidPosition(index);
+        return _s.childVaults[index];
     }
 
     function childVaults() external view override returns (address[] memory) {
-        return _childVaults;
+        return _s.childVaults;
     }
 
     function isChildVault(address vault) external view override returns (bool) {
-        return _isChildVault[vault];
+        return _s.isChildVault[vault];
     }
 
     /// @notice Add a registered, active, owner-matching, pair-compatible child vault.
     /// @dev The portfolio gains a coordination relationship only: custody and transfer rights stay
     ///      with the child vault's LP. Cross-owner and duplicate membership are rejected.
     function addChildVault(address childVault) external override onlyOwner {
-        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
-        if (_activeRoundId != 0) revert MembershipLocked();
-        uint256 count = _childVaults.length;
-        if (count >= _riskBudget.maxPositions) revert ChildVaultLimitReached(_riskBudget.maxPositions);
+        if (_s.status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (_s.activeRoundId != 0) revert MembershipLocked();
+        uint256 count = _s.childVaults.length;
+        if (count >= _s.riskBudget.maxPositions) revert ChildVaultLimitReached(_s.riskBudget.maxPositions);
         if (childVault == address(0)) revert ChildVaultNotRegistered(childVault);
-        if (_isChildVault[childVault]) revert ChildVaultAlreadyMember(childVault);
+        if (_s.isChildVault[childVault]) revert ChildVaultAlreadyMember(childVault);
         if (!IPositionVaultFactory(childVaultFactory).isRegisteredVault(childVault)) {
             revert ChildVaultNotRegistered(childVault);
         }
@@ -251,42 +244,42 @@ contract PortfolioVault is IPortfolioVault {
             }
         }
 
-        _childVaults.push(childVault);
-        _isChildVault[childVault] = true;
-        _membershipVersion += 1;
-        _membershipHash = computeMembershipHash();
+        _s.childVaults.push(childVault);
+        _s.isChildVault[childVault] = true;
+        _s.membershipVersion += 1;
+        _s.membershipHash = computeMembershipHash();
         emit ChildVaultAdded(portfolioId, childVault, uint8(count));
     }
 
     /// @notice Remove a child vault. Custody stays with that vault; only the relationship changes.
     function removeChildVault(address childVault) external override onlyOwner {
-        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
-        if (_activeRoundId != 0) revert MembershipLocked();
-        if (!_isChildVault[childVault]) revert ChildVaultNotMember(childVault);
+        if (_s.status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (_s.activeRoundId != 0) revert MembershipLocked();
+        if (!_s.isChildVault[childVault]) revert ChildVaultNotMember(childVault);
 
-        uint256 last = _childVaults.length - 1;
+        uint256 last = _s.childVaults.length - 1;
         uint256 index;
         for (uint256 i; i <= last; ++i) {
-            if (_childVaults[i] == childVault) {
+            if (_s.childVaults[i] == childVault) {
                 index = i;
                 break;
             }
         }
-        if (index != last) _childVaults[index] = _childVaults[last];
-        _childVaults.pop();
-        _isChildVault[childVault] = false;
-        _membershipVersion += 1;
-        _membershipHash = computeMembershipHash();
+        if (index != last) _s.childVaults[index] = _s.childVaults[last];
+        _s.childVaults.pop();
+        _s.isChildVault[childVault] = false;
+        _s.membershipVersion += 1;
+        _s.membershipHash = computeMembershipHash();
         emit ChildVaultRemoved(portfolioId, childVault, uint8(index));
     }
 
     /// @notice The portfolio's canonical token pair, from its first position or first child vault.
     function tokenPair() public view override returns (address currency0, address currency1) {
-        if (_positions.length > 0) {
-            return (_positions[0].currency0, _positions[0].currency1);
+        if (_s.positions.length > 0) {
+            return (_s.positions[0].currency0, _s.positions[0].currency1);
         }
-        if (_childVaults.length > 0) {
-            PoolKey memory key = IPositionVault(_childVaults[0]).poolKey();
+        if (_s.childVaults.length > 0) {
+            PoolKey memory key = IPositionVault(_s.childVaults[0]).poolKey();
             return (Currency.unwrap(key.currency0), Currency.unwrap(key.currency1));
         }
         return (address(0), address(0));
@@ -295,16 +288,16 @@ contract PortfolioVault is IPortfolioVault {
     // ------------------------------------------------------------------ allocation / budgets
 
     function allocation() external view override returns (PortfolioTypes.Allocation memory) {
-        return _allocation;
+        return _s.allocation;
     }
 
     function targetWeightBps(uint8 slot) external view override returns (uint16) {
-        if (slot >= _allocation.targetWeightBps.length) return 0;
-        return _allocation.targetWeightBps[slot];
+        if (slot >= _s.allocation.targetWeightBps.length) return 0;
+        return _s.allocation.targetWeightBps[slot];
     }
 
     function riskBudget() external view override returns (PortfolioTypes.RiskBudget memory) {
-        return _riskBudget;
+        return _s.riskBudget;
     }
 
     function setAllocation(uint16[] calldata targetWeightBps_, uint16 maxWeightDeviationBps_)
@@ -313,8 +306,8 @@ contract PortfolioVault is IPortfolioVault {
         onlyOwner
         idle
     {
-        if (targetWeightBps_.length != _positions.length) {
-            revert AllocationLengthMismatch(_positions.length, targetWeightBps_.length);
+        if (targetWeightBps_.length != _s.positions.length) {
+            revert AllocationLengthMismatch(_s.positions.length, targetWeightBps_.length);
         }
         if (maxWeightDeviationBps_ > MAX_WEIGHT_BPS) revert InvalidAllocation();
         uint256 sum;
@@ -323,16 +316,16 @@ contract PortfolioVault is IPortfolioVault {
         }
         if (sum != MAX_WEIGHT_BPS) revert InvalidAllocation();
 
-        _allocation.targetWeightBps = targetWeightBps_;
-        _allocation.maxWeightDeviationBps = maxWeightDeviationBps_;
-        _allocation.updatedAt = uint32(block.timestamp);
-        _version += 1;
+        _s.allocation.targetWeightBps = targetWeightBps_;
+        _s.allocation.maxWeightDeviationBps = maxWeightDeviationBps_;
+        _s.allocation.updatedAt = uint32(block.timestamp);
+        _s.version += 1;
 
         emit AllocationUpdated(portfolioId, targetWeightBps_, maxWeightDeviationBps_);
     }
 
     function setRiskBudget(PortfolioTypes.RiskBudget calldata budget) external override onlyOwner idle {
-        if (budget.maxPositions == 0 || budget.maxPositions > _registry.maxPositions()) revert InvalidRiskBudget();
+        if (budget.maxPositions == 0 || budget.maxPositions > _s.registry.maxPositions()) revert InvalidRiskBudget();
         if (budget.maxWeightDeviationBps > MAX_WEIGHT_BPS || budget.maxTurnoverBps > MAX_WEIGHT_BPS) {
             revert InvalidRiskBudget();
         }
@@ -341,28 +334,30 @@ contract PortfolioVault is IPortfolioVault {
                 || budget.maxPortfolioAmount1 == 0
         ) revert InvalidRiskBudget();
 
-        _riskBudget = budget;
-        _version += 1;
+        _s.riskBudget = budget;
+        _s.version += 1;
         emit RiskBudgetUpdated(portfolioId, budget);
     }
 
     function setCoordinator(address coordinator_) external override onlyOwner idle {
-        if (_coordinator != address(0) || coordinator_ == address(0)) revert Unauthorized();
-        _coordinator = coordinator_;
+        if (_s.coordinator != address(0) || coordinator_ == address(0)) revert Unauthorized();
+        _s.coordinator = coordinator_;
         emit CoordinatorUpdated(portfolioId, coordinator_);
     }
 
     // ------------------------------------------------------------------ custody
 
     function deposit(address currency, uint256 amount) external override onlyOwner {
-        if (_status != PortfolioTypes.Status.Active && _status != PortfolioTypes.Status.Paused) revert InvalidStatus();
+        if (_s.status != PortfolioTypes.Status.Active && _s.status != PortfolioTypes.Status.Paused) {
+            revert InvalidStatus();
+        }
         if (currency == address(0) || amount == 0) revert UnsupportedCurrency(currency);
         _safeTransferFrom(currency, owner, address(this), amount);
         emit Deposited(portfolioId, currency, amount);
     }
 
     function withdraw(address currency, uint256 amount) external override onlyOwner {
-        if (_status != PortfolioTypes.Status.Closed) revert InvalidStatus();
+        if (_s.status != PortfolioTypes.Status.Closed) revert InvalidStatus();
         if (currency == address(0) || amount == 0) revert UnsupportedCurrency(currency);
         _safeTransfer(currency, owner, amount);
         emit Withdrawn(portfolioId, currency, amount);
@@ -379,11 +374,11 @@ contract PortfolioVault is IPortfolioVault {
         idle
         returns (uint256[] memory tokenIds)
     {
-        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (_s.status != PortfolioTypes.Status.Active) revert InvalidStatus();
         uint256 count = request.keys.length;
         if (count == 0 || count > MAX_POSITIONS) revert PositionLimitReached(MAX_POSITIONS);
-        if (_positions.length + count > _riskBudget.maxPositions) {
-            revert PositionLimitReached(_riskBudget.maxPositions);
+        if (_s.positions.length + count > _s.riskBudget.maxPositions) {
+            revert PositionLimitReached(_s.riskBudget.maxPositions);
         }
         if (
             request.tickLower.length != count || request.tickUpper.length != count || request.liquidity.length != count
@@ -397,8 +392,8 @@ contract PortfolioVault is IPortfolioVault {
         tokenIds = _recordPositions(request, firstTokenId);
 
         PortfolioAuthorizationRegistry(authorizationRegistry).closeExecution();
-        _membershipVersion += 1;
-        _membershipHash = computeMembershipHash();
+        _s.membershipVersion += 1;
+        _s.membershipHash = computeMembershipHash();
         emit ExecutionClosed(portfolioId, executionId);
     }
 
@@ -410,7 +405,7 @@ contract PortfolioVault is IPortfolioVault {
         uint256 count = request.keys.length;
         (address pair0, address pair1) = tokenPair();
         bool pairKnown = pair0 != address(0);
-        address expectedHook = _registry.hook();
+        address expectedHook = _s.registry.hook();
         PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](count);
         for (uint256 i; i < count; ++i) {
             PoolKey calldata key = request.keys[i];
@@ -428,7 +423,7 @@ contract PortfolioVault is IPortfolioVault {
             }
             if (address(key.hooks) != expectedHook) revert UnsupportedHook(address(key.hooks));
             PoolId poolId = key.toId();
-            if (!_registry.isPoolEnabled(poolId)) revert PoolNotEnabled(PoolId.unwrap(poolId));
+            if (!_s.registry.isPoolEnabled(poolId)) revert PoolNotEnabled(PoolId.unwrap(poolId));
             if (request.tickLower[i] >= request.tickUpper[i]) revert InvalidPosition(uint8(i));
             if (request.liquidity[i] == 0) revert InvalidPosition(uint8(i));
             _approveCurrency(currency0);
@@ -482,7 +477,7 @@ contract PortfolioVault is IPortfolioVault {
         returns (uint256[] memory tokenIds)
     {
         uint256 count = request.keys.length;
-        uint256 firstIndex = _positions.length;
+        uint256 firstIndex = _s.positions.length;
         tokenIds = new uint256[](count);
         for (uint256 i; i < count; ++i) {
             uint256 tokenId = firstTokenId + i;
@@ -491,26 +486,27 @@ contract PortfolioVault is IPortfolioVault {
             }
             tokenIds[i] = tokenId;
             PoolId poolId = request.keys[i].toId();
-            _positions.push(
-                PortfolioTypes.Position({
-                    positionId: keccak256(abi.encode(portfolioId, poolId, tokenId)),
-                    vault: address(this),
-                    mandateId: mandateId,
-                    poolId: poolId,
-                    currency0: Currency.unwrap(request.keys[i].currency0),
-                    currency1: Currency.unwrap(request.keys[i].currency1),
-                    tokenId: tokenId,
-                    tickLower: request.tickLower[i],
-                    tickUpper: request.tickUpper[i],
-                    liquidity: request.liquidity[i],
-                    epoch: 1,
-                    targetWeightBps: 0
-                })
-            );
+            _s.positions
+                .push(
+                    PortfolioTypes.Position({
+                        positionId: keccak256(abi.encode(portfolioId, poolId, tokenId)),
+                        vault: address(this),
+                        mandateId: mandateId,
+                        poolId: poolId,
+                        currency0: Currency.unwrap(request.keys[i].currency0),
+                        currency1: Currency.unwrap(request.keys[i].currency1),
+                        tokenId: tokenId,
+                        tickLower: request.tickLower[i],
+                        tickUpper: request.tickUpper[i],
+                        liquidity: request.liquidity[i],
+                        epoch: 1,
+                        targetWeightBps: 0
+                    })
+                );
             emit PositionAdded(
                 portfolioId,
                 uint8(firstIndex + i),
-                _positions[firstIndex + i].positionId,
+                _s.positions[firstIndex + i].positionId,
                 poolId,
                 tokenId,
                 request.tickLower[i],
@@ -533,8 +529,8 @@ contract PortfolioVault is IPortfolioVault {
         idle
         returns (bytes32 executionId)
     {
-        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
-        uint256 count = _positions.length;
+        if (_s.status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        uint256 count = _s.positions.length;
         if (request.sourceSlot >= count) revert InvalidPosition(request.sourceSlot);
         if (request.destinationSlot >= count) revert InvalidPosition(request.destinationSlot);
         if (request.sourceSlot == request.destinationSlot) revert AllocationSamePosition();
@@ -543,12 +539,12 @@ contract PortfolioVault is IPortfolioVault {
         }
         if (deadline > block.timestamp + MAX_DEADLINE_WINDOW) revert DeadlineTooLong();
         if (
-            request.amount0Max > _riskBudget.maxAmount0PerPosition
-                || request.amount1Max > _riskBudget.maxAmount1PerPosition
+            request.amount0Max > _s.riskBudget.maxAmount0PerPosition
+                || request.amount1Max > _s.riskBudget.maxAmount1PerPosition
         ) revert AllocationExceedsBudget();
 
-        PortfolioTypes.Position storage source = _positions[request.sourceSlot];
-        PortfolioTypes.Position storage destination = _positions[request.destinationSlot];
+        PortfolioTypes.Position storage source = _s.positions[request.sourceSlot];
+        PortfolioTypes.Position storage destination = _s.positions[request.destinationSlot];
         if (request.sourceLiquidity > source.liquidity) {
             revert AllocationExceedsPosition(request.sourceLiquidity, source.liquidity);
         }
@@ -560,7 +556,7 @@ contract PortfolioVault is IPortfolioVault {
         (address pair0, address pair1) = tokenPair();
         _requireAllocationMember(source, request.sourceSlot, pair0, pair1);
         _requireAllocationMember(destination, request.destinationSlot, pair0, pair1);
-        if (!_registry.isPoolEnabled(destination.poolId)) {
+        if (!_s.registry.isPoolEnabled(destination.poolId)) {
             revert PoolNotEnabled(PoolId.unwrap(destination.poolId));
         }
 
@@ -648,21 +644,21 @@ contract PortfolioVault is IPortfolioVault {
         onlyOwner
         nonReentrant
     {
-        if (_status != PortfolioTypes.Status.Active && _status != PortfolioTypes.Status.Paused) {
+        if (_s.status != PortfolioTypes.Status.Active && _s.status != PortfolioTypes.Status.Paused) {
             revert InvalidStatus();
         }
-        uint256 count = _positions.length;
+        uint256 count = _s.positions.length;
         if (amount0Min.length != count || amount1Min.length != count) revert LengthMismatch();
         if (deadline > block.timestamp + MAX_DEADLINE_WINDOW) revert DeadlineTooLong();
         if (count == 0) {
-            _status = PortfolioTypes.Status.Closed;
-            emit PortfolioStatusChanged(portfolioId, _status);
+            _s.status = PortfolioTypes.Status.Closed;
+            emit PortfolioStatusChanged(portfolioId, _s.status);
             return;
         }
 
         PortfolioTypes.Leg[] memory legs = new PortfolioTypes.Leg[](count);
         for (uint256 i; i < count; ++i) {
-            PortfolioTypes.Position storage position = _positions[i];
+            PortfolioTypes.Position storage position = _s.positions[i];
             legs[i] = PortfolioTypes.Leg({
                 poolId: position.poolId,
                 tickLower: position.tickLower,
@@ -686,63 +682,79 @@ contract PortfolioVault is IPortfolioVault {
         bytes[] memory params = new bytes[](count * 4);
         uint256 cursor;
         for (uint256 i; i < count; ++i) {
-            PortfolioTypes.Position storage position = _positions[i];
+            PortfolioTypes.Position storage position = _s.positions[i];
             params[cursor++] =
                 abi.encode(position.tokenId, uint256(position.liquidity), amount0Min[i], amount1Min[i], hookData);
             params[cursor++] = abi.encode(position.tokenId, uint128(0), uint128(0), bytes(""));
         }
         for (uint256 i; i < count; ++i) {
-            params[cursor++] = abi.encode(_positions[i].currency0);
-            params[cursor++] = abi.encode(_positions[i].currency1);
+            params[cursor++] = abi.encode(_s.positions[i].currency0);
+            params[cursor++] = abi.encode(_s.positions[i].currency1);
         }
 
         IPositionManagerPortfolioCalls(positionManager).modifyLiquidities(abi.encode(actions, params), deadline);
         PortfolioAuthorizationRegistry(authorizationRegistry).closeExecution();
 
-        _status = PortfolioTypes.Status.Closed;
+        _s.status = PortfolioTypes.Status.Closed;
         emit EmergencyExited(portfolioId, uint8(count));
-        emit PortfolioStatusChanged(portfolioId, _status);
+        emit PortfolioStatusChanged(portfolioId, _s.status);
     }
 
     function pauseManagement() external override onlyOwner {
-        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
-        _status = PortfolioTypes.Status.Paused;
-        emit PortfolioStatusChanged(portfolioId, _status);
+        if (_s.status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        _s.status = PortfolioTypes.Status.Paused;
+        emit PortfolioStatusChanged(portfolioId, _s.status);
         emit ManagementPaused(portfolioId, owner);
     }
 
     function resumeManagement() external override onlyOwner {
-        if (_status != PortfolioTypes.Status.Paused) revert InvalidStatus();
-        _status = PortfolioTypes.Status.Active;
-        emit PortfolioStatusChanged(portfolioId, _status);
+        if (_s.status != PortfolioTypes.Status.Paused) revert InvalidStatus();
+        _s.status = PortfolioTypes.Status.Active;
+        emit PortfolioStatusChanged(portfolioId, _s.status);
         emit ManagementResumed(portfolioId, owner);
     }
 
     /// @notice Open the single round slot. The coordinator owns the round lifecycle, the vault owns
     ///         the lock that freezes membership, allocation and mandate updates while it is open.
     function openRound(uint256 roundId) external override onlyCoordinator {
-        if (_activeRoundId != 0) revert MembershipLocked();
-        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (_s.activeRoundId != 0) revert MembershipLocked();
+        if (_s.status != PortfolioTypes.Status.Active) revert InvalidStatus();
         if (roundId == 0) revert InvalidStatus();
-        _activeRoundId = roundId;
+        _s.activeRoundId = roundId;
     }
 
     /// @notice Release the round slot after any terminal round state.
     function closeRound() external override onlyCoordinator {
-        if (_activeRoundId == 0) revert InvalidStatus();
-        _activeRoundId = 0;
+        if (_s.activeRoundId == 0) revert InvalidStatus();
+        _s.activeRoundId = 0;
     }
 
-    /// @notice Phase 2: execute a validated portfolio plan. The coordinator rechecks every binding
-    ///         before calling; the custody batch that moves liquidity is the next phase, so this
-    ///         still reverts `NotImplemented` and the coordinator records `Failed`.
+    /// @notice Execute every leg of an approved portfolio plan in one PositionManager batch.
+    /// @dev The vault is the trusted portfolio executor: only the bound coordinator may call it, it
+    ///      holds every NFT and every token, and it never accepts a recipient, target or calldata from
+    ///      a caller. A revert anywhere in the batch reverts the whole transaction, so no leg stays
+    ///      committed, no NFT is burned and no state below runs.
     function executePlan(PortfolioTypes.PortfolioPlan calldata, uint64)
         external
         override
         onlyCoordinator
-        returns (bytes32)
+        nonReentrant
+        returns (bytes32 executionId)
     {
-        revert NotImplemented();
+        address module = executionModule;
+        assembly {
+            // The delegatecall input is a *memory* region, so the vault's own calldata (identical
+            // in signature and layout to the module's) is copied to free memory first; forwarding a
+            // zero offset would hand the module whatever happens to sit at memory slot 0.
+            let ptr := mload(0x40)
+            calldatacopy(ptr, 0, calldatasize())
+            if iszero(delegatecall(gas(), module, ptr, calldatasize(), 0, 0)) {
+                returndatacopy(0, 0, returndatasize())
+                revert(0, returndatasize())
+            }
+            returndatacopy(ptr, 0, 32)
+            executionId := mload(ptr)
+        }
     }
 
     // ------------------------------------------------------------------ internals

@@ -25,6 +25,7 @@ import {PortfolioMandateRegistry} from "../src/PortfolioMandateRegistry.sol";
 import {PortfolioRewardEscrow} from "../src/PortfolioRewardEscrow.sol";
 import {PortfolioVault} from "../src/PortfolioVault.sol";
 import {RebalanceXHook} from "../src/RebalanceXHook.sol";
+import {IPortfolioExecution} from "../src/interfaces/IPortfolioExecution.sol";
 import {IPortfolioMandate} from "../src/interfaces/IPortfolioMandate.sol";
 import {IPortfolioRewardEscrow} from "../src/interfaces/IPortfolioRewardEscrow.sol";
 import {PortfolioPlanReasons} from "../src/portfolio/PortfolioPlanReasons.sol";
@@ -426,15 +427,88 @@ contract PortfolioCoordinatorTest is Test {
         coordinator.executeRound(roundId);
     }
 
-    /// @dev The vault's custody batch is still `NotImplemented`; the coordinator must record the
-    ///      failure, release the round lock and pay nothing. This is the same path any reverting
-    ///      execution takes.
-    function test_ExecuteFailureRecordsFailedStateAndPaysNothing() public {
+    /// @dev The whole portfolio re-ranges in one PositionManager batch: both pools are decreased,
+    ///      both new positions are minted at the plan's range, the old token ids are burned and the
+    ///      vault's custody state, membership digest and reward all move together.
+    function test_ExecuteSucceedsAcrossTwoPools() public {
         uint256 roundId = _openAndSelect(keeperA);
+
+        PortfolioTypes.Position[] memory before = vault.positions();
+        assertEq(before.length, 2);
+        bytes32 membershipHashBefore = vault.membershipHash();
+        uint32 membershipVersionBefore = vault.membershipVersion();
         uint256 escrowBefore = escrow.escrowOf(portfolioId);
 
         vm.prank(keeperA);
-        assertEq(coordinator.executeRound(roundId), bytes32(0));
+        bytes32 executionId = coordinator.executeRound(roundId);
+        assertTrue(executionId != bytes32(0), "execution id comes from the module");
+
+        PortfolioCoordinator.Round memory round = coordinator.getRound(roundId);
+        assertEq(uint8(round.status), uint8(PortfolioCoordinator.RoundStatus.Executed));
+        assertEq(
+            uint8(coordinator.getProposal(roundId, round.selectedProposalId).status),
+            uint8(PortfolioCoordinator.ProposalStatus.Executed)
+        );
+
+        // One context per execution, closed again by the module.
+        assertFalse(registry.executionOf(address(vault)).open, "authorization context must be closed");
+
+        // Both slots now hold the plan's range and liquidity under fresh token ids.
+        PortfolioTypes.Position[] memory afterExecution = vault.positions();
+        assertEq(afterExecution.length, 2);
+        for (uint256 i; i < 2; ++i) {
+            assertTrue(afterExecution[i].tokenId != before[i].tokenId, "slot must be re-minted");
+            assertEq(afterExecution[i].tickLower, PLAN_LOWER);
+            assertEq(afterExecution[i].tickUpper, PLAN_UPPER);
+            assertEq(afterExecution[i].liquidity, LIQUIDITY);
+            assertEq(afterExecution[i].epoch, before[i].epoch + 1);
+            assertEq(PoolId.unwrap(afterExecution[i].poolId), PoolId.unwrap(before[i].poolId));
+        }
+        assertEq(PoolId.unwrap(afterExecution[0].poolId), PoolId.unwrap(poolA.toId()));
+        assertEq(PoolId.unwrap(afterExecution[1].poolId), PoolId.unwrap(poolB.toId()));
+
+        // Membership moved: the digest is over the new token ids.
+        assertEq(vault.membershipVersion(), membershipVersionBefore + 1);
+        assertTrue(vault.membershipHash() != membershipHashBefore, "membership digest must change");
+        assertTrue(registry.isPoolEnabled(poolA.toId()) && registry.isPoolEnabled(poolB.toId()));
+
+        // The round lock, the keeper reward and the mandate execution clock all move.
+        assertEq(vault.activeRoundId(), 0);
+        assertEq(coordinator.activeRoundOf(portfolioId), 0);
+        assertEq(escrow.escrowOf(portfolioId), escrowBefore - 1e17);
+        // The bond was transferred to the keeper registry on registration, so only the reward arrives here.
+        assertEq(reward.balanceOf(keeperA), 1e17);
+        assertEq(coordinator.totalRewardsPaid(), 1e17);
+
+        // Executed is terminal.
+        vm.prank(keeperA);
+        vm.expectRevert(abi.encodeWithSelector(PortfolioCoordinator.RoundNotSelected.selector, roundId));
+        coordinator.executeRound(roundId);
+    }
+
+    /// @dev A revert in the last minting leg (ticks misaligned to pool B's tick spacing) rolls the
+    ///      whole batch back: the earlier decrease and mint never land, custody state is untouched,
+    ///      the round is recorded `Failed` and nothing is paid.
+    function test_ExecuteFinalLegFailureRevertsWholeBatch() public {
+        uint256 roundId = coordinator.openRound(portfolioId);
+        PortfolioTypes.PortfolioPlan memory plan = _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600);
+        // Slot 1 lives in pool B (tickSpacing 60); -599/601 is a valid range that pool B's manager
+        // rejects before it accepts the mint. Validation only bounds ticks, so submission accepts it.
+        plan.positions[1].tickLower = PLAN_LOWER + 1;
+        plan.positions[1].tickUpper = PLAN_UPPER + 1;
+        plan.planHash = mandates.planHash(plan);
+        _submit(keeperA, roundId, plan);
+        vm.warp(block.timestamp + 301);
+        coordinator.finalizeRound(roundId);
+
+        PortfolioTypes.Position[] memory beforeExecution = vault.positions();
+        bytes32 membershipHashBefore = vault.membershipHash();
+        uint32 membershipVersionBefore = vault.membershipVersion();
+        uint32 versionBefore = vault.version();
+        uint256 escrowBefore = escrow.escrowOf(portfolioId);
+
+        vm.prank(keeperA);
+        assertEq(coordinator.executeRound(roundId), bytes32(0), "vault failure returns no execution id");
 
         PortfolioCoordinator.Round memory round = coordinator.getRound(roundId);
         assertEq(uint8(round.status), uint8(PortfolioCoordinator.RoundStatus.Failed));
@@ -442,6 +516,21 @@ contract PortfolioCoordinatorTest is Test {
             uint8(coordinator.getProposal(roundId, round.selectedProposalId).status),
             uint8(PortfolioCoordinator.ProposalStatus.Failed)
         );
+
+        // Atomicity: no slot moved, no epoch advanced, no digest changed.
+        PortfolioTypes.Position[] memory afterExecution = vault.positions();
+        for (uint256 i; i < 2; ++i) {
+            assertEq(afterExecution[i].tokenId, beforeExecution[i].tokenId);
+            assertEq(afterExecution[i].liquidity, beforeExecution[i].liquidity);
+            assertEq(afterExecution[i].tickLower, beforeExecution[i].tickLower);
+            assertEq(afterExecution[i].tickUpper, beforeExecution[i].tickUpper);
+            assertEq(afterExecution[i].epoch, beforeExecution[i].epoch);
+        }
+        assertEq(vault.membershipHash(), membershipHashBefore);
+        assertEq(vault.membershipVersion(), membershipVersionBefore);
+        assertEq(vault.version(), versionBefore);
+        assertFalse(registry.executionOf(address(vault)).open, "no context left open");
+
         assertEq(vault.activeRoundId(), 0);
         assertEq(coordinator.activeRoundOf(portfolioId), 0);
         assertEq(escrow.escrowOf(portfolioId), escrowBefore, "no reward on failure");
@@ -451,6 +540,103 @@ contract PortfolioCoordinatorTest is Test {
         vm.prank(keeperA);
         vm.expectRevert(abi.encodeWithSelector(PortfolioCoordinator.RoundNotSelected.selector, roundId));
         coordinator.executeRound(roundId);
+    }
+
+    /// @dev Coordinator-side success isolated from custody: the vault's `executePlan` is stubbed, so
+    ///      this proves the `Executed` transition, the one-time payout and the reward accounting on
+    ///      their own. The real batch is covered by `test_ExecuteSucceedsAcrossTwoPools`.
+    function test_ExecuteSuccessWithStubbedVaultPaysKeeper() public {
+        uint256 roundId = _openAndSelect(keeperA);
+        bytes32 stubExecutionId = keccak256("stub execution");
+        vm.mockCall(
+            address(vault),
+            abi.encodeWithSelector(IPortfolioExecution.executePlan.selector),
+            abi.encode(stubExecutionId)
+        );
+
+        PortfolioTypes.Position[] memory beforeExecution = vault.positions();
+        uint256 escrowBefore = escrow.escrowOf(portfolioId);
+
+        vm.prank(keeperA);
+        assertEq(coordinator.executeRound(roundId), stubExecutionId);
+
+        PortfolioCoordinator.Round memory round = coordinator.getRound(roundId);
+        assertEq(uint8(round.status), uint8(PortfolioCoordinator.RoundStatus.Executed));
+        assertEq(
+            uint8(coordinator.getProposal(roundId, round.selectedProposalId).status),
+            uint8(PortfolioCoordinator.ProposalStatus.Executed)
+        );
+        assertEq(escrow.escrowOf(portfolioId), escrowBefore - 1e17, "the reward is paid once");
+        assertEq(reward.balanceOf(keeperA), 1e17);
+        assertEq(coordinator.totalRewardsPaid(), 1e17);
+        assertEq(vault.activeRoundId(), 0);
+        assertEq(coordinator.activeRoundOf(portfolioId), 0);
+
+        // A stub leaves custody alone: only the round state and the money moved.
+        assertEq(vault.positions()[0].tokenId, beforeExecution[0].tokenId);
+    }
+
+    // ------------------------------------------------------------------ proposal bounds and staleness
+
+    function test_SubmitRejectsSeventeenthProposal() public {
+        uint256 roundId = coordinator.openRound(portfolioId);
+        for (uint256 i; i < coordinator.MAX_PROPOSALS_PER_ROUND(); ++i) {
+            _submit(keeperA, roundId, _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600));
+        }
+        assertEq(coordinator.getRoundProposals(roundId).length, 16);
+
+        // Built before `expectRevert`: the helper's view calls would otherwise be the next call.
+        PortfolioTypes.PortfolioPlan memory overflow = _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600);
+        vm.prank(keeperA);
+        vm.expectRevert(abi.encodeWithSelector(PortfolioCoordinator.TooManyProposals.selector, roundId));
+        coordinator.submitProposal(roundId, overflow);
+    }
+
+    /// @dev A plan scored for a different round names a lock this vault does not hold, so it is
+    ///      recorded as a rejection with `STALE_ROUND` instead of being scored.
+    function test_SubmitRejectsPlanFromAnotherRound() public {
+        uint256 staleRound = coordinator.openRound(portfolioId);
+        coordinator.cancelRound(staleRound);
+        uint256 roundId = coordinator.openRound(portfolioId);
+        assertTrue(roundId != staleRound);
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600);
+        plan.roundId = staleRound;
+        plan.planHash = mandates.planHash(plan);
+
+        (bool ok, bytes4 reason) = mandates.validatePlan(portfolioId, plan);
+        assertFalse(ok);
+        assertEq(reason, PortfolioPlanReasons.STALE_ROUND);
+
+        vm.prank(keeperA);
+        (uint256 proposalId, bool accepted) = coordinator.submitProposal(roundId, plan);
+        assertFalse(accepted);
+        assertEq(
+            uint8(coordinator.getProposal(roundId, proposalId).status),
+            uint8(PortfolioCoordinator.ProposalStatus.Rejected)
+        );
+        assertEq(coordinator.getRound(roundId).proposalCount, 1, "rejections still count");
+    }
+
+    /// @dev Equal score and equal reward: the earlier proposal deadline wins, ahead of the keeper
+    ///      address tie-break that decides when deadlines are equal too.
+    function test_FinalizeTieBreakPrefersEarlierProposalDeadline() public {
+        uint256 roundId = coordinator.openRound(portfolioId);
+        uint256 later = _submit(keeperA, roundId, _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 200, 600));
+        uint256 earlier = _submit(keeperB, roundId, _plan(keeperB, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 50, 600));
+
+        // Same score and reward, so only the deadline ranking can separate them.
+        assertEq(
+            coordinator.getProposal(roundId, earlier).breakdown.score,
+            coordinator.getProposal(roundId, later).breakdown.score
+        );
+        assertLt(
+            coordinator.getProposal(roundId, earlier).plan.proposalDeadline,
+            coordinator.getProposal(roundId, later).plan.proposalDeadline
+        );
+
+        vm.warp(block.timestamp + 301);
+        assertEq(coordinator.finalizeRound(roundId), earlier, "earlier deadline wins despite a higher address");
     }
 
     // ------------------------------------------------------------------ expiry and cancellation
@@ -610,7 +796,7 @@ contract PortfolioCoordinatorTest is Test {
         int24 upper,
         int24 referenceTick,
         uint24 maxTickDrift,
-        uint256 reward,
+        uint256 requestedReward,
         uint64 proposalOffset,
         uint64 executionOffset
     ) private view returns (PortfolioTypes.PortfolioPlan memory plan) {
@@ -621,7 +807,7 @@ contract PortfolioCoordinatorTest is Test {
         plan.roundId = vault.activeRoundId();
         plan.keeper = keeper;
         plan.membershipHash = vault.membershipHash();
-        plan.requestedReward = reward;
+        plan.requestedReward = requestedReward;
         plan.proposalDeadline = uint64(block.timestamp) + proposalOffset;
         plan.executionDeadline = uint64(block.timestamp) + executionOffset;
         plan.positions = new PortfolioTypes.PositionPlan[](2);

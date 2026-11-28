@@ -145,7 +145,7 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **440 tests passing** (221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 29 portfolio-coordinator) in both profiles, `forge fmt --check` clean. Two of the suites
+Current result: **445 tests passing** (221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 34 portfolio-coordinator) in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
 
@@ -161,6 +161,7 @@ Checks performed against the integrated local deployment, in addition to the sui
 | Keeper keys | Three dedicated anvil development keys, documented as public, never the deployer or LP key. No key is logged by the agents; the transcript records hashes and outcomes only. |
 | Escrow | Round 17 payout moved 0.25 RX and `rewardPaid(17)` is true; `invariant_NoRoundPaysTwice` and `invariant_PayoutTotalsMatch` remain green. |
 | Exit availability | The exit path does not consult the coordinator or the round state; `test_ExitIsAvailableWhilePausedWithoutCoordinator` proves it while paused. |
+| Execution delegatecall | `PortfolioVault.executePlan` is the only delegatecall: it targets the immutable `executionModule` deployed in the vault constructor, keeps `onlyCoordinator` and `nonReentrant` on the vault side, and forwards the vault's own calldata. The module shares the vault's slot-0 layout (`PortfolioVaultStorage`) and cannot be called directly for effect (its own storage has no coordinator). No caller-supplied target, no arbitrary external call. |
 | Scope | Local chain only. No audit, no bug bounty, no mainnet deployment. Treat the contracts as experimental. |
 
 Operational note: the local `MockERC20` demo tokens are solmate-derived (AGPL-3.0); see

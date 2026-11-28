@@ -34,6 +34,7 @@ interface IPortfolioExecution {
     error AllocationExceedsPosition(uint128 requested, uint128 available);
     error AllocationDrainsPosition();
     error AllocationExceedsBudget();
+    error ExecutionExceedsBudget();
     error PositionVaultMismatch(uint8 slot);
     error PositionMandateMismatch(uint8 slot);
     error Reentrancy();
@@ -47,8 +48,9 @@ interface IPortfolioExecution {
     function closeRound() external;
 
     /// @notice Execute a validated plan. Coordinator-only.
-    /// @dev Phase 2 wires the coordinator to this entry point; the custody batch itself is still
-    ///      `NotImplemented`, so an execution attempt ends in the coordinator's `Failed` state.
+    /// @dev The vault forwards its own calldata to `PortfolioExecutionModule` (delegatecall), which
+    ///      performs the whole batch. A revert anywhere bubbles up unchanged, so the coordinator sees
+    ///      one atomic failure and records the round as `Failed` with no partial custody change.
     function executePlan(PortfolioTypes.PortfolioPlan calldata plan, uint64 deadline)
         external
         returns (bytes32 executionId);

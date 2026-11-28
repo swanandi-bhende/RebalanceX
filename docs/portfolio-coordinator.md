@@ -130,10 +130,21 @@ The vault call is wrapped in `try/catch`:
   position and balances are unchanged; a revert is not a missed commitment, so the keeper is not
   penalised (only `expireRound` records an expiry).
 
-**Phase boundary:** `PortfolioVault.executePlan` still reverts `NotImplemented` — the custody batch
-that closes and re-mints the portfolio's positions is the next phase. Until it lands, every execution
-takes the `Failed` path, which is exactly the path any reverting execution takes; the coordinator's
-state machine, checks, payout, and expiry logic are complete and tested around that boundary.
+**The execution path is a delegatecall module.** `PortfolioVault.executePlan` is a thin wrapper
+(`onlyCoordinator`, `nonReentrant`) that delegatecalls `executionModule` with its own calldata, so the
+vault stays under EIP-170. [`PortfolioExecutionModule`](../backend/contracts/src/PortfolioExecutionModule.sol)
+runs as the vault (`address(this)` is the vault, storage is the vault's) and performs the whole batch:
+revalidate the round lock and bindings, derive per-slot inputs at the live price (99 % minimum-out),
+open one authorization context with every leg, submit ONE `PositionManager.modifyLiquidities` call
+(all decreases, all mints, all burns, both settlements), close the context, then reconcile token ids,
+epochs, `membershipVersion` and `membershipHash`. A revert anywhere in the batch reverts the whole
+transaction, so no leg lands and the coordinator sees one atomic failure.
+
+Shared state lives in [`PortfolioVaultStorage`](../backend/contracts/src/portfolio/PortfolioVaultStorage.sol),
+declared by the vault as its first storage variable (slot 0) and reached by the module through
+`PortfolioVaultLayout.load()`. Only the vault's private fields moved, so no public getter or ABI
+changed. Batch construction and validation are in the linked
+[`PortfolioExecutionLib`](../backend/contracts/src/libraries/PortfolioExecutionLib.sol).
 
 ## 6. Terminal states
 
@@ -161,23 +172,27 @@ mandate):
 
 | Contract | Runtime | Headroom |
 | --- | --- | --- |
-| `PortfolioCoordinator` | 20,580 B | 3,996 B |
-| `PortfolioVault` | 24,385 B | 191 B |
+| `PortfolioCoordinator` | 20,583 B | 3,993 B |
+| `PortfolioVault` | 24,475 B | 101 B |
+| `PortfolioExecutionModule` | 8,746 B | 15,830 B |
+| `PortfolioExecutionLib` | 8,192 B | 16,384 B |
 | `PortfolioMandateRegistry` | 17,781 B | 6,795 B |
 | `PortfolioRewardEscrow` | 4,791 B | 19,785 B |
 | `PortfolioFactory` (clone factory) | 2,563 B | 22,013 B |
 | V1 `RebalanceCoordinator` (unchanged) | 19,045 B | 5,531 B |
 
 Scoring is a linked library (`PortfolioScoringLib`), so its arithmetic is not inlined into the
-coordinator; moving it out took the coordinator from 22,030 B to 20,580 B. `PortfolioVault` has only
-191 B of headroom, so the Phase 3 custody batch (`executePlan`) must go into a linked library rather
-than into the vault itself — that is a hard constraint, not a preference.
+coordinator. `PortfolioVault` keeps only **101 B** of headroom: the plan-execution body (the custody
+batch, minimum-out derivation, reconciliation and membership digest) lives in
+`PortfolioExecutionModule` behind a `delegatecall` and its batch construction in
+`PortfolioExecutionLib`, so future execution work belongs in the module, not the vault.
 
 ## 9. Limits
 
 - No fork test; the local v4 stack is the evidence base.
 - The portfolio trigger is intentionally crude (any leg out of range). A near-edge buffer would need a
   mandate field; it is not part of this phase.
-- Execution currently ends in `Failed` because the vault custody batch is `NotImplemented`.
+- Execution is one atomic batch; a leg that reverts fails the round (`Failed`) with no partial custody
+  change and no payout.
 - The coordinator trusts `KeeperRegistry` and `PortfolioMandateRegistry` as configured immutables; it
   holds no funds and has no upgrade path. Admin rights are limited to `setAdmin`.
