@@ -137,7 +137,7 @@ every position in a plan.
 | Field | Unit | Rule |
 | --- | --- | --- |
 | `maxActivePositions` | count | `1..registry.maxPositions()` (4); a plan must have exactly this many or fewer positions |
-| `maxAmount0PerPosition` / `maxAmount1PerPosition` | token units | `> 0`; each planned position's `amount0`/`amount1` must fit |
+| `maxAmount0PerPosition` / `maxAmount1PerPosition` | token units | `> 0`; each planned position's `amount0`/`amount1` must fit, and each must also cover the position's capital bound |
 | `maxPortfolioAmount0` / `maxPortfolioAmount1` | token units | `> 0` and `>=` the per-position cap; the sum over the plan must fit |
 | `permittedPools[]` | pool ids | `1..16` unique **registered** pools; every planned slot's pool must be a member |
 | `poolMaxAmount0[]` / `poolMaxAmount1[]` | token units | parallel to `permittedPools`, `> 0` and `<=` the portfolio cap; the per-pool sum in a plan must fit |
@@ -217,6 +217,14 @@ struct PositionPlan {
 nonzero only while a round is open in Phase 2. `PortfolioMandateRegistry.validatePlan` compares the
 plan's `mandateVersion`, `portfolioVersion`, `membershipVersion` and `membershipHash` with live state
 and rejects stale plans before scoring.
+
+`amount0`/`amount1` are not trusted declarations. `validatePlan` computes each leg's worst-case
+capital from the position's on-chain `liquidity` and the plan's own tick range
+(`PortfolioAllocationLib.positionAmountBounds`) and rejects a leg that declares less
+(`UNDER_DECLARED_AMOUNT`), so a cheap declaration cannot slip a large allocation past the
+per-position, per-pool or portfolio budgets. The allocation and risk arithmetic lives in
+[`PortfolioAllocationLib`](../backend/contracts/src/portfolio/PortfolioAllocationLib.sol), documented
+in [portfolio-allocation.md](portfolio-allocation.md); it is not part of `RebalanceCoordinator`.
 
 ## 4. Interfaces
 
@@ -560,7 +568,11 @@ Implemented and tested (117 V2 tests in §16):
 - portfolio mandate registry: owner-only create/update/pause/resume/close, token-unit and
   basis-point budgets (position count, per-position, per-pool and portfolio caps, permitted pools,
   weight band and sum, reward cap, proposal/execution/cooldown windows), versioned plan validation
-  with stale-mandate, stale-portfolio and stale-membership rejection, and cross-portfolio isolation;
+  with stale-mandate, stale-portfolio and stale-membership rejection, declared amounts bound to real
+  position capital (`UNDER_DECLARED_AMOUNT`), and cross-portfolio isolation;
+- `PortfolioAllocationLib`: price-free capital bounds, current/proposed allocation, per-pool and
+  portfolio budget checks, weight rounding and deviation bands, token conservation with a documented
+  rounding tolerance, and bounded/overflow-safe inputs, reproducible offchain;
 - controller-only `allocate`: a bounded, atomic decrease+increase batch between two positions of the
   portfolio, with explicit custody/mandate/pair checks, `nonReentrant`, a closed execution context
   and `CapitalAllocated` events; no ERC20 transfer, recipient or target exists;

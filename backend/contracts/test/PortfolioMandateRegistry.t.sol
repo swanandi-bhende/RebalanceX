@@ -24,6 +24,7 @@ import {PortfolioVault} from "../src/PortfolioVault.sol";
 import {RebalanceXHook} from "../src/RebalanceXHook.sol";
 import {IPortfolioMandate} from "../src/interfaces/IPortfolioMandate.sol";
 import {PortfolioPlanReasons} from "../src/portfolio/PortfolioPlanReasons.sol";
+import {PortfolioAllocationLib} from "../src/portfolio/PortfolioAllocationLib.sol";
 import {PortfolioTypes} from "../src/portfolio/PortfolioTypes.sol";
 import {MockChildVaultFactory} from "./mocks/MockChildVaults.sol";
 
@@ -464,6 +465,92 @@ contract PortfolioMandateRegistryTest is Test {
         mandates.createMandate(portfolioId, params);
 
         assertEq(_reason(_plan()), PortfolioPlanReasons.PORTFOLIO_BUDGET_EXCEEDED);
+    }
+
+    // ------------------------------------------------------------------ declared amounts
+
+    function test_ValidatePlanAcceptsAmountsAtTheCapitalBound() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        (uint256 bound0, uint256 bound1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
+        assertGt(bound0, 0);
+        assertGt(bound1, 0);
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].amount0 = uint128(bound0);
+        plan.positions[0].amount1 = uint128(bound1);
+        plan.positions[1].amount0 = uint128(bound0);
+        plan.positions[1].amount1 = uint128(bound1);
+        assertEq(_reason(plan), PortfolioPlanReasons.NONE);
+    }
+
+    function test_ValidatePlanRejectsAmountOneWeiBelowBound() public {
+        _mintTwo();
+        mandates.createMandate(portfolioId, _params());
+
+        (uint256 bound0,) = PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        plan.positions[0].amount0 = uint128(bound0 - 1);
+        assertEq(_reason(plan), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
+    }
+
+    /// @dev A pool cap set exactly to the capital bound is inclusive: the same declared amounts pass
+    ///      at the byte-for-byte bound and fail one wei below the cap.
+    function test_PoolBudgetBoundaryAtTheCapitalBound() public {
+        _mintTwo();
+
+        (uint256 bound0, uint256 bound1) =
+            PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, TICK_LOWER, TICK_UPPER);
+        PortfolioTypes.MandateParams memory params = _params();
+        params.poolMaxAmount0[0] = uint128(bound0);
+        params.poolMaxAmount1[0] = uint128(bound1);
+        params.poolMaxAmount0[1] = uint128(bound0);
+        params.poolMaxAmount1[1] = uint128(bound1);
+        mandates.createMandate(portfolioId, params);
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan();
+        for (uint256 i; i < 2; ++i) {
+            plan.positions[i].amount0 = uint128(bound0);
+            plan.positions[i].amount1 = uint128(bound1);
+        }
+        assertEq(_reason(plan), PortfolioPlanReasons.NONE);
+
+        params.poolMaxAmount0[1] = uint128(bound0 - 1);
+        mandates.updateMandate(portfolioId, params);
+        plan.mandateVersion = mandates.mandateVersionOf(portfolioId);
+        assertEq(_reason(plan), PortfolioPlanReasons.POOL_BUDGET_EXCEEDED);
+    }
+
+    /// @dev The plan's declared amounts fit every budget, but the position's real liquidity does
+    ///      not. Without the capital bound this plan would be accepted and could move ~20 tokens
+    ///      through a 10-token pool budget.
+    function test_ValidatePlanRejectsUnderDeclaredOverAllocation() public {
+        PortfolioTypes.MintRequest memory request = _singlePoolRequest();
+        request.tickLower[0] = -60_000;
+        request.tickUpper[0] = 60_000;
+        vault.addPositions(request, _deadline());
+        assertEq(vault.positionCount(), 1);
+
+        PortfolioTypes.MandateParams memory params = _params();
+        params.maxActivePositions = 1;
+        params.targetWeightBps = new uint16[](0);
+        params.poolMaxAmount0[0] = 10e18;
+        params.poolMaxAmount1[0] = 10e18;
+        mandates.createMandate(portfolioId, params);
+
+        (uint256 bound0, uint256 bound1) = PortfolioAllocationLib.positionAmountBounds(LIQUIDITY, -60_000, 60_000);
+        assertGt(bound0, 10e18, "real capital exceeds the pool budget");
+        assertGt(bound1, 10e18, "real capital exceeds the pool budget");
+
+        PortfolioTypes.PortfolioPlan memory plan = _plan(1);
+        plan.positions[0].tickLower = -60_000;
+        plan.positions[0].tickUpper = 60_000;
+        plan.positions[0].amount0 = 1;
+        plan.positions[0].amount1 = 1;
+
+        assertEq(_reason(plan), PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
     }
 
     function test_ValidatePlanRejectsRewardAboveCap() public {

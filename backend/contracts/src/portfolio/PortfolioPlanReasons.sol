@@ -11,6 +11,7 @@ library PortfolioPlanReasons {
     bytes4 internal constant SLOT_OUT_OF_RANGE = bytes4(keccak256("SLOT_OUT_OF_RANGE"));
     bytes4 internal constant DUPLICATE_SLOT = bytes4(keccak256("DUPLICATE_SLOT"));
     bytes4 internal constant RANGE_INVALID = bytes4(keccak256("RANGE_INVALID"));
+    bytes4 internal constant UNDER_DECLARED_AMOUNT = bytes4(keccak256("UNDER_DECLARED_AMOUNT"));
     bytes4 internal constant STALE_MEMBERSHIP = bytes4(keccak256("STALE_MEMBERSHIP"));
     bytes4 internal constant STALE_MANDATE = bytes4(keccak256("STALE_MANDATE"));
     bytes4 internal constant STALE_PORTFOLIO = bytes4(keccak256("STALE_PORTFOLIO"));

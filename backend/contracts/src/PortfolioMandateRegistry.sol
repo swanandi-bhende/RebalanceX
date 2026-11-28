@@ -6,6 +6,7 @@ import {PoolId} from "v4-core/src/types/PoolId.sol";
 
 import {IPortfolioMandate} from "./interfaces/IPortfolioMandate.sol";
 import {IPortfolioRegistry} from "./interfaces/IPortfolioRegistry.sol";
+import {PortfolioAllocationLib} from "./portfolio/PortfolioAllocationLib.sol";
 import {PortfolioPlanReasons} from "./portfolio/PortfolioPlanReasons.sol";
 import {PortfolioTypes} from "./portfolio/PortfolioTypes.sol";
 
@@ -183,8 +184,10 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
     /// @dev Checks, in order: mandate/vault liveness, all three version bindings, reward cap,
     ///      deadline window, position count, slot uniqueness and range sanity, then the per-position,
     ///      per-pool and portfolio token budgets plus the weight band and weight sum.
-    ///      `amount0`/`amount1` are the plan's proposed token allocations, in token units; they are
-    ///      capped by the mandate's per-position, per-pool and portfolio limits.
+    ///      `amount0`/`amount1` are the plan's proposed token allocations, in token units. They are
+    ///      not trusted: each leg must cover the worst-case split of the position's on-chain
+    ///      liquidity over the planned range (`UNDER_DECLARED_AMOUNT` otherwise), so budgets are
+    ///      enforced against real capital rather than against a cheap declaration.
     ///      Weights are basis points and are only enforced when the mandate sets targets.
     function validatePlan(bytes32 portfolioId, PortfolioTypes.PortfolioPlan calldata plan)
         external
@@ -235,6 +238,16 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
             if (p.tickLower >= p.tickUpper || p.tickLower < TickMath.MIN_TICK || p.tickUpper > TickMath.MAX_TICK) {
                 return (false, PortfolioPlanReasons.RANGE_INVALID);
             }
+
+            PortfolioTypes.Position memory position = vault.positionAt(p.slot);
+            // Amounts are bound to real capital: the declared split must cover the worst-case split
+            // of the position's on-chain liquidity over the planned range. Without this, a plan
+            // could declare one wei and still move the whole position past every budget.
+            (uint256 bound0, uint256 bound1) =
+                PortfolioAllocationLib.positionAmountBounds(position.liquidity, p.tickLower, p.tickUpper);
+            if (PortfolioAllocationLib.isUnderDeclared(p.amount0, p.amount1, bound0, bound1)) {
+                return (false, PortfolioPlanReasons.UNDER_DECLARED_AMOUNT);
+            }
             if (p.amount0 > m.maxAmount0PerPosition || p.amount1 > m.maxAmount1PerPosition) {
                 return (false, PortfolioPlanReasons.POSITION_ABOVE_CAP);
             }
@@ -244,14 +257,14 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
             c.weightSum += p.targetWeightBps;
 
             if (m.targetWeightBps.length != 0) {
-                uint256 target = m.targetWeightBps[p.slot];
-                uint256 deviation = m.maxWeightDeviationBps;
-                if (p.targetWeightBps + deviation < target || p.targetWeightBps > target + deviation) {
+                if (!PortfolioAllocationLib.withinDeviation(
+                        p.targetWeightBps, m.targetWeightBps[p.slot], m.maxWeightDeviationBps
+                    )) {
                     return (false, PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
                 }
             }
 
-            bytes32 poolId = PoolId.unwrap(vault.positionAt(p.slot).poolId);
+            bytes32 poolId = PoolId.unwrap(position.poolId);
             (bool found, uint256 k) = _poolIndex(m, poolId);
             if (!found) return (false, PortfolioPlanReasons.POOL_NOT_PERMITTED);
             c.pool0[k] += p.amount0;
@@ -259,14 +272,18 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         }
 
         for (uint256 k; k < c.pool0.length; ++k) {
-            if (c.pool0[k] > m.poolLimits[k].maxAmount0 || c.pool1[k] > m.poolLimits[k].maxAmount1) {
+            if (PortfolioAllocationLib.exceedsPoolBudget(
+                    c.pool0[k], c.pool1[k], m.poolLimits[k].maxAmount0, m.poolLimits[k].maxAmount1
+                )) {
                 return (false, PortfolioPlanReasons.POOL_BUDGET_EXCEEDED);
             }
         }
-        if (c.total0 > m.maxPortfolioAmount0 || c.total1 > m.maxPortfolioAmount1) {
+        if (PortfolioAllocationLib.exceedsPortfolioBudget(
+                c.total0, c.total1, m.maxPortfolioAmount0, m.maxPortfolioAmount1
+            )) {
             return (false, PortfolioPlanReasons.PORTFOLIO_BUDGET_EXCEEDED);
         }
-        if (m.targetWeightBps.length != 0 && c.weightSum != MAX_BPS) {
+        if (m.targetWeightBps.length != 0 && c.weightSum != PortfolioAllocationLib.BPS) {
             return (false, PortfolioPlanReasons.WEIGHT_OUT_OF_BOUNDS);
         }
         return (true, PortfolioPlanReasons.NONE);

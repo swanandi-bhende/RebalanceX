@@ -11,7 +11,7 @@ Contracts, indexer, read API, three keeper agents and the Next.js frontend share
 deployment manifest; a complete round — open → three competing proposals → deterministic selection →
 position migration through `PositionManager` → hook authorization → reward payout → reputation
 update — has been executed and recorded here with transaction hashes. Re-verified **2026-11-22**:
-**344 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 117 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate), the ABI drift check is clean
+**377 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 150 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library), the ABI drift check is clean
 (102 used, 0 missing), `tsc` passes and `next build` exits 0. Not audited, testnet-only.
 
 ## Problem statement
@@ -344,7 +344,8 @@ directly through its deployed contracts and pinned open-source packages
 | [docs/keeper-system.md](docs/keeper-system.md) | registry economics, agent loop, evidence |
 | [docs/scoring.md](docs/scoring.md) | formula, weights, tie-breakers, worked examples |
 | [docs/security.md](docs/security.md) | authority matrix, adversarial cases, residual risk |
-| [docs/testing.md](docs/testing.md) | 344-test breakdown, invariants, integrated run |
+| [docs/testing.md](docs/testing.md) | 377-test breakdown, invariants, integrated run |
+| [docs/portfolio-allocation.md](docs/portfolio-allocation.md) | portfolio allocation and risk math: capital bounds, budgets, weights, conservation, worked examples |
 | [docs/deployment.md](docs/deployment.md) | runbook, env, local record, testnet plan |
 | [docs/code-provenance.md](docs/code-provenance.md) | authorship, vendored code, licenses |
 | [docs/v1-implementation-audit.md](docs/v1-implementation-audit.md) | verified V1 state, gaps, tooling review |
