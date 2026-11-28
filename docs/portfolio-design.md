@@ -288,10 +288,15 @@ position. The allocation and risk arithmetic lives in
 [`PortfolioAllocationLib`](../backend/contracts/src/portfolio/PortfolioAllocationLib.sol), documented
 in [portfolio-allocation.md](portfolio-allocation.md); it is not part of `RebalanceCoordinator`.
 
-Scoring is a second pure library, [`PortfolioScoringLib`](../backend/contracts/src/portfolio/PortfolioScoringLib.sol),
+Scoring is a second library, [`PortfolioScoringLib`](../backend/contracts/src/portfolio/PortfolioScoringLib.sol),
 which ranks validated plans on allocation deviation, range width, centre deviation, reward and
-risk-budget utilisation. It is documented in [portfolio-scoring.md](portfolio-scoring.md); Phase 1 only
-validates, so scoring is deliberately not wired into the registry.
+risk-budget utilisation. It is linked rather than inlined, and documented in
+[portfolio-scoring.md](portfolio-scoring.md). Round competition lives in the separate
+[`PortfolioCoordinator`](../backend/contracts/src/PortfolioCoordinator.sol) (V1 `RebalanceCoordinator`
+untouched), documented in [portfolio-coordinator.md](portfolio-coordinator.md): it snapshots mandate,
+portfolio and membership versions at open, stores the scoring breakdown per proposal, and re-checks
+versions, membership, current pool ticks, keeper eligibility and reward funding immediately before
+execution.
 
 ## 4. Interfaces
 
@@ -303,7 +308,8 @@ validates, so scoring is deliberately not wired into the registry.
 | [`IPortfolioAllocation`](../backend/contracts/src/interfaces/IPortfolioAllocation.sol) | allocation reads, per-slot weight, owner-only `setAllocation` |
 | [`IPortfolioRiskBudget`](../backend/contracts/src/interfaces/IPortfolioRiskBudget.sol) | risk-budget read and owner-only `setRiskBudget` |
 | [`IPortfolioProposalValidation`](../backend/contracts/src/interfaces/IPortfolioProposalValidation.sol) | stateless `validatePlan` and `planHash`; reason codes in `PortfolioPlanReasons` |
-| [`IPortfolioExecution`](../backend/contracts/src/interfaces/IPortfolioExecution.sol) | `executePlan`, `exitAll`, `deposit`, `withdraw`, status, active round, execution events |
+| [`IPortfolioExecution`](../backend/contracts/src/interfaces/IPortfolioExecution.sol) | coordinator-only `openRound`/`closeRound`/`executePlan`, `exitAll`, `deposit`, `withdraw`, status, active round, execution events |
+| [`IPortfolioRewardEscrow`](../backend/contracts/src/interfaces/IPortfolioRewardEscrow.sol) | per-portfolio reward account: permissionless `deposit`, coordinator-only `payKeeper` (once per round), LP `refund` after closure |
 | [`IPortfolioMandate`](../backend/contracts/src/interfaces/IPortfolioMandate.sol) | portfolio rulebook: create/update/pause/resume/close, budgets, permitted pools, weights, keeper limits, versioned `validatePlan` |
 | [`IPortfolioVault`](../backend/contracts/src/interfaces/IPortfolioVault.sol) | aggregate custody surface: identity, membership, allocation weights, risk budgets, coordinator, `addPositions`, `allocate` |
 
@@ -333,8 +339,8 @@ foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
 configuration, pause/resume, membership and `exitAll` rights because those paths never call the
 factory.
 
-Clones keep the factory at 2,563 B runtime and the implementation at 23,983 B (593 B of EIP-170
-headroom, via-IR); the mandate registry adds 16,339 B. The implementation constructor locks itself, so the implementation address cannot be used
+Clones keep the factory at 2,563 B runtime and the implementation at 24,385 B (191 B of EIP-170
+headroom, via-IR); the mandate registry adds 17,781 B and the portfolio coordinator 20,580 B. The implementation constructor locks itself, so the implementation address cannot be used
 as a portfolio.
 
 ### Supported pools

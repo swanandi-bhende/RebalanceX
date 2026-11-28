@@ -140,6 +140,22 @@ library PortfolioTypes {
         uint64 executionDeadline;
     }
 
+    /// @notice LP-supplied scoring preferences, snapshotted with the mandate and copied into a
+    ///         proposal's stored breakdown at submission.
+    /// @dev Width and centre normalisers are in ticks. Weights are parts per million and must sum
+    ///      to 1,000,000 with no single weight above 500,000. Nothing here depends on a price, an APR
+    ///      forecast or a keeper claim.
+    struct ScoringConfig {
+        uint32 targetWidthTicks;
+        uint32 maxWidthForPenalty;
+        uint32 maxCenterDeviationTicks;
+        uint32 allocationWeight;
+        uint32 widthWeight;
+        uint32 centerWeight;
+        uint32 rewardWeight;
+        uint32 budgetWeight;
+    }
+
     /// @notice Per-pool allocation cap in token units.
     struct PoolLimit {
         bytes32 poolId;
@@ -162,6 +178,7 @@ library PortfolioTypes {
         uint32 proposalWindowSeconds;
         uint32 executionWindowSeconds;
         uint32 cooldownSeconds;
+        ScoringConfig scoring;
         bytes32[] permittedPools;
         uint128[] poolMaxAmount0;
         uint128[] poolMaxAmount1;
@@ -185,6 +202,7 @@ library PortfolioTypes {
         uint32 proposalWindowSeconds;
         uint32 executionWindowSeconds;
         uint32 cooldownSeconds;
+        ScoringConfig scoring;
         uint64 createdAt;
         uint64 updatedAt;
         uint64 lastExecutedAt;

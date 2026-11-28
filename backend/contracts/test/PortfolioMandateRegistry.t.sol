@@ -1044,6 +1044,16 @@ contract PortfolioMandateRegistryTest is Test {
         p.proposalWindowSeconds = 300;
         p.executionWindowSeconds = 600;
         p.cooldownSeconds = 60;
+        p.scoring = PortfolioTypes.ScoringConfig({
+            targetWidthTicks: 1_200,
+            maxWidthForPenalty: 2_400,
+            maxCenterDeviationTicks: 300,
+            allocationWeight: 250_000,
+            widthWeight: 250_000,
+            centerWeight: 200_000,
+            rewardWeight: 200_000,
+            budgetWeight: 100_000
+        });
 
         p.permittedPools = new bytes32[](2);
         p.permittedPools[0] = PoolId.unwrap(poolA.toId());
@@ -1106,18 +1116,22 @@ contract PortfolioMandateRegistryTest is Test {
         return uint64(block.timestamp + 60);
     }
 
-    /// @dev Scoring parameters snapshotted from the live mandate, mirroring how a coordinator copies
-    ///      them at submission so a later update cannot rescore a stored proposal.
+    /// @dev Scoring parameters snapshotted from the live mandate, exactly as the coordinator builds
+    ///      them, so a later update cannot rescore a stored proposal.
     function _scoringParams() private view returns (PortfolioScoringLib.Params memory params) {
         PortfolioTypes.PortfolioMandate memory m = mandates.mandateOf(portfolioId);
-        params.targetWidthTicks = uint32(uint24(TICK_UPPER - TICK_LOWER));
-        params.maxWidthForPenalty = 2_400;
-        params.maxCenterDeviationTicks = 300;
+        params.targetWidthTicks = m.scoring.targetWidthTicks;
+        params.maxWidthForPenalty = m.scoring.maxWidthForPenalty;
+        params.maxCenterDeviationTicks = m.scoring.maxCenterDeviationTicks;
         params.maxKeeperReward = m.maxKeeperReward;
         params.maxPortfolioAmount0 = m.maxPortfolioAmount0;
         params.maxPortfolioAmount1 = m.maxPortfolioAmount1;
         params.weights = PortfolioScoringLib.Weights({
-            allocation: 250_000, width: 250_000, center: 200_000, reward: 200_000, budget: 100_000
+            allocation: m.scoring.allocationWeight,
+            width: m.scoring.widthWeight,
+            center: m.scoring.centerWeight,
+            reward: m.scoring.rewardWeight,
+            budget: m.scoring.budgetWeight
         });
     }
 

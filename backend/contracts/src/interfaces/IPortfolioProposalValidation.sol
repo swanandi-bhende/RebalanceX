@@ -15,6 +15,17 @@ interface IPortfolioProposalValidation {
         view
         returns (bool ok, bytes4 reason);
 
+    /// @notice Re-validate an already-selected plan in the transaction that executes it.
+    /// @dev Same checks as `validatePlan` except the proposal window: at execution the proposal
+    ///      deadline is necessarily in the past, so this variant instead requires
+    ///      `plan.executionDeadline >= block.timestamp`. Everything else — identity, liveness,
+    ///      versions, membership, round, keeper field, hash, reward cap, coverage, ranges, capital
+    ///      bound and every budget — is rechecked against live state.
+    function validateExecution(bytes32 portfolioId, PortfolioTypes.PortfolioPlan calldata plan)
+        external
+        view
+        returns (bool ok, bytes4 reason);
+
     /// @notice Deterministic commitment to every plan field except `planHash` itself.
     /// @dev The same value keepers and the frontend compute before submitting; a plan whose stored
     ///      `planHash` does not match its contents fails validation with `PLAN_HASH_MISMATCH`.

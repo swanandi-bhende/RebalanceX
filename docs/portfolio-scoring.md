@@ -4,8 +4,9 @@ Source: [PortfolioScoringLib.sol](../backend/contracts/src/portfolio/PortfolioSc
 [PortfolioScoringLib.t.sol](../backend/contracts/test/PortfolioScoringLib.t.sol).
 
 `PortfolioScoringLib` scores a complete, already-validated `PortfolioPlan` against a snapshot of the
-portfolio mandate. Lower is better. Every function is `internal pure`: the same inputs always produce
-the same breakdown, and no price, timestamp, caller or mandate re-read can change it.
+portfolio mandate. Lower is better. It is a linked `public pure` library, so the coordinator (and the
+tests) call the same deployed code instead of inlining it: the same inputs always produce the same
+breakdown, and no price, timestamp, caller or mandate re-read can change it.
 
 It reuses the V1 principles — fixed-point penalties in `[0, 1e18]`, ppm weights summing to `1e6`, a
 per-component cap, and "hard constraints are filtered before scoring" — but it is a separate library
@@ -125,11 +126,10 @@ Identical ranks compare as not-better in both directions.
 PortfolioScoringLib.Breakdown memory b = /* returned by score */;
 // b.allocationPenalty, b.widthPenalty, b.centerPenalty, b.rewardPenalty, b.budgetPenalty
 // b.allocationWeight, b.widthWeight, b.centerWeight, b.rewardWeight, b.budgetWeight  (ppm)
-// b.weightScale (1e6), b.score
+// b.score
 ```
 
-Verify:
-`(A*aW + W*wW + C*cW + R*rW + B*bW) / b.weightScale == b.score`.
+Verify: `(A*aW + W*wW + C*cW + R*rW + B*bW) / 1_000_000 == b.score`.
 `computeScore(b)` returns exactly that, and rejects a tampered breakdown.
 
 ### Worked example
@@ -163,3 +163,22 @@ score = (1e17*200_000 + 5e16*200_000 + 0 + 2e17*300_000 + 5e17*100_000) / 1e6
 - Gas cost, which is keeper-private.
 
 `ScoringLib` (V1) and `RebalanceCoordinator` are unchanged by this library.
+
+## 8. How Phase 2 wires it in
+
+- **Parameters live in the mandate.** `PortfolioTypes.ScoringConfig` (target width, width and centre
+  normalisers, five weights) is part of `MandateParams`, so it is LP-set, versioned with
+  `mandateVersion` and validated at create/update (weight sum, 50 % per-component cap, non-zero
+  normalisers). A keeper never supplies a scoring input.
+- **Snapshot at submission.** `PortfolioCoordinator.submitProposal` builds `Params` from
+  `mandateOf(portfolioId)` plus the plan's legs, effective totals and reward, calls `score`, and stores
+  the returned `Breakdown` on the proposal. `PortfolioCoordinator._scoringParams` is the only place
+  that maps mandate fields to the library's parameter struct.
+- **Snapshot at round open.** The round stores `mandateVersion`, `portfolioVersion`,
+  `membershipVersion` and `membershipHash`. While the round is open the vault's `activeRoundId` blocks
+  mandate/allocation/membership updates, so the mandate that produced a breakdown cannot change under
+  it; execution re-reads and rejects any difference.
+- **Ranking at finalisation.** `finalizeRound` compares stored breakdowns with `isBetter`, so offline
+  reproduction only needs the stored proposals (score, reward, plan deadline, keeper, plan hash).
+- **Execution** calls `validateExecution` (the proposal-window-free variant) and never rescoring: the
+  stored breakdown is the record of why a plan won.

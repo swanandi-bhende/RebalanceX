@@ -8,6 +8,7 @@ import {IPortfolioMandate} from "./interfaces/IPortfolioMandate.sol";
 import {IPortfolioRegistry} from "./interfaces/IPortfolioRegistry.sol";
 import {PortfolioAllocationLib} from "./portfolio/PortfolioAllocationLib.sol";
 import {PortfolioPlanReasons} from "./portfolio/PortfolioPlanReasons.sol";
+import {PortfolioScoringLib} from "./portfolio/PortfolioScoringLib.sol";
 import {PortfolioTypes} from "./portfolio/PortfolioTypes.sol";
 
 /// @dev Minimal portfolio custody surface the mandate needs.
@@ -210,8 +211,30 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         override
         returns (bool ok, bytes4 reason)
     {
+        return _validate(portfolioId, plan, false);
+    }
+
+    /// @notice Validate a plan in the transaction that executes it.
+    /// @dev Identical to `validatePlan` except for the deadline phase: the proposal window has by
+    ///      definition closed, so the proposal deadline is not re-windowed and the execution
+    ///      deadline must still be in the future. Reusing every other check means an execution can
+    ///      never trust a budget, membership or version that was true only at submission.
+    function validateExecution(bytes32 portfolioId, PortfolioTypes.PortfolioPlan calldata plan)
+        external
+        view
+        override
+        returns (bool ok, bytes4 reason)
+    {
+        return _validate(portfolioId, plan, true);
+    }
+
+    function _validate(bytes32 portfolioId, PortfolioTypes.PortfolioPlan calldata plan, bool atExecution)
+        private
+        view
+        returns (bool ok, bytes4 reason)
+    {
         PortfolioTypes.PortfolioMandate storage m = _mandates[portfolioId];
-        reason = _validateBindings(portfolioId, plan, m);
+        reason = _validateBindings(portfolioId, plan, m, atExecution);
         if (reason != PortfolioPlanReasons.NONE) return (false, reason);
 
         IPortfolioMandateVault vault = IPortfolioMandateVault(m.vault);
@@ -268,7 +291,8 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
     function _validateBindings(
         bytes32 portfolioId,
         PortfolioTypes.PortfolioPlan calldata plan,
-        PortfolioTypes.PortfolioMandate storage m
+        PortfolioTypes.PortfolioMandate storage m,
+        bool atExecution
     ) private view returns (bytes4) {
         if (plan.portfolioId != portfolioId) {
             return PortfolioPlanReasons.PORTFOLIO_ID_MISMATCH;
@@ -292,10 +316,15 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         if (PortfolioTypes.hashPlan(copy) != plan.planHash) return PortfolioPlanReasons.PLAN_HASH_MISMATCH;
 
         if (plan.requestedReward > m.maxKeeperReward) return PortfolioPlanReasons.REWARD_ABOVE_CAP;
-        // One code for both deadlines: the proposal deadline must sit inside the proposal window,
-        // and execution must be scheduled after it and inside the execution window. `_validateParams`
-        // guarantees `executionWindowSeconds >= proposalWindowSeconds`, so any acceptable proposal
-        // deadline still admits an execution deadline.
+        // One code for both deadlines. At submission the proposal deadline must sit inside the
+        // proposal window and execution must be scheduled after it and inside the execution window;
+        // `_validateParams` guarantees `executionWindowSeconds >= proposalWindowSeconds`, so any
+        // acceptable proposal deadline still admits an execution deadline. At execution the proposal
+        // window has closed by definition, so only the execution deadline is re-windowed.
+        if (atExecution) {
+            if (plan.executionDeadline < block.timestamp) return PortfolioPlanReasons.DEADLINE_INVALID;
+            return PortfolioPlanReasons.NONE;
+        }
         if (
             plan.proposalDeadline < block.timestamp || plan.proposalDeadline > block.timestamp + m.proposalWindowSeconds
         ) return PortfolioPlanReasons.DEADLINE_INVALID;
@@ -408,6 +437,7 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
         m.proposalWindowSeconds = p.proposalWindowSeconds;
         m.executionWindowSeconds = p.executionWindowSeconds;
         m.cooldownSeconds = p.cooldownSeconds;
+        m.scoring = p.scoring;
 
         delete m.targetWeightBps;
         uint256 weights = p.targetWeightBps.length;
@@ -459,6 +489,21 @@ contract PortfolioMandateRegistry is IPortfolioMandate {
             revert InvalidWindow(p.executionWindowSeconds);
         }
         if (p.cooldownSeconds > MAX_WINDOW) revert InvalidWindow(p.cooldownSeconds);
+
+        // Scoring preferences are owner-set and versioned with the rest of the mandate. The weights
+        // must be a real distribution, and both normalisers must be non-zero so no component is
+        // silently disabled by a zero divisor.
+        PortfolioTypes.ScoringConfig calldata sc = p.scoring;
+        if (sc.maxWidthForPenalty == 0 || sc.maxCenterDeviationTicks == 0) revert InvalidWeights();
+        if (
+            sc.allocationWeight > PortfolioScoringLib.MAX_WEIGHT || sc.widthWeight > PortfolioScoringLib.MAX_WEIGHT
+                || sc.centerWeight > PortfolioScoringLib.MAX_WEIGHT || sc.rewardWeight > PortfolioScoringLib.MAX_WEIGHT
+                || sc.budgetWeight > PortfolioScoringLib.MAX_WEIGHT
+        ) revert InvalidWeights();
+        if (
+            uint256(sc.allocationWeight) + sc.widthWeight + sc.centerWeight + sc.rewardWeight + sc.budgetWeight
+                != PortfolioScoringLib.WEIGHT_SCALE
+        ) revert InvalidWeights();
         // A shorter execution window than the proposal window can make a valid proposal deadline
         // unsatisfiable: no execution deadline may precede it and all must fit the execution window.
         // Rejecting the pair here means a mandate can never be configured with unusable windows.

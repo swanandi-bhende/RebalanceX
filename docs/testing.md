@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-28**: **411 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15, 166 V2 Phase 1 tests in §16 and 18 scoring-library tests in §16a; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-28**: **440 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15, 166 V2 Phase 1 tests in §16, 18 scoring-library tests in §16a and 29 portfolio-coordinator tests in §16b; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -657,8 +657,9 @@ forge test --root backend/contracts --match-contract PortfolioAllocationLibTest 
 | `test_ConservationWithinRoundingTolerance` / `test_AbsDiff` | conservation is symmetric and bounded by one wei per position |
 | `test_Token1ValueAtParity` / `test_Token1ValueOverflowReverts` | same-pair valuation at 1:1 and a hard revert instead of a wrap |
 
-These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a, bring the suite total to **411**
-(221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring).
+These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a and the 29 coordinator tests in §16b,
+bring the suite total to **440** (221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring + 29
+portfolio coordinator).
 
 ## 16a. Portfolio scoring (18 tests)
 
@@ -688,3 +689,45 @@ forge test --root backend/contracts --match-contract PortfolioScoringLibTest -vv
 | `test_BreakdownRecomputesToItsScore` | the exposed breakdown is self-consistent through `computeScore` |
 | `test_InvalidInputsAreRejected` | empty/oversized plans, mismatched target or reference lengths, weights above 10,000 |
 | `test_EqualScoreTieBreaksAreTotalAndOrdered` | equal scores break on reward, then deadline, then keeper, then plan hash, and a lower score always wins |
+
+## 16b. Portfolio coordinator (29 tests)
+
+`PortfolioCoordinatorTest` runs the full V2 stack on a local v4 deployment: PoolManager, per-pool
+PositionManager, mined hook, authorization registry, portfolio factory/vault, portfolio mandate
+registry, keeper registry, portfolio reward escrow and the coordinator. It also covers the escrow's
+payout and refund guards, which only exist for this flow.
+
+```bash
+forge test --root backend/contracts --match-contract PortfolioCoordinatorTest -vv
+```
+
+| Test | Proves |
+| --- | --- |
+| `test_OpenRoundSnapshotsState` | the round stores mandate/portfolio/membership versions and hash, deadlines, and both sides of the round lock agree |
+| `test_OpenRoundRequiresTrigger` | an in-range portfolio is not triggered; an out-of-range one opens |
+| `test_OpenRoundRejectsDuplicateRound` | one round per portfolio, with the open round id in the error |
+| `test_OpenRoundRejectsCooldown` | the cooldown starts at `lastExecutedAt`, blocks the next open, and expires |
+| `test_OpenRoundRequiresFundedEscrow` | an underfunded escrow cannot open a round |
+| `test_OpenRoundRequiresPortfolioCoordinator` | a vault bound to no coordinator cannot be driven |
+| `test_RoundLockFreezesConfiguration` | while open, allocation and mandate updates revert, so scoring inputs cannot move |
+| `test_SubmitScoresAndStoresPlan` | a valid plan is scored, the breakdown equals the pure library result, and the weights are the mandate's |
+| `test_SubmitRecordsRejectedPlanWithReason` | a bad portfolio binding is stored as `Rejected` with zero score and still counted |
+| `test_SubmitRejectsInvalidRangeWithReason` | an inverted range is rejected with the mandate's `RANGE_INVALID` |
+| `test_SubmitRejectsWrongKeeperBinding` / `test_SubmitRejectsIneligibleKeeper` | `plan.keeper == msg.sender` and keeper eligibility are enforced before storage |
+| `test_SubmitAfterProposalDeadlineReverts` | submissions close with the proposal window |
+| `test_FinalizeBeforeDeadlineReverts` | finalisation is only after the window |
+| `test_FinalizeSelectsLowestScore` | lowest score wins and the round adopts that plan's execution deadline |
+| `test_FinalizeTieBreaksOnKeeperAddress` | equal score, reward and deadline resolve on the lower keeper address, independent of order |
+| `test_FinalizeRejectsIneligibleKeeperAndFallsBack` | a keeper that drops below the bond mid-round is rejected and the next best wins |
+| `test_FinalizeWithoutProposalsExpiresRound` | no proposals → `Expired`, lock released, round terminal, next round can open |
+| `test_ExecuteRequiresSelectedKeeper` | only the selected keeper may execute |
+| `test_ExecuteAfterExecutionDeadlineReverts` | the execution window is enforced |
+| `test_ExecuteRechecksCampaignTickDrift` | a plan valid at submission is refused when the live tick is outside its drift budget |
+| `test_ExecuteRechecksPoolEnablement` | a pool disabled after selection blocks execution |
+| `test_ExecuteRechecksKeeperEligibility` | a keeper who unstakes after selection cannot execute |
+| `test_ExecuteFailureRecordsFailedStateAndPaysNothing` | the vault revert is recorded as `Failed`, the lock is released, nothing is paid, and the round is terminal |
+| `test_ExpireAfterExecutionDeadline` | permissionless expiry records the keeper's missed commitment and blocks execution |
+| `test_ExpireBeforeDeadlineReverts` | expiry is only after the execution deadline |
+| `test_CancelByOwnerAndAdmin` | owner/admin cancellation, stranger rejection, double cancel rejection, selected proposal cancelled too |
+| `test_EscrowPaysOnlyTheCoordinatorOncePerRound` | foreign payer rejected, one payout per round id, mandate cap enforced |
+| `test_EscrowRefundRequiresClosedMandate` | refund only after closure, and the full balance returns to the LP |

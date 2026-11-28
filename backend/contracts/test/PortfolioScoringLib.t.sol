@@ -6,55 +6,17 @@ import {Test} from "forge-std/Test.sol";
 import {PortfolioScoringLib} from "../src/portfolio/PortfolioScoringLib.sol";
 import {PortfolioTypes} from "../src/portfolio/PortfolioTypes.sol";
 
-/// @dev The library is `internal`, so the tests call it through a harness that keeps the exact
-///      function shapes and does no arithmetic of its own.
-contract PortfolioScoringHarness {
-    function score(
-        PortfolioTypes.PositionPlan[] calldata plans,
-        uint16[] calldata targetWeightsBps,
-        int24[] calldata referenceTicks,
-        uint256 total0,
-        uint256 total1,
-        uint256 requestedReward,
-        PortfolioScoringLib.Params calldata params
-    ) external pure returns (PortfolioScoringLib.Breakdown memory) {
-        return PortfolioScoringLib.score(
-            plans, targetWeightsBps, referenceTicks, total0, total1, requestedReward, params
-        );
-    }
-
-    function computeScore(PortfolioScoringLib.Breakdown calldata b) external pure returns (uint256) {
-        PortfolioScoringLib.Breakdown memory breakdown = b;
-        return PortfolioScoringLib.computeScore(breakdown);
-    }
-
-    function isBetter(PortfolioScoringLib.Rank calldata a, PortfolioScoringLib.Rank calldata b)
-        external
-        pure
-        returns (bool)
-    {
-        PortfolioScoringLib.Rank memory first = a;
-        PortfolioScoringLib.Rank memory second = b;
-        return PortfolioScoringLib.isBetter(first, second);
-    }
-}
-
 /// @notice Portfolio scoring: exact arithmetic, bounds, weight validation, determinism, tie-breaks
-///         and the documented aggregation rules.
+///         and the documented aggregation rules. The library is a linked library, so the tests call
+///         the same deployed entry points a coordinator does — no harness, no second implementation.
 contract PortfolioScoringLibTest is Test {
     uint256 constant SCALE = 1e18;
     uint32 constant WEIGHT_SCALE = 1_000_000;
 
-    PortfolioScoringHarness harness;
-
-    function setUp() public {
-        harness = new PortfolioScoringHarness();
-    }
-
     // ------------------------------------------------------------------ components
 
     function test_PerfectPlanScoresZero() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         PortfolioScoringLib.Breakdown memory b = _score(plans, _targets(2, 5_000), _refs(2, 0), 0, 0, 0, _params());
 
         assertEq(b.allocationPenalty, 0);
@@ -67,14 +29,14 @@ contract PortfolioScoringLibTest is Test {
 
     function test_AllocationPenaltyIsTotalVariation() public view {
         // sum |diff| = 2_000 bps, so half the portfolio has to move: 1_000 bps = 10%.
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         plans[0].targetWeightBps = 6_000;
         plans[1].targetWeightBps = 4_000;
         PortfolioScoringLib.Breakdown memory b = _score(plans, _targets(2, 5_000), _refs(2, 0), 0, 0, 0, _params());
         assertEq(b.allocationPenalty, 1e17, "1_000 bps of 10_000");
 
         // Fully disjoint allocations: 10_000 bps of movement, the maximum.
-        plans = _plans(2, 1200, 0);
+        plans = _plans(2, 1200);
         plans[0].targetWeightBps = 10_000;
         plans[1].targetWeightBps = 0;
         uint16[] memory targets = new uint16[](2);
@@ -85,7 +47,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_WidthPenaltyAveragesLegsEqually() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         // Leg 0: |1_080 - 1_200| / 2_400 = 5e16. Leg 1: |1_440 - 1_200| / 2_400 = 1e17.
         plans[0].tickLower = -540;
         plans[0].tickUpper = 540;
@@ -98,7 +60,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_WidthPenaltyClampsAboveTheNormaliser() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 6000, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 6000);
         PortfolioScoringLib.Breakdown memory b = _score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, _params());
         // |6_000 - 1_200| / 2_400 = 2e18, clamped to the scale.
         assertEq(b.widthPenalty, SCALE);
@@ -107,7 +69,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_CenterPenaltyUsesIntegerMidpoint() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200);
         plans[0].tickLower = -540;
         plans[0].tickUpper = 660; // centre 60
         PortfolioScoringLib.Breakdown memory b = _score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, _params());
@@ -121,7 +83,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_RewardPenaltyBoundaries() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200);
         assertEq(_score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, _params()).rewardPenalty, 0);
         assertEq(
             _score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 5e17, _params()).rewardPenalty, 5e17, "half the cap"
@@ -139,7 +101,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_BudgetPenaltyUsesTheLargerLeg() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200);
         PortfolioScoringLib.Breakdown memory b =
             _score(plans, _targets(1, 6_000), _refs(1, 0), 50e18, 25e18, 0, _params());
         assertEq(b.budgetPenalty, 5e17, "token0 uses half of a 100-token cap");
@@ -154,7 +116,7 @@ contract PortfolioScoringLibTest is Test {
     /// @dev Every weight component is a documented switch: a zero normaliser disables its component
     ///      rather than dividing by zero or reporting a misleading penalty.
     function test_ZeroNormalisersDisableComponents() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 6000, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 6000);
         PortfolioScoringLib.Params memory params = _params();
         params.maxWidthForPenalty = 0;
         params.maxCenterDeviationTicks = 0;
@@ -173,7 +135,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_EmptyTargetsDisableAllocationComponent() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         plans[0].targetWeightBps = 9_000;
         plans[1].targetWeightBps = 1_000;
         PortfolioScoringLib.Breakdown memory b = _score(plans, new uint16[](0), _refs(2, 0), 0, 0, 0, _params());
@@ -181,7 +143,7 @@ contract PortfolioScoringLibTest is Test {
     }
 
     function test_ScoreIsBoundedForExtremeInputs() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(4, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(4, 1200);
         for (uint256 i; i < 4; ++i) {
             plans[i].tickLower = -887_272;
             plans[i].tickUpper = 887_272;
@@ -210,7 +172,7 @@ contract PortfolioScoringLibTest is Test {
     // ------------------------------------------------------------------ combination
 
     function test_WeightedScoreIsExact() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         PortfolioScoringLib.Params memory params = _params();
         params.targetWidthTicks = 1_080;
         params.weights = _weights(200_000, 200_000, 200_000, 300_000, 100_000);
@@ -235,11 +197,10 @@ contract PortfolioScoringLibTest is Test {
         assertEq(b.centerWeight, 200_000);
         assertEq(b.rewardWeight, 300_000);
         assertEq(b.budgetWeight, 100_000);
-        assertEq(b.weightScale, WEIGHT_SCALE);
     }
 
     function test_ScoreIsDeterministic() public {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         PortfolioScoringLib.Params memory params = _params();
 
         PortfolioScoringLib.Breakdown memory first =
@@ -253,40 +214,37 @@ contract PortfolioScoringLibTest is Test {
         assertEq(first.rewardPenalty, second.rewardPenalty);
         assertEq(first.budgetPenalty, second.budgetPenalty);
 
-        // A second harness instance is a different contract, and still produces the same numbers.
-        PortfolioScoringHarness other = new PortfolioScoringHarness();
-        PortfolioScoringLib.Breakdown memory third =
-            other.score(plans, _targets(2, 6_000), _refs(2, 0), 50e18, 25e18, 2e17, params);
-        assertEq(third.score, first.score);
+        // The constants are the documented scales; nothing in a call depends on caller state.
+        assertEq(PortfolioScoringLib.WEIGHT_SCALE, WEIGHT_SCALE);
+        assertEq(PortfolioScoringLib.MAX_WEIGHT, 500_000);
     }
 
     // ------------------------------------------------------------------ weights
 
     function test_WeightsMustSumToOneMillion() public {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200);
         PortfolioScoringLib.Params memory params = _params();
         params.weights = _weights(200_000, 200_000, 200_000, 300_000, 99_999);
         vm.expectRevert(PortfolioScoringLib.InvalidScoringWeights.selector);
-        this.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
     }
 
     function test_WeightAboveMaximumIsRejected() public {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200);
         PortfolioScoringLib.Params memory params = _params();
         // 500_001 + 100_000 * 4 = 900_001, so the sum is wrong too; the cap is checked first.
         params.weights = _weights(500_001, 125_000, 125_000, 125_000, 124_999);
         vm.expectRevert(PortfolioScoringLib.InvalidScoringWeights.selector);
-        this.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
 
         // A legal sum cannot hide an oversized weight either.
         params.weights = _weights(500_001, 200_000, 100_000, 100_000, 99_999);
         vm.expectRevert(PortfolioScoringLib.InvalidScoringWeights.selector);
-        this.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
     }
 
     function test_ComponentAboveScaleIsRejected() public {
         PortfolioScoringLib.Breakdown memory b;
-        b.weightScale = WEIGHT_SCALE;
         b.allocationWeight = 200_000;
         b.widthWeight = 200_000;
         b.centerWeight = 200_000;
@@ -294,14 +252,14 @@ contract PortfolioScoringLibTest is Test {
         b.budgetWeight = 100_000;
         b.widthPenalty = SCALE + 1;
         vm.expectRevert(PortfolioScoringLib.InvalidScoreComponent.selector);
-        harness.computeScore(b);
+        PortfolioScoringLib.computeScore(b);
     }
 
     function test_BreakdownRecomputesToItsScore() public view {
-        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(2, 1200);
         PortfolioScoringLib.Breakdown memory b =
             _score(plans, _targets(2, 6_000), _refs(2, 0), 50e18, 25e18, 2e17, _params());
-        assertEq(harness.computeScore(b), b.score, "the exposed breakdown is self-consistent");
+        assertEq(PortfolioScoringLib.computeScore(b), b.score, "the exposed breakdown is self-consistent");
     }
 
     // ------------------------------------------------------------------ inputs
@@ -310,27 +268,27 @@ contract PortfolioScoringLibTest is Test {
         PortfolioScoringLib.Params memory params = _params();
 
         vm.expectRevert(PortfolioScoringLib.InvalidScoringInput.selector);
-        this.score(_plans(0, 1200, 0), new uint16[](0), new int24[](0), 0, 0, 0, params);
+        PortfolioScoringLib.score(_plans(0, 1200), new uint16[](0), new int24[](0), 0, 0, 0, params);
 
         vm.expectRevert(PortfolioScoringLib.InvalidScoringInput.selector);
-        this.score(_plans(5, 1200, 0), _targets(5, 2_000), _refs(5, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(_plans(5, 1200), _targets(5, 2_000), _refs(5, 0), 0, 0, 0, params);
 
         vm.expectRevert(PortfolioScoringLib.InvalidScoringInput.selector);
-        this.score(_plans(2, 1200, 0), _targets(1, 6_000), _refs(2, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(_plans(2, 1200), _targets(1, 6_000), _refs(2, 0), 0, 0, 0, params);
 
         vm.expectRevert(PortfolioScoringLib.InvalidScoringInput.selector);
-        this.score(_plans(2, 1200, 0), _targets(2, 6_000), _refs(1, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(_plans(2, 1200), _targets(2, 6_000), _refs(1, 0), 0, 0, 0, params);
 
-        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200, 0);
+        PortfolioTypes.PositionPlan[] memory plans = _plans(1, 1200);
         plans[0].targetWeightBps = 10_001;
         vm.expectRevert(PortfolioScoringLib.InvalidScoringInput.selector);
-        this.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(plans, _targets(1, 6_000), _refs(1, 0), 0, 0, 0, params);
 
-        plans = _plans(1, 1200, 0);
+        plans = _plans(1, 1200);
         uint16[] memory badTargets = new uint16[](1);
         badTargets[0] = 10_001;
         vm.expectRevert(PortfolioScoringLib.InvalidScoringInput.selector);
-        this.score(plans, badTargets, _refs(1, 0), 0, 0, 0, params);
+        PortfolioScoringLib.score(plans, badTargets, _refs(1, 0), 0, 0, 0, params);
     }
 
     // ------------------------------------------------------------------ tie-breaks
@@ -339,34 +297,34 @@ contract PortfolioScoringLibTest is Test {
         PortfolioScoringLib.Rank memory a = _rank();
         PortfolioScoringLib.Rank memory b = _rank();
 
-        assertFalse(harness.isBetter(a, b), "identical ranks are not strictly better");
-        assertFalse(harness.isBetter(b, a));
+        assertFalse(PortfolioScoringLib.isBetter(a, b), "identical ranks are not strictly better");
+        assertFalse(PortfolioScoringLib.isBetter(b, a));
 
         b.requestedReward = 6e17;
-        assertTrue(harness.isBetter(a, b), "lower reward wins at equal score");
-        assertFalse(harness.isBetter(b, a));
+        assertTrue(PortfolioScoringLib.isBetter(a, b), "lower reward wins at equal score");
+        assertFalse(PortfolioScoringLib.isBetter(b, a));
 
         b = _rank();
         b.proposalDeadline = 200;
-        assertTrue(harness.isBetter(a, b), "earlier proposal deadline wins");
-        assertFalse(harness.isBetter(b, a));
+        assertTrue(PortfolioScoringLib.isBetter(a, b), "earlier proposal deadline wins");
+        assertFalse(PortfolioScoringLib.isBetter(b, a));
 
         b = _rank();
         b.keeper = address(0xB);
-        assertTrue(harness.isBetter(a, b), "lower keeper address wins");
-        assertFalse(harness.isBetter(b, a));
+        assertTrue(PortfolioScoringLib.isBetter(a, b), "lower keeper address wins");
+        assertFalse(PortfolioScoringLib.isBetter(b, a));
 
         b = _rank();
         b.planHash = keccak256("later");
-        assertTrue(harness.isBetter(a, b), "lower plan hash completes the order");
-        assertFalse(harness.isBetter(b, a));
+        assertTrue(PortfolioScoringLib.isBetter(a, b), "lower plan hash completes the order");
+        assertFalse(PortfolioScoringLib.isBetter(b, a));
 
         // Score dominates every tie-breaker.
         b = _rank();
         b.score = 1;
         b.requestedReward = type(uint256).max;
         b.keeper = address(type(uint160).max);
-        assertTrue(harness.isBetter(b, a), "a lower score always wins");
+        assertTrue(PortfolioScoringLib.isBetter(b, a), "a lower score always wins");
     }
 
     // ------------------------------------------------------------------ helpers
@@ -391,19 +349,15 @@ contract PortfolioScoringLibTest is Test {
         });
     }
 
-    /// @dev `count` legs of the given tick width, all centred on 0 and weighted 60/40 for two legs.
-    function _plans(uint256 count, int24 width, int24 center)
-        private
-        pure
-        returns (PortfolioTypes.PositionPlan[] memory plans)
-    {
+    /// @dev `count` legs of the given tick width, all centred on 0 with equal weights.
+    function _plans(uint256 count, int24 width) private pure returns (PortfolioTypes.PositionPlan[] memory plans) {
         plans = new PortfolioTypes.PositionPlan[](count);
         for (uint256 i; i < count; ++i) {
             plans[i] = PortfolioTypes.PositionPlan({
                 slot: uint8(i),
                 vault: address(0),
-                tickLower: center - width / 2,
-                tickUpper: center + width / 2,
+                tickLower: -width / 2,
+                tickUpper: width / 2,
                 referenceTick: 0,
                 maxTickDrift: 0,
                 targetWeightBps: count == 0 ? 0 : uint16(10_000 / count),
@@ -443,18 +397,6 @@ contract PortfolioScoringLibTest is Test {
         uint256 reward,
         PortfolioScoringLib.Params memory params
     ) private view returns (PortfolioScoringLib.Breakdown memory) {
-        return harness.score(plans, targets, refs, total0, total1, reward, params);
-    }
-
-    function score(
-        PortfolioTypes.PositionPlan[] calldata plans,
-        uint16[] calldata targets,
-        int24[] calldata refs,
-        uint256 total0,
-        uint256 total1,
-        uint256 reward,
-        PortfolioScoringLib.Params calldata params
-    ) external view returns (PortfolioScoringLib.Breakdown memory) {
-        return harness.score(plans, targets, refs, total0, total1, reward, params);
+        return PortfolioScoringLib.score(plans, targets, refs, total0, total1, reward, params);
     }
 }

@@ -9,8 +9,9 @@ import {PortfolioTypes} from "./PortfolioTypes.sol";
 /// @notice Deterministic portfolio-level proposal scoring: normalised penalties combined by bounded
 ///         weights, lower is better.
 /// @dev Deliberate rules:
-///      - `internal pure` only. The same inputs always produce the same breakdown, and no mandate,
-///        price, timestamp or caller can change a score that was computed from explicit inputs.
+///      - Pure, and a linked library (`public` entry points) so the coordinator does not inline the
+///        arithmetic and approach EIP-170. The same inputs always produce the same breakdown, and no
+///        mandate, price, timestamp or caller can change a score computed from explicit inputs.
 ///      - Every component is normalised into `[0, SCORE_SCALE]` before any weight is applied, so a
 ///        weight is a share of the score and never a unit conversion.
 ///      - All arithmetic is integer with documented scales. Nothing here reads a price, an APR, a
@@ -82,7 +83,6 @@ library PortfolioScoringLib {
         uint32 centerWeight;
         uint32 rewardWeight;
         uint32 budgetWeight;
-        uint32 weightScale;
         uint256 score;
     }
 
@@ -112,7 +112,7 @@ library PortfolioScoringLib {
         uint256 total1,
         uint256 requestedReward,
         Params memory params
-    ) internal pure returns (Breakdown memory b) {
+    ) public pure returns (Breakdown memory b) {
         uint256 count = plans.length;
         if (count == 0 || count > MAX_POSITIONS) revert InvalidScoringInput();
         if (referenceTicks.length != count) revert InvalidScoringInput();
@@ -130,7 +130,6 @@ library PortfolioScoringLib {
         b.centerWeight = params.weights.center;
         b.rewardWeight = params.weights.reward;
         b.budgetWeight = params.weights.budget;
-        b.weightScale = WEIGHT_SCALE;
         b.score = computeScore(b);
     }
 
@@ -138,7 +137,7 @@ library PortfolioScoringLib {
     /// @dev Validates weights and components, so a caller cannot build an out-of-range breakdown and
     ///      overflow the multiply. Every penalty is at most `1e18` and every weight at most `5e5`, so
     ///      the weighted sum is at most `5e24`: checked arithmetic cannot overflow.
-    function computeScore(Breakdown memory b) internal pure returns (uint256) {
+    function computeScore(Breakdown memory b) public pure returns (uint256) {
         Weights memory w = Weights({
             allocation: b.allocationWeight,
             width: b.widthWeight,
@@ -161,7 +160,7 @@ library PortfolioScoringLib {
     /// @dev Lowest score, then lowest requested reward, then earliest proposal deadline (earlier
     ///      submission), then lowest keeper address, then lowest plan hash. The sequence makes the
     ///      comparison total, so the winner never depends on iteration order.
-    function isBetter(Rank memory a, Rank memory b) internal pure returns (bool) {
+    function isBetter(Rank memory a, Rank memory b) public pure returns (bool) {
         if (a.score != b.score) return a.score < b.score;
         if (a.requestedReward != b.requestedReward) return a.requestedReward < b.requestedReward;
         if (a.proposalDeadline != b.proposalDeadline) return a.proposalDeadline < b.proposalDeadline;
@@ -184,10 +183,9 @@ library PortfolioScoringLib {
         if (targetWeightsBps.length == 0) return 0;
         uint256 sumAbs;
         for (uint256 i; i < count; ++i) {
-            uint160 proposed = plans[i].targetWeightBps;
-            if (proposed > BPS) revert InvalidScoringInput();
-            uint160 target = targetWeightsBps[i];
-            if (target > BPS) revert InvalidScoringInput();
+            uint256 proposed = plans[i].targetWeightBps;
+            uint256 target = targetWeightsBps[i];
+            if (proposed > BPS || target > BPS) revert InvalidScoringInput();
             sumAbs += proposed >= target ? proposed - target : target - proposed;
         }
         uint256 variation = sumAbs / 2;

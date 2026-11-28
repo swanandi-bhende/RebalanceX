@@ -718,7 +718,24 @@ contract PortfolioVault is IPortfolioVault {
         emit ManagementResumed(portfolioId, owner);
     }
 
-    /// @notice Phase 2: execute a validated portfolio plan. Reverts until the coordinator exists.
+    /// @notice Open the single round slot. The coordinator owns the round lifecycle, the vault owns
+    ///         the lock that freezes membership, allocation and mandate updates while it is open.
+    function openRound(uint256 roundId) external override onlyCoordinator {
+        if (_activeRoundId != 0) revert MembershipLocked();
+        if (_status != PortfolioTypes.Status.Active) revert InvalidStatus();
+        if (roundId == 0) revert InvalidStatus();
+        _activeRoundId = roundId;
+    }
+
+    /// @notice Release the round slot after any terminal round state.
+    function closeRound() external override onlyCoordinator {
+        if (_activeRoundId == 0) revert InvalidStatus();
+        _activeRoundId = 0;
+    }
+
+    /// @notice Phase 2: execute a validated portfolio plan. The coordinator rechecks every binding
+    ///         before calling; the custody batch that moves liquidity is the next phase, so this
+    ///         still reverts `NotImplemented` and the coordinator records `Failed`.
     function executePlan(PortfolioTypes.PortfolioPlan calldata, uint64)
         external
         override

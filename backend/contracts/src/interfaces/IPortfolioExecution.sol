@@ -38,7 +38,17 @@ interface IPortfolioExecution {
     error PositionMandateMismatch(uint8 slot);
     error Reentrancy();
 
-    /// @notice Execute a validated plan. Phase 2 entry point; reverts `NotImplemented` for now.
+    /// @notice Open the portfolio's single round slot. Coordinator-only.
+    /// @dev A nonzero `activeRoundId` locks membership, allocation and mandate updates, so a round
+    ///      is scored against state that cannot move underneath it.
+    function openRound(uint256 roundId) external;
+
+    /// @notice Release the round slot. Coordinator-only; called on every terminal round state.
+    function closeRound() external;
+
+    /// @notice Execute a validated plan. Coordinator-only.
+    /// @dev Phase 2 wires the coordinator to this entry point; the custody batch itself is still
+    ///      `NotImplemented`, so an execution attempt ends in the coordinator's `Failed` state.
     function executePlan(PortfolioTypes.PortfolioPlan calldata plan, uint64 deadline)
         external
         returns (bytes32 executionId);
