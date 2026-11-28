@@ -126,27 +126,75 @@ struct RiskBudget {
 All hard limits are token units; no price is implied. `maxPositions` is additionally capped by the
 registry's gas-measured maximum (4).
 
-### Competition
+### Portfolio mandate and risk budget
 
-```solidity
-struct Competition {
-    uint32 proposalWindowSeconds;
-    uint32 cooldownSeconds;
-    uint32 widthWeight;
-    uint32 centerWeight;
-    uint32 rewardWeight;
-    uint256 maxKeeperReward;
-}
-```
+`PortfolioMandateRegistry` is the authoritative portfolio-level rulebook: one record per
+`portfolioId`, owned by that portfolio's LP. It is a rulebook, not custody — it never holds tokens
+and never calls PositionManager. `PortfolioVault.riskBudget` stays as the runtime guard used by the
+direct `allocate` call; the mandate is the portfolio-wide budget that `validatePlan` enforces across
+every position in a plan.
 
-Weights sum to 1,000,000 (parts per million) and each is capped at 800,000 so no single criterion can
-silently dominate. Phase 1 stores and validates the configuration; Phase 2 consumes it.
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `maxActivePositions` | count | `1..registry.maxPositions()` (4); a plan must have exactly this many or fewer positions |
+| `maxAmount0PerPosition` / `maxAmount1PerPosition` | token units | `> 0`; each planned position's `amount0`/`amount1` must fit |
+| `maxPortfolioAmount0` / `maxPortfolioAmount1` | token units | `> 0` and `>=` the per-position cap; the sum over the plan must fit |
+| `permittedPools[]` | pool ids | `1..16` unique **registered** pools; every planned slot's pool must be a member |
+| `poolMaxAmount0[]` / `poolMaxAmount1[]` | token units | parallel to `permittedPools`, `> 0` and `<=` the portfolio cap; the per-pool sum in a plan must fit |
+| `targetWeightBps[]` | basis points (10,000 = 100 %) | empty, or exactly `maxActivePositions` entries summing to 10,000 |
+| `maxWeightDeviationBps` | basis points | `<= 10,000`; with targets, a planned slot weight must sit in `target ± deviation` |
+| `maxKeeperReward` | token units | the plan's `requestedReward` must fit |
+| `proposalWindowSeconds` | seconds | `1..30 days`; how long proposals may be solicited |
+| `executionWindowSeconds` | seconds | `1..30 days`; also bounds a plan deadline from validation time |
+| `cooldownSeconds` | seconds | `0..30 days` between recorded executions |
+| `status` | enum | `Active`, `Paused`, `Closed` (`None` before creation) |
+| `version` | `uint32` | starts at 1, increments on every update |
+| `portfolioId`, `owner`, `vault` | identity | set at creation; the owner must equal `vault.owner()` |
+| `createdAt`, `updatedAt`, `lastExecutedAt` | unix seconds | `lastExecutedAt` is 0 until the coordinator reports an execution |
+
+Every limit is an integer token amount or basis-point share. No oracle, price feed or USD value is
+read anywhere, so the budgets are deterministic for any pair of arbitrary decimals: token amounts
+are only compared with token amounts of the same currency, and percentages are only compared with
+percentages. A portfolio whose two currencies have different decimals simply needs budgets expressed
+in each currency's own units.
+
+Creating a mandate requires the caller to equal the vault's `owner()` and the portfolio to be
+registered. `updateMandate`, `pauseMandate`, `resumeMandate` and `closeMandate` are owner-only;
+updates are blocked while `activeRoundId != 0`, and `Closed` is terminal. Closing or pausing a
+mandate never touches custody: the LP can still `exitAll` and withdraw.
+
+**Versioning and stale proposals.** A plan binds four values: `mandateVersion`, `portfolioVersion`
+(the vault's configuration version), `membershipVersion` and `membershipHash`. `updateMandate` bumps
+`mandateVersion`; `setAllocation`/`setRiskBudget` and membership changes bump the vault fields. Any
+membership, permitted-pool or risk-budget change therefore invalidates in-flight proposals through
+`STALE_MANDATE`, `STALE_PORTFOLIO` or `STALE_MEMBERSHIP` without a history table: only the live
+value can match.
+
+**Adding, removing and replacing positions.** Adding goes through `PortfolioVault.addPositions`:
+owner-only, idle, at most 4, one pair, enabled pools, and each new position must land in the
+mandate's permitted set and inside `maxActivePositions` or the next plan is rejected. Phase 1 has no
+per-slot removal; unwinding is portfolio-wide through `exitAll`. Replacing a position is therefore
+an add of a new slot (while capacity exists) followed by a full exit/re-create when capacity is
+needed; every membership change bumps `membershipVersion` and `membershipHash` and invalidates plans.
+
+`proposalWindowSeconds` is stored and bounded here; opening and closing the actual proposal window is
+the Phase 2 coordinator's call. `executionWindowSeconds` is already enforced by `validatePlan`
+(deadline must lie in `now .. now + executionWindow`), and `cooldownSeconds` is anchored by
+`recordExecution`.
+
+**Enforcement boundary.** Plan validation enforces the mandate over the whole position vector: count,
+per-position caps, per-pool sums, portfolio sums, permitted pools, weight band and weight sum, reward
+cap, deadline and all three versions. The custody-level guards stay in place underneath: pair
+invariant, pool registration/enablement, the 4-position bound and the vault's per-position risk
+budget on direct `allocate`. A direct controller `allocate` is bounded by the vault `RiskBudget`;
+mandate budgets apply to plan-driven allocation, which is the Phase 2 path.
 
 ### Execution state
 
 ```solidity
 struct PortfolioPlan {
     uint32 mandateVersion;
+    uint32 portfolioVersion;
     uint32 membershipVersion;
     bytes32 membershipHash;
     PositionPlan[] positions;
@@ -160,13 +208,15 @@ struct PositionPlan {
     int24 tickUpper;
     uint24 maxTickDrift;
     uint16 targetWeightBps;
+    uint128 amount0; // token0 units the plan would allocate
+    uint128 amount1; // token1 units the plan would allocate
 }
 ```
 
 `activeRoundId` in `PortfolioView` is the portfolio-level round pointer. It is 0 in Phase 1 and
-nonzero only while a round is open in Phase 2. Plan validation compares the plan's
-`mandateVersion`/`membershipVersion`/`membershipHash` with live state and rejects stale plans before
-scoring.
+nonzero only while a round is open in Phase 2. `PortfolioMandateRegistry.validatePlan` compares the
+plan's `mandateVersion`, `portfolioVersion`, `membershipVersion` and `membershipHash` with live state
+and rejects stale plans before scoring.
 
 ## 4. Interfaces
 
@@ -179,10 +229,11 @@ scoring.
 | [`IPortfolioRiskBudget`](../backend/contracts/src/interfaces/IPortfolioRiskBudget.sol) | risk-budget read and owner-only `setRiskBudget` |
 | [`IPortfolioProposalValidation`](../backend/contracts/src/interfaces/IPortfolioProposalValidation.sol) | stateless `validatePlan` and `planHash`; reason codes in `PortfolioPlanReasons` |
 | [`IPortfolioExecution`](../backend/contracts/src/interfaces/IPortfolioExecution.sol) | `executePlan`, `exitAll`, `deposit`, `withdraw`, status, active round, execution events |
+| [`IPortfolioMandate`](../backend/contracts/src/interfaces/IPortfolioMandate.sol) | portfolio rulebook: create/update/pause/resume/close, budgets, permitted pools, weights, keeper limits, versioned `validatePlan` |
 | [`IPortfolioVault`](../backend/contracts/src/interfaces/IPortfolioVault.sol) | aggregate custody surface: identity, membership, allocation weights, risk budgets, coordinator, `addPositions`, `allocate` |
 
-`PortfolioTypes.PortfolioPlan` and `PositionPlan` are part of the validation interface but are only
-consumed in Phase 2.
+`PortfolioTypes.PortfolioPlan` and `PositionPlan` are validated onchain by the mandate registry;
+plan *execution* remains the Phase 2 coordinator's job.
 
 ## 5. Registration and membership
 
@@ -207,8 +258,8 @@ foreign LP sees an empty list and every vault mutation reverts `Unauthorized`.
 configuration, pause/resume, membership and `exitAll` rights because those paths never call the
 factory.
 
-Clones keep the factory at 2,563 B runtime and the implementation at 23,829 B (via-IR), both inside
-EIP-170. The implementation constructor locks itself, so the implementation address cannot be used
+Clones keep the factory at 2,563 B runtime and the implementation at 24,015 B (via-IR), both inside
+EIP-170; the mandate registry adds 12,806 B. The implementation constructor locks itself, so the implementation address cannot be used
 as a portfolio.
 
 ### Supported pools
@@ -306,7 +357,7 @@ still checks all three instead of assuming them:
 | source and destination belong to this custody contract and mandate | `PositionVaultMismatch(slot)`, `PositionMandateMismatch(slot)` — one immutable owner, therefore the same LP |
 | both positions use the portfolio pair | `TokenPairMismatch(slot)` |
 | destination pool still enabled | `PoolNotEnabled(poolId)`; the source may be deactivated because removals stay allowed |
-| moved liquidity ≤ source liquidity | `AllocationExceedsPosition(requested, available)` |
+| moved liquidity < source liquidity (never zero, never a full drain) | `AllocationExceedsPosition(requested, available)` / `AllocationDrainsPosition()` — v4-core reverts a zero-delta update on an empty position, so a drained slot could not be burned by `exitAll` |
 | increase amounts ≤ per-position caps | `AllocationExceedsBudget()` on `maxAmount0/1PerPosition` |
 | deadline ≤ 30 minutes | `DeadlineTooLong()` |
 
@@ -319,7 +370,9 @@ plus idle balance, the PositionManager settlement reverts the whole batch — th
 available-balance bound. Stored `liquidity` is updated only after the batch succeeds; token ids,
 slots, `membershipVersion` and the membership hash do not change. `CapitalAllocated` (per movement)
 and `ExecutionClosed` are emitted, the context is closed, and the same execution id can never
-authorize another call. All custody entrypoints are `nonReentrant`.
+authorize another call. The two PositionManager batches (`allocate`, `exitAll`) are `nonReentrant`;
+`deposit`, `withdraw` and `addPositions` keep their existing guards (owner-only and a single-use
+execution context) rather than carrying the reentrancy modifier as well.
 
 Emergency exit is unaffected: `exitAll` is owner-only, needs no controller, works while paused and
 works after a pool is deactivated because the hook checks registration, not enablement. The LP can
@@ -436,6 +489,8 @@ All are emitted by the vault unless noted. Portfolio id is indexed on every even
 | `ManagementPaused` / `ManagementResumed` | owner | controls |
 | `CoordinatorUpdated` | coordinator | Phase 2 wiring |
 | `PortfolioCreated`-style totals | registry snapshot via `portfolioView` | dashboard |
+| `MandateCreated` / `MandateUpdated` / `MandatePaused` / `MandateResumed` / `MandateClosed` (mandate registry) | portfolioId, version | mandate lifecycle |
+| `ExecutionRecorded` (mandate registry) | portfolioId, executedAt | cooldown accounting |
 
 Indexer should treat `(portfolioId, membershipVersion)` as the cache key for membership and refetch
 positions when it changes.
@@ -483,10 +538,15 @@ positions when it changes.
 | `AllocationSamePosition` / `AllocationExceedsPosition` / `AllocationExceedsBudget` | vault | allocation guards |
 | `PositionVaultMismatch(slot)` / `PositionMandateMismatch(slot)` | vault | position is not this portfolio's custody/mandate |
 | `Reentrancy` | vault | reentrant custody call |
+| `AllocationDrainsPosition` | vault | allocation would leave the source at zero liquidity and block exit |
+| `MandateAlreadyExists` / `MandateNotFound` / `MandateAlreadyClosed` / `InvalidStatus` | mandate registry | lifecycle misuse |
+| `InvalidMaxPositions` / `InvalidBudget` / `InvalidWeights` / `InvalidWindow` / `InvalidPoolSet` / `InvalidPoolLimit` | mandate registry | parameters outside the documented units and bounds |
+| `PortfolioRoundActive` | mandate registry | mandate change attempted while a round is open |
+| `NotPortfolioCoordinator` | mandate registry | execution report from a non-coordinator |
 
 ## 12. Phase 1 status and next steps
 
-Implemented and tested (79 V2 tests in §16):
+Implemented and tested (117 V2 tests in §16):
 
 - `PortfolioFactory` creation, owner binding, unique ids, owner-scoped lookup, creation pause;
 - `PortfolioAuthorizationRegistry` factory-only registration, multi-pool contexts, uniqueness,
@@ -497,6 +557,10 @@ Implemented and tested (79 V2 tests in §16):
 - child-vault membership with registration/active/pair/owner checks, bounds, duplicate and
   cross-owner rejection, swap-and-pop removal;
 - allocation-weight and risk-budget configuration with versioning;
+- portfolio mandate registry: owner-only create/update/pause/resume/close, token-unit and
+  basis-point budgets (position count, per-position, per-pool and portfolio caps, permitted pools,
+  weight band and sum, reward cap, proposal/execution/cooldown windows), versioned plan validation
+  with stale-mandate, stale-portfolio and stale-membership rejection, and cross-portfolio isolation;
 - controller-only `allocate`: a bounded, atomic decrease+increase batch between two positions of the
   portfolio, with explicit custody/mandate/pair checks, `nonReentrant`, a closed execution context
   and `CapitalAllocated` events; no ERC20 transfer, recipient or target exists;
@@ -506,11 +570,16 @@ Implemented and tested (79 V2 tests in §16):
 Not implemented (Phase 2, gated by `executePlan`):
 
 - coordinator `beginRound`/`finalize`/`execute` and keeper scoring;
-- plan validation implementation (`IPortfolioProposalValidation` has no contract yet);
+- coordinator wiring to `PortfolioMandateRegistry.validatePlan` (the validator exists, the
+  coordinator that calls it does not);
 - `activeRoundId` transitions and `Exiting` multi-step flow;
 - cross-pair swap allocation (needs ADR-0002);
 - keeper competition configuration (`setCompetition`) was removed from the Phase 1 vault surface to
-  keep the contract under EIP-170; it returns with the Phase 2 coordinator as its own settings store.
+  keep the contract under EIP-170. That cut is now justified by scope: its only fields were a reward
+  cap, a cooldown and two timing windows, all of which the portfolio mandate owns as enforceable
+  limits, and its scoring weights were never enforced. The vault's `portfolioView` was a duplicate of
+  the registry snapshot (`portfolioView(portfolioId)`) and stays removed; a per-vault copy cost size
+  without adding a fact the registry did not already store.
 - frontend/indexer wiring for the new events;
 - factory-created child vaults (Phase 1 membership accepts registered V1 vaults only).
 

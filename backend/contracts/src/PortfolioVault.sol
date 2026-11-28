@@ -167,6 +167,11 @@ contract PortfolioVault is IPortfolioVault {
         return _activeRoundId;
     }
 
+    /// @notice Address allowed to start and execute portfolio rounds; zero until the LP sets it.
+    function coordinator() external view override returns (address) {
+        return _coordinator;
+    }
+
     // ------------------------------------------------------------------ membership views
 
     function positionCount() external view override returns (uint8) {
@@ -547,6 +552,10 @@ contract PortfolioVault is IPortfolioVault {
         if (request.sourceLiquidity > source.liquidity) {
             revert AllocationExceedsPosition(request.sourceLiquidity, source.liquidity);
         }
+        // A zero-liquidity position cannot be decreased (v4-core reverts a zero-delta update on an
+        // empty position), which would block the LP's `exitAll`. Allocation therefore always leaves
+        // liquidity behind; full unwinds go through exit.
+        if (request.sourceLiquidity == source.liquidity) revert AllocationDrainsPosition();
 
         (address pair0, address pair1) = tokenPair();
         _requireAllocationMember(source, request.sourceSlot, pair0, pair1);

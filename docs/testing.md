@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-22**: **306 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15 and 79 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-28**: **344 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15 and 117 V2 Phase 1 tests in §16; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -528,7 +528,7 @@ and 0.30 %/60 pools sharing one pair.
 | `test_OnlyAdminCanRegisterOrDeactivate` | both admin-only |
 | `test_PoolIdAtIndexOutOfRangeReverts` | pool list bounds |
 
-### Capital allocation (12 tests, in `PortfolioVaultTest`)
+### Capital allocation (13 tests, in `PortfolioVaultTest`)
 
 A controller is appointed with `setCoordinator`; the portfolio holds two positions in two enabled
 pools of one pair.
@@ -541,6 +541,7 @@ pools of one pair.
 | `test_AllocationRequiresActiveStatus` | paused portfolio rejects allocation |
 | `test_AllocationRejectsInvalidSlots` | out-of-range slot, same slot |
 | `test_AllocationIsBoundedBySourceLiquidity` | cannot move more liquidity than the source holds |
+| `test_AllocationCannotDrainPosition` | a full drain would leave an un-pokeable zero-liquidity slot and block `exitAll`, so it reverts `AllocationDrainsPosition`; the LP still exits after a near-full move |
 | `test_AllocationRespectsPortfolioBudget` | increase amount cap from `RiskBudget` |
 | `test_AllocationRejectsDisabledDestinationPool` | deactivated destination pool → `PoolNotEnabled` |
 | `test_AllocationRejectsLongDeadline` | 30-minute deadline window |
@@ -557,4 +558,49 @@ pools of one pair.
 | `test_UnorderedPoolKeyIsRejected` | non-canonical key in a mint request → `InvalidPoolKey(0)` |
 | `test_DeactivatedPoolBlocksNewPositions` | `PoolNotSupported` while disabled, works again after reactivation |
 
-These 79 V2 Phase 1 tests raise the suite total to **306** (221 V1 + 6 feasibility + 79 V2 Phase 1).
+### Portfolio mandate and risk budget (37 tests)
+
+`PortfolioMandateRegistryTest` runs against the real PoolManager/PositionManager/Permit2 stack, a
+mined hook and two registered pools, so every mandate is validated against live portfolio state.
+
+```bash
+forge test --root backend/contracts --match-contract PortfolioMandateRegistryTest -vv
+```
+
+| Test | Proves |
+| --- | --- |
+| `test_CreateMandateStoresLimitsAndVersion` | every field, unit, status, version 1, timestamps and pool caps round-trip |
+| `test_PoolPermittedReads` | `isPoolPermitted` and `poolLimitOf`, including unknown pools |
+| `test_CreateMandateRejectsNonOwner` / `test_UpdateMandateIsOwnerOnly` / `test_LifecycleIsOwnerOnly` | create, update, pause, resume and close are owner-only |
+| `test_CreateMandateRejectsUnknownPortfolio` | portfolio must be registered |
+| `test_CreateMandateRejectsDuplicate` | one mandate per portfolio |
+| `test_CreateMandateRejectsInvalidPositionCaps` | `maxActivePositions` must be `1..4` |
+| `test_CreateMandateRejectsInvertedOrZeroBudgets` | zero budgets and portfolio cap below the per-position cap are rejected |
+| `test_CreateMandateRejectsInvalidWeights` | weight sum, target length and deviation are bounded |
+| `test_CreateMandateRejectsInvalidWindows` | proposal/execution/cooldown windows must be `<= 30 days`, proposal/execution non-zero |
+| `test_CreateMandateRejectsUnknownOrDuplicatePools` | permitted pools must be registered, unique and non-empty |
+| `test_CreateMandateRejectsInvalidPoolCaps` | caps are parallel, non-zero and `<=` the portfolio cap |
+| `test_UpdateMandateBumpsVersionAndChangesLimits` | update replaces limits and bumps the version |
+| `test_UpdateMandateRejectsInvalidParams` | invalid updates change nothing |
+| `test_PauseAndResumeLifecycle` | pause clears currentness; resume restores it; double pause rejected |
+| `test_CloseIsTerminal` | closed cannot be closed again, updated or resumed |
+| `test_MissingMandateIsRejected` | unknown mandate is rejected for lifecycle and execution reports |
+| `test_RecordExecutionOnlyCoordinator` | coordinator records the cooldown timestamp; a stranger is rejected |
+| `test_ValidatePlanAcceptsWithinBudget` | a complete plan inside every budget passes with `NONE` |
+| `test_ValidatePlanRejectsStaleMandateVersion` | an update invalidates a previously valid plan |
+| `test_ValidatePlanRejectsStalePortfolioVersion` | a vault `setRiskBudget` bump invalidates the plan |
+| `test_ValidatePlanRejectsStaleMembership` | adding a position invalidates the plan |
+| `test_ValidatePlanRejectsTooManyPositions` | plan count must equal live membership and fit `maxActivePositions` |
+| `test_ValidatePlanRejectsPoolNotPermitted` | a slot in a non-permitted pool is rejected |
+| `test_ValidatePlanRejectsPositionAboveCap` | per-position cap enforced |
+| `test_ValidatePlanRejectsPoolBudgetExceeded` | per-pool aggregate cap enforced |
+| `test_ValidatePlanRejectsPortfolioBudgetExceeded` | portfolio-wide token cap enforced |
+| `test_ValidatePlanRejectsRewardAboveCap` | keeper reward cap enforced |
+| `test_ValidatePlanRejectsInvalidDeadline` | deadline must lie inside the execution window |
+| `test_ValidatePlanRejectsWeightOutOfBand` / `test_ValidatePlanRejectsWeightSum` | slot target band and 10,000 sum enforced |
+| `test_ValidatePlanRejectsBadSlotsAndRanges` | slot bounds, duplicates and inverted ranges are rejected before budget checks |
+| `test_ValidatePlanRejectsPausedMandate` / `test_ValidatePlanRejectsClosedMandate` | inactive mandate rejects every plan |
+| `test_PortfolioIsolationBetweenOwners` | mandates are keyed per portfolio; no LP can read-drive or mutate another's |
+| `test_PortfolioIsolationBetweenPlans` | a plan stamped for one portfolio is stale for another |
+
+These 117 V2 Phase 1 tests raise the suite total to **344** (221 V1 + 6 feasibility + 117 V2 Phase 1).

@@ -380,6 +380,26 @@ contract PortfolioVaultTest is Test {
         assertFalse(registry.isLiquidityOperationAuthorized(replay), "replay must not be authorized");
     }
 
+    /// @dev Draining every unit would leave a zero-liquidity position, which v4-core cannot poke and
+    ///      therefore cannot be burned by `exitAll`. Allocation must never zero the source; the LP
+    ///      still exits normally afterwards.
+    function test_AllocationCannotDrainPosition() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        uint128 available = vault.positionAt(0).liquidity;
+
+        vm.prank(controller);
+        vm.expectRevert(IPortfolioExecution.AllocationDrainsPosition.selector);
+        vault.allocate(_allocation(0, 1, available, LIQUIDITY), _deadline());
+
+        vm.prank(controller);
+        vault.allocate(_allocation(0, 1, available - 1, LIQUIDITY), _deadline());
+        assertEq(vault.positionAt(0).liquidity, 1);
+
+        uint128[] memory mins = new uint128[](2);
+        vault.exitAll(mins, mins, _deadline());
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+    }
+
     function test_LpCanExitAfterAllocation() public {
         vault.addPositions(_twoPoolRequest(), _deadline());
         vm.prank(controller);

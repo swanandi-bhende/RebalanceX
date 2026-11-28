@@ -37,10 +37,20 @@ Untrusted: keepers, third parties, arbitrary tokens, and any caller of a permiss
 | `setHook`, `setMandateRegistry`, `setPoolSupport`, `registerPool`, `setCreationPaused`, `setAdmin` | factory/registry admin | `onlyAdmin` |
 | `create/update/pause/resume/closeMandate` | mandate owner (the vault's LP) | `MandateRegistry._requireOwner` |
 | `recordExecution` (mandate) | the vault's coordinator | `MandateRegistry.recordExecution` |
+| `createPortfolio` | anyone; the id is derived from caller, mandate and per-owner nonce | `PortfolioFactory.createPortfolio` |
+| `create/update/pause/resume/close` (V2 portfolio mandate) | the portfolio's LP | `PortfolioMandateRegistry` owner check + registered-portfolio check |
+| `recordExecution` (V2 portfolio mandate) | the portfolio's coordinator | `PortfolioMandateRegistry.recordExecution` |
+| `validatePlan` (V2 portfolio mandate) | anyone; read-only | `view` function, no state change |
 | `recordExecution`, `lockBond`, `releaseBond`, `recordExpiry` (keeper) | keeper-registry operator | `KeeperRegistry` operator gate |
 | `payKeeper` | the mandate's coordinator | `RewardEscrow.payKeeper` |
 | `refund` | anyone, once the mandate is `Closed`, paid to `mandate.owner` | `RewardEscrow.refund` |
 | Any liquidity modification on a managed pool | only an active vault execution context | `RebalanceXHook` → factory → vault |
+
+The V2 portfolio mandate adds no custody authority. It moves no tokens, names no recipient and
+performs no external call; it stores integer token amounts and basis-point shares only, so no oracle
+or USD valuation is consulted. Plans bind `mandateVersion`, `portfolioVersion`, `membershipVersion`
+and `membershipHash`; a mismatch is rejected (`STALE_MANDATE` / `STALE_PORTFOLIO` /
+`STALE_MEMBERSHIP`) rather than reconciled.
 
 ## 3. Invariants and where they are tested
 
@@ -135,7 +145,7 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **306 tests passing** (221 V1 + 6 V2 feasibility + 79 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation) in both profiles, `forge fmt --check` clean. Two of the suites
+Current result: **344 tests passing** (221 V1 + 6 V2 feasibility + 117 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate) in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
 

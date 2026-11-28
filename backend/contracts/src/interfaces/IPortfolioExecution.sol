@@ -32,6 +32,7 @@ interface IPortfolioExecution {
     error LengthMismatch();
     error AllocationSamePosition();
     error AllocationExceedsPosition(uint128 requested, uint128 available);
+    error AllocationDrainsPosition();
     error AllocationExceedsBudget();
     error PositionVaultMismatch(uint8 slot);
     error PositionMandateMismatch(uint8 slot);

@@ -8,7 +8,7 @@ import {IPortfolioRiskBudget} from "./IPortfolioRiskBudget.sol";
 import {IPortfolioExecution} from "./IPortfolioExecution.sol";
 
 /// @notice Full V2 portfolio custody surface: identity, membership, allocation, risk budgets,
-///         keeper competition settings and execution.
+///         coordinator and execution.
 /// @dev The LP owns this contract. It owns every PositionManager NFT, and the only outbound ERC20
 ///      path is `withdraw` to the owner after the portfolio is Closed. There is no arbitrary target,
 ///      recipient or router.
@@ -59,6 +59,9 @@ interface IPortfolioVault is IPortfolioMembership, IPortfolioAllocation, IPortfo
 
     /// @notice Set the portfolio coordinator once. Owner-only, before the first round.
     function setCoordinator(address coordinator) external;
+
+    /// @notice Address allowed to start and execute portfolio rounds; zero until the LP sets it.
+    function coordinator() external view returns (address);
 
     /// @notice Mint the initial positions in one batch. Owner-only; one pool per position.
     /// @param request Position vector; every pool must be supported by the registry.

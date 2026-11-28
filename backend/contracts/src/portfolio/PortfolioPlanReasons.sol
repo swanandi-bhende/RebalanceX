@@ -13,6 +13,11 @@ library PortfolioPlanReasons {
     bytes4 internal constant RANGE_INVALID = bytes4(keccak256("RANGE_INVALID"));
     bytes4 internal constant STALE_MEMBERSHIP = bytes4(keccak256("STALE_MEMBERSHIP"));
     bytes4 internal constant STALE_MANDATE = bytes4(keccak256("STALE_MANDATE"));
+    bytes4 internal constant STALE_PORTFOLIO = bytes4(keccak256("STALE_PORTFOLIO"));
+    bytes4 internal constant POOL_NOT_PERMITTED = bytes4(keccak256("POOL_NOT_PERMITTED"));
+    bytes4 internal constant POSITION_ABOVE_CAP = bytes4(keccak256("POSITION_ABOVE_CAP"));
+    bytes4 internal constant POOL_BUDGET_EXCEEDED = bytes4(keccak256("POOL_BUDGET_EXCEEDED"));
+    bytes4 internal constant PORTFOLIO_BUDGET_EXCEEDED = bytes4(keccak256("PORTFOLIO_BUDGET_EXCEEDED"));
     bytes4 internal constant REWARD_ABOVE_CAP = bytes4(keccak256("REWARD_ABOVE_CAP"));
     bytes4 internal constant DEADLINE_INVALID = bytes4(keccak256("DEADLINE_INVALID"));
     bytes4 internal constant WEIGHT_OUT_OF_BOUNDS = bytes4(keccak256("WEIGHT_OUT_OF_BOUNDS"));

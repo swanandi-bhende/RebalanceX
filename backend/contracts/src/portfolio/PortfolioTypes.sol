@@ -71,16 +71,6 @@ library PortfolioTypes {
         uint32 updatedAt;
     }
 
-    /// @notice Portfolio-level keeper competition settings.
-    struct Competition {
-        uint32 proposalWindowSeconds;
-        uint32 cooldownSeconds;
-        uint32 widthWeight;
-        uint32 centerWeight;
-        uint32 rewardWeight;
-        uint256 maxKeeperReward;
-    }
-
     /// @notice Read-only portfolio snapshot.
     struct PortfolioView {
         bytes32 portfolioId;
@@ -103,6 +93,9 @@ library PortfolioTypes {
         int24 tickUpper;
         uint24 maxTickDrift;
         uint16 targetWeightBps;
+        /// @dev Token0/token1 amounts the plan would allocate to this position, in token units.
+        uint128 amount0;
+        uint128 amount1;
     }
 
     /// @notice A complete portfolio plan submitted by a keeper.
@@ -110,11 +103,65 @@ library PortfolioTypes {
     ///      against; any structural or mandate change makes the plan stale.
     struct PortfolioPlan {
         uint32 mandateVersion;
+        /// @dev Vault configuration version; bumped by allocation/risk-budget changes so a plan
+        ///      scored against older limits is stale.
+        uint32 portfolioVersion;
         uint32 membershipVersion;
         bytes32 membershipHash;
         PositionPlan[] positions;
         uint256 requestedReward;
         uint64 deadline;
+    }
+
+    /// @notice Per-pool allocation cap in token units.
+    struct PoolLimit {
+        bytes32 poolId;
+        uint128 maxAmount0;
+        uint128 maxAmount1;
+    }
+
+    /// @notice Owner-supplied portfolio mandate parameters.
+    /// @dev All amounts are token units of the portfolio's single pair; weights are basis points.
+    ///      `permittedPools` and the two pool cap arrays are parallel and must have equal length.
+    struct MandateParams {
+        uint8 maxActivePositions;
+        uint128 maxAmount0PerPosition;
+        uint128 maxAmount1PerPosition;
+        uint256 maxPortfolioAmount0;
+        uint256 maxPortfolioAmount1;
+        uint16 maxWeightDeviationBps;
+        uint16[] targetWeightBps;
+        uint256 maxKeeperReward;
+        uint32 proposalWindowSeconds;
+        uint32 executionWindowSeconds;
+        uint32 cooldownSeconds;
+        bytes32[] permittedPools;
+        uint128[] poolMaxAmount0;
+        uint128[] poolMaxAmount1;
+    }
+
+    /// @notice Stored portfolio mandate with identity, lifecycle and version.
+    struct PortfolioMandate {
+        bytes32 portfolioId;
+        address owner;
+        address vault;
+        Status status;
+        uint32 version;
+        uint8 maxActivePositions;
+        uint128 maxAmount0PerPosition;
+        uint128 maxAmount1PerPosition;
+        uint256 maxPortfolioAmount0;
+        uint256 maxPortfolioAmount1;
+        uint16 maxWeightDeviationBps;
+        uint16[] targetWeightBps;
+        uint256 maxKeeperReward;
+        uint32 proposalWindowSeconds;
+        uint32 executionWindowSeconds;
+        uint32 cooldownSeconds;
+        uint64 createdAt;
+        uint64 updatedAt;
+        uint64 lastExecutedAt;
+        PoolLimit[] poolLimits;
     }
 
     /// @notice Controller-initiated capital reallocation between two positions of one portfolio.
