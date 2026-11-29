@@ -140,6 +140,13 @@ open one authorization context with every leg, submit ONE `PositionManager.modif
 epochs, `membershipVersion` and `membershipHash`. A revert anywhere in the batch reverts the whole
 transaction, so no leg lands and the coordinator sees one atomic failure.
 
+The module is a pure callee: it stores nothing of its own, opens and closes its authorization context
+through `PortfolioAuthorizationRegistry` (which owns the single `ExecutionClosed` event, so the module
+does not duplicate it), and caches `portfolioId()` once per call. Called directly rather than through
+the vault's delegatecall it reverts `Unauthorized` before touching any state —
+`test_ModuleCannotBeCalledDirectlyForAnyEffect` proves a stranger and even a spoofed
+`vm.prank(coordinator)` leave the round lock, custody, epochs and membership untouched.
+
 Shared state lives in [`PortfolioVaultStorage`](../backend/contracts/src/portfolio/PortfolioVaultStorage.sol),
 declared by the vault as its first storage variable (slot 0) and reached by the module through
 `PortfolioVaultLayout.load()`. Only the vault's private fields moved, so no public getter or ABI
@@ -174,7 +181,7 @@ mandate):
 | --- | --- | --- |
 | `PortfolioCoordinator` | 20,583 B | 3,993 B |
 | `PortfolioVault` | 24,475 B | 101 B |
-| `PortfolioExecutionModule` | 8,746 B | 15,830 B |
+| `PortfolioExecutionModule` | 8,595 B | 15,981 B |
 | `PortfolioExecutionLib` | 8,192 B | 16,384 B |
 | `PortfolioMandateRegistry` | 17,781 B | 6,795 B |
 | `PortfolioRewardEscrow` | 4,791 B | 19,785 B |

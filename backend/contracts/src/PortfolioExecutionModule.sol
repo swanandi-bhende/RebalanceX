@@ -51,7 +51,6 @@ contract PortfolioExecutionModule {
     uint16 private constant MIN_OUT_BPS = 9_900;
 
     event PlanExecuted(bytes32 indexed portfolioId, bytes32 executionId, uint256 activeRoundId);
-    event ExecutionClosed(bytes32 indexed portfolioId, bytes32 executionId);
 
     /// @notice Execute every leg of an approved plan in one PositionManager batch.
     /// @dev Order: revalidate the round lock and every binding, derive per-slot inputs, open one
@@ -70,13 +69,9 @@ contract PortfolioExecutionModule {
         if (deadline > block.timestamp + MAX_DEADLINE_WINDOW) revert DeadlineTooLong();
 
         uint256 count = s.positions.length;
+        bytes32 portfolioId = IPortfolioVaultExecutionView(address(this)).portfolioId();
         if (count == 0 || plan.positions.length != count) revert LengthMismatch();
-        if (
-            plan.portfolioId != IPortfolioVaultExecutionView(address(this)).portfolioId()
-                || plan.portfolioVersion != s.version
-        ) {
-            revert InvalidStatus();
-        }
+        if (plan.portfolioId != portfolioId || plan.portfolioVersion != s.version) revert InvalidStatus();
         if (plan.membershipVersion != s.membershipVersion || plan.membershipHash != s.membershipHash) {
             revert InvalidStatus();
         }
@@ -106,9 +101,8 @@ contract PortfolioExecutionModule {
         s.membershipVersion += 1;
         s.membershipHash = _membershipHash(s, count, newTokenIds);
 
-        bytes32 portfolioId = IPortfolioVaultExecutionView(address(this)).portfolioId();
+        // The registry emits the matching `ExecutionClosed`; a second copy here would be noise.
         emit PlanExecuted(portfolioId, executionId, s.activeRoundId);
-        emit ExecutionClosed(portfolioId, executionId);
     }
 
     /// @dev Same digest as the vault's own `computeMembershipHash`, computed from the executed ids.

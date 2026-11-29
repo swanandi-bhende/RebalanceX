@@ -342,7 +342,7 @@ factory.
 
 Clones keep the factory at 2,563 B runtime and the implementation at 24,475 B (101 B of EIP-170
 headroom, via-IR); the mandate registry adds 17,781 B and the portfolio coordinator 20,583 B. Plan
-execution is a delegatecall module (`PortfolioExecutionModule`, 8,746 B) sharing the vault's slot-0
+execution is a delegatecall module (`PortfolioExecutionModule`, 8,595 B) sharing the vault's slot-0
 layout with batch construction in the linked `PortfolioExecutionLib` (8,192 B), which is what keeps
 the 24 KB implementation within the limit. The implementation constructor locks itself, so the
 implementation address cannot be used as a portfolio.

@@ -1,4 +1,4 @@
-import {appendFile, mkdir} from "node:fs/promises";
+import {appendFile, mkdir, readFile} from "node:fs/promises";
 import {dirname, resolve} from "node:path";
 
 export function sleep(ms: number): Promise<void> {
@@ -41,6 +41,8 @@ export interface TxRecord {
   action: string;
   status: "sent" | "confirmed" | "failed" | "skipped" | "dry-run";
   mandateId?: string;
+  /** V2 portfolio id; present instead of `mandateId` for portfolio actions. */
+  portfolioId?: string;
   roundId?: string;
   hash?: string;
   detail?: string;
@@ -52,6 +54,31 @@ const logFile = resolve(process.env.KEEPER_LOG_FILE ?? ".data/keeper-transaction
 export async function recordTx(record: TxRecord): Promise<void> {
   await mkdir(dirname(logFile), {recursive: true});
   await appendFile(logFile, `${JSON.stringify(record)}\n`, "utf8");
+}
+
+/**
+ * Reads the JSONL transcript back, newest last. Used by the SDK's `history()` and by operators
+ * auditing a run without the frontend.
+ */
+export async function readTxHistory(options: {file?: string; limit?: number} = {}): Promise<TxRecord[]> {
+  const file = resolve(options.file ?? logFile);
+  let raw: string;
+  try {
+    raw = await readFile(file, "utf8");
+  } catch {
+    return [];
+  }
+  const records: TxRecord[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      records.push(JSON.parse(line) as TxRecord);
+    } catch {
+      // A torn final line from a killed process must not hide the rest of the transcript.
+    }
+  }
+  const limit = options.limit ?? records.length;
+  return records.slice(Math.max(0, records.length - limit));
 }
 
 export function logger(agent: string) {

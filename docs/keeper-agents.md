@@ -104,3 +104,63 @@ The keepers read only `KEEPER_{ALPHA,BETA,GAMMA}_PRIVATE_KEY`. They never load a
 the vault for owner rights, and cannot redirect a payout: rewards come from `RewardEscrow` to the
 selected keeper, and every settlement in a migration pays the vault. Keys live in the repository
 `.env` for the demo; a real deployment should use a keystore or an external signer.
+
+## V2 portfolio keepers
+
+The same three wallets also run **portfolio** agents, which compete over whole V2 portfolios instead
+of one position: they evaluate every slot at once and propose one coordinated allocation plan.
+
+| Agent | Strategy | Width per leg | Reward |
+| --- | --- | --- | --- |
+| `portfolio-alpha` | tight | 50 % of `scoring.targetWidthTicks` | 40 % of the cap |
+| `portfolio-beta` | target | `scoring.targetWidthTicks` | 60 % of the cap |
+| `portfolio-gamma` | wide | 2 × target width | 25 % of the cap |
+
+They use the same dedicated key as the matching V1 agent (`KEEPER_ALPHA_PRIVATE_KEY` etc.), so no new
+secret appears and one process still owns exactly one wallet.
+
+```
+src/portfolio/
+  abis.ts         minimal human-readable V2 ABIs (plan tuple, round, proposal, mandate)
+  clients.ts      RPC clients + signer + `NonceLane` (serialised sends, cached nonce)
+  discovery.ts    PortfolioRegistered logs → vault/mandate/membership/risk budget/pool configs
+  tickmath.ts     exact BigInt port of TickMath + SqrtPriceMath amount bounds
+  plan.ts         plan construction, `hashPlan` reproduction, ABI tuple conversion
+  validation.ts   local mirror of the mandate registry's validation and reason codes
+  strategies.ts   pure portfolio strategies (alpha / beta / gamma)
+  sdk.ts          the public operator interface (discover, preview, submit, execute)
+  agent.ts        the polling loop
+  fixtures.ts     deterministic snapshot used by the offline checks
+  sdk-check.ts    ABI parse + calldata round-trip + pinned plan hash
+```
+
+A portfolio poll is:
+
+```
+discover portfolios (PortfolioRegistered → loadPortfolio)
+└─ for each Active portfolio
+   ├─ no active round
+   │  ├─ cooldown active → skip
+   │  ├─ trigger not met (no slot outside its range) → skip
+   │  └─ openRound(portfolioId)
+   └─ active round
+      ├─ Open + window closed    → finalizeRound
+      ├─ Open + window open      → build plan → local validation → submitProposal (once per round)
+      ├─ Selected + deadline past → expireRound (permissionless)
+      └─ Selected + this wallet  → re-read every pool → executeRound
+```
+
+Before executing, the agent re-reads every pool the plan touches and refuses when any leg drifted
+past its `maxTickDrift`, a pool was disabled, the trigger no longer holds, or the mandate/portfolio/
+membership versions moved since the round opened. The coordinator re-checks all of it onchain.
+
+Local validation is exact, not a heuristic: `tickmath.ts` reproduces v4's `TickMath` and
+`SqrtPriceMath` in BigInt, so the declared amounts are the same worst-case split the mandate registry
+computes. A plan that would fail `validatePlan` is never sent.
+
+`npm run self-test --workspace backend/keepers` checks the V1 and portfolio strategies offline;
+`npm run sdk-check --workspace backend/keepers` parses every ABI, round-trips `submitProposal`
+calldata and pins the fixture plan hash.
+
+The operator-facing API, including how to reproduce validation and the hash without this repository's
+frontend, is documented in [keeper-sdk.md](keeper-sdk.md).

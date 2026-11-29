@@ -542,6 +542,46 @@ contract PortfolioCoordinatorTest is Test {
         coordinator.executeRound(roundId);
     }
 
+    /// @dev The module is only an implementation detail reached through the vault. Called directly it
+    ///      reads its own (empty) storage, so even an impersonated coordinator finds `coordinator ==
+    ///      address(0)` and there is no effect on custody, membership or the authorization registry.
+    function test_ModuleCannotBeCalledDirectlyForAnyEffect() public {
+        uint256 roundId = _openAndSelect(keeperA);
+        address moduleAddress = vault.executionModule();
+        assertTrue(moduleAddress.code.length > 0, "vault deployed the module");
+
+        // Bind the plan to the live round, so only the missing coordinator can be the reason it fails.
+        PortfolioTypes.PortfolioPlan memory plan = _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600);
+        assertEq(plan.roundId, roundId);
+        uint64 deadline = uint64(block.timestamp + 60);
+
+        PortfolioTypes.Position[] memory beforeExecution = vault.positions();
+        bytes32 membershipHashBefore = vault.membershipHash();
+        uint32 membershipVersionBefore = vault.membershipVersion();
+        uint32 versionBefore = vault.version();
+        uint256 nftBalanceBefore = posm.balanceOf(moduleAddress);
+
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(IPortfolioExecution.Unauthorized.selector);
+        IPortfolioExecution(moduleAddress).executePlan(plan, deadline);
+
+        // Impersonating the real coordinator does not help: the module sees its own storage.
+        vm.prank(address(coordinator));
+        vm.expectRevert(IPortfolioExecution.Unauthorized.selector);
+        IPortfolioExecution(moduleAddress).executePlan(plan, deadline);
+
+        assertFalse(registry.executionOf(moduleAddress).open, "no authorization context opened");
+        assertEq(posm.balanceOf(moduleAddress), nftBalanceBefore, "the module never holds a position NFT");
+        assertEq(vault.activeRoundId(), roundId, "the vault's round lock is untouched");
+        assertEq(vault.membershipVersion(), membershipVersionBefore);
+        assertEq(vault.membershipHash(), membershipHashBefore);
+        assertEq(vault.version(), versionBefore);
+        for (uint256 i; i < 2; ++i) {
+            assertEq(vault.positionAt(uint8(i)).tokenId, beforeExecution[i].tokenId);
+            assertEq(vault.positionAt(uint8(i)).epoch, beforeExecution[i].epoch);
+        }
+    }
+
     /// @dev Coordinator-side success isolated from custody: the vault's `executePlan` is stubbed, so
     ///      this proves the `Executed` transition, the one-time payout and the reward accounting on
     ///      their own. The real batch is covered by `test_ExecuteSucceedsAcrossTwoPools`.

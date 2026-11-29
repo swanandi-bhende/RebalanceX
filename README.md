@@ -11,7 +11,7 @@ Contracts, indexer, read API, three keeper agents and the Next.js frontend share
 deployment manifest; a complete round — open → three competing proposals → deterministic selection →
 position migration through `PositionManager` → hook authorization → reward payout → reputation
 update — has been executed and recorded here with transaction hashes. Re-verified **2026-11-28**:
-**445 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 34 portfolio-coordinator), the ABI drift check is clean
+**446 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 35 portfolio-coordinator), the ABI drift check is clean
 (102 used, 0 missing), `tsc` passes and `next build` exits 0. Not audited, testnet-only.
 
 ## Problem statement
@@ -212,6 +212,7 @@ npm run build:web             # next build
 | `npm run indexer` | event indexer, writes `.data/indexer-state.json` and `.data/indexer-health.json` |
 | `npm run keepers` | all three keeper agents in one process |
 | `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one agent per process |
+| `npm run keeper:portfolio` | three V2 portfolio agents (coordinated multi-pool plans, one wallet each) |
 | `npm run local:move` | move the demo pool price (`DEMO_TARGET_TICK`, default 1500) to trigger a round |
 | `npm run deploy:base-sepolia` | deploy the protocol against the official v4 deployment on Base Sepolia (no mock tokens, no Permit2 install) |
 
@@ -355,7 +356,7 @@ directly through its deployed contracts and pinned open-source packages
 | [docs/portfolio-design.md](docs/portfolio-design.md) | V2 portfolio data model, interfaces, R1 authorization evidence, Phase 1 status |
 | [docs/adr-0001-portfolio-architecture.md](docs/adr-0001-portfolio-architecture.md) | V2 architecture, feasibility evidence, authority boundaries, unresolved risks |
 | [docs/local-demo.md](docs/local-demo.md) | step-by-step local demo |
-| [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) | design rationale per module |
+| [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) · [keeper-sdk.md](docs/keeper-sdk.md) | design rationale per module |
 
 ## License
 

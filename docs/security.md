@@ -145,7 +145,7 @@ forge build --sizes
 forge test --gas-report
 ```
 
-Current result: **445 tests passing** (221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 34 portfolio-coordinator) in both profiles, `forge fmt --check` clean. Two of the suites
+Current result: **446 tests passing** (221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 35 portfolio-coordinator) in both profiles, `forge fmt --check` clean. Two of the suites
 are stateful invariant campaigns: LP cash + position value never falls below net deposits (beyond a
 documented wei-scale rounding allowance), and no round pays out twice.
 

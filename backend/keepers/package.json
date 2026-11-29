@@ -8,7 +8,12 @@
     "alpha": "node --env-file-if-exists=../../.env --import tsx src/index.ts alpha",
     "beta": "node --env-file-if-exists=../../.env --import tsx src/index.ts beta",
     "gamma": "node --env-file-if-exists=../../.env --import tsx src/index.ts gamma",
+    "portfolio": "node --env-file-if-exists=../../.env --import tsx src/index.ts portfolio",
+    "portfolio-alpha": "node --env-file-if-exists=../../.env --import tsx src/index.ts portfolio-alpha",
+    "portfolio-beta": "node --env-file-if-exists=../../.env --import tsx src/index.ts portfolio-beta",
+    "portfolio-gamma": "node --env-file-if-exists=../../.env --import tsx src/index.ts portfolio-gamma",
     "self-test": "node --import tsx src/strategy-check.ts",
+    "sdk-check": "node --import tsx src/portfolio/sdk-check.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

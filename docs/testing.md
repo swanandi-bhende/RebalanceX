@@ -14,8 +14,8 @@ forge test --match-path test/KeeperRegistry.t.sol -vv
 forge test --match-path test/RebalanceCoordinator.t.sol -vv
 ```
 
-Current result, re-run **2026-11-28**: **445 tests passing** (221 V1 suites below plus 6 V2
-feasibility tests in §15, 166 V2 Phase 1 tests in §16, 18 scoring-library tests in §16a and 34 portfolio-coordinator tests in §16b; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
+Current result, re-run **2026-11-28**: **446 tests passing** (221 V1 suites below plus 6 V2
+feasibility tests in §15, 166 V2 Phase 1 tests in §16, 18 scoring-library tests in §16a and 35 portfolio-coordinator tests in §16b; 19 hook unit, 9 hook integration, 39 vault/factory, 45 mandate,
 35 keeper, 56 coordinator, 12 security, 6 invariant) under both the default and `--via-ir` profiles,
 with `forge fmt --check` clean. The security suite and the invariants it proves are catalogued in
 [security.md](security.md). `--via-ir` compiles only RebalanceX sources with IR; the vendored tree keeps its upstream
@@ -657,8 +657,8 @@ forge test --root backend/contracts --match-contract PortfolioAllocationLibTest 
 | `test_ConservationWithinRoundingTolerance` / `test_AbsDiff` | conservation is symmetric and bounded by one wei per position |
 | `test_Token1ValueAtParity` / `test_Token1ValueOverflowReverts` | same-pair valuation at 1:1 and a hard revert instead of a wrap |
 
-These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a and the 34 coordinator tests in §16b,
-bring the suite total to **445** (221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring + 34
+These 166 V2 Phase 1 tests, plus the 18 scoring tests in §16a and the 35 coordinator tests in §16b,
+bring the suite total to **446** (221 V1 + 6 feasibility + 166 V2 Phase 1 + 18 portfolio scoring + 35
 portfolio coordinator).
 
 ## 16a. Portfolio scoring (18 tests)
@@ -690,7 +690,7 @@ forge test --root backend/contracts --match-contract PortfolioScoringLibTest -vv
 | `test_InvalidInputsAreRejected` | empty/oversized plans, mismatched target or reference lengths, weights above 10,000 |
 | `test_EqualScoreTieBreaksAreTotalAndOrdered` | equal scores break on reward, then deadline, then keeper, then plan hash, and a lower score always wins |
 
-## 16b. Portfolio coordinator (34 tests)
+## 16b. Portfolio coordinator (35 tests)
 
 `PortfolioCoordinatorTest` runs the full V2 stack on a local v4 deployment: PoolManager, per-pool
 PositionManager, mined hook, authorization registry, portfolio factory/vault, portfolio mandate
@@ -728,6 +728,7 @@ forge test --root backend/contracts --match-contract PortfolioCoordinatorTest -v
 | `test_ExecuteSucceedsAcrossTwoPools` | the real module runs: both pools decrease, both new positions mint at the plan's range, old ids burn, token ids/epochs/`membershipVersion`/`membershipHash` all move, the authorization context closes, the reward is paid once and the round is terminal |
 | `test_ExecuteFinalLegFailureRevertsWholeBatch` | a revert in the last minting leg (ticks misaligned to pool B) rolls the whole batch back: no token id, liquidity, tick, epoch, version or digest moves, the context stays closed, the round is `Failed` and nothing is paid |
 | `test_ExecuteSuccessWithStubbedVaultPaysKeeper` | with the vault call stubbed, the coordinator's success branch is isolated: `Executed`, one payout, reward accounting, lock released, custody untouched |
+| `test_ModuleCannotBeCalledDirectlyForAnyEffect` | the execution module is inert outside `PortfolioVault`'s delegatecall: a stranger and a `vm.prank` of the coordinator both revert `Unauthorized`, and no authorization context, NFT, round lock, membership version or position epoch moves |
 | `test_SubmitRejectsSeventeenthProposal` | a round stores at most `MAX_PROPOSALS_PER_ROUND` (16) proposals and the next one reverts `TooManyProposals(roundId)` |
 | `test_SubmitRejectsPlanFromAnotherRound` | a plan naming a previous round is rejected with `STALE_ROUND` and stored as `Rejected` |
 | `test_FinalizeTieBreakPrefersEarlierProposalDeadline` | equal score and reward resolve on the earlier proposal deadline, ahead of the keeper-address tie-break |
