@@ -7,6 +7,7 @@ import type {
   Mandate,
   MandateDetail,
   Pool,
+  PortfolioAllocation,
   PortfolioDetail,
   PortfolioExecutionBundle,
   PortfolioPositionView,
@@ -53,4 +54,6 @@ export const api = {
   portfolioPositions: (portfolioId: string) =>
     request<{portfolioId: string; positions: PortfolioPositionView[]}>(`/api/portfolios/${portfolioId}/positions`),
   portfolioRisk: (portfolioId: string) => request<PortfolioRisk>(`/api/portfolios/${portfolioId}/risk`),
+  portfolioAllocation: (portfolioId: string) =>
+    request<PortfolioAllocation>(`/api/portfolios/${portfolioId}/allocation`),
 };

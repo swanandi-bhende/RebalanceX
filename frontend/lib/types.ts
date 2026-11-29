@@ -273,6 +273,7 @@ export interface PortfolioProposalView {
   status: string;
   statusCode: number;
   score: string | null;
+  rejectionReason?: string | null;
   breakdown?: Record<string, string>;
   plan?: {planHash: string; requestedReward: string; proposalDeadline: number; executionDeadline: number; legs: PortfolioPlanLeg[]};
 }
@@ -349,6 +350,26 @@ export interface PortfolioPositionView {
     currentTick: number | null;
   } | null;
   inRange: boolean | null;
+}
+
+/** `/api/portfolios/:id/allocation` — live liquidity-share weights against the stored targets. */
+export interface PortfolioAllocation {
+  portfolioId: string;
+  basis: string;
+  note: string;
+  target: {weightBps: number[]; maxDeviationBps: number; updatedAt: number};
+  current: {weightBps: number[]};
+  deviation: (number | null)[];
+  bySlot: {
+    slot: number;
+    tokenId: string;
+    poolId: string;
+    tickLower: number;
+    tickUpper: number;
+    liquidity: string;
+    targetWeightBps: number | null;
+    currentWeightBps: number | null;
+  }[];
 }
 
 /** `/api/portfolios/:id/risk` — usage against the mandate and risk budget, worst case, no oracle. */

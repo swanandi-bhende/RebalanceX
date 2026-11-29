@@ -38,8 +38,6 @@ import {
   amountsForLiquidity,
   buildRange,
   liquidityForAmounts,
-  liquidityWeights,
-  positionAmountBounds,
 } from "@/lib/pool";
 import type {Pool, PortfolioRoundDetail} from "@/lib/types";
 
@@ -196,7 +194,7 @@ export default function PortfolioDashboardPage() {
   });
   const [depositForm, setDepositForm] = useState({amount0: "", amount1: ""});
   const [childVaultInput, setChildVaultInput] = useState("");
-  const [addForm, setAddForm] = useState({poolId: "", width: "600", amount0: "1", amount1: "1"});
+  const [addForm, setAddForm] = useState({poolId: "", width: "600", amount0: "1", amount1: "1", weightBps: "1000"});
 
   // ---- chain: vault, positions, allocation, budget, mandate --------------------------------
   const vaultQuery = useReadContract({
@@ -364,42 +362,45 @@ export default function PortfolioDashboardPage() {
     retry: 1,
   });
 
+  // Allocation and risk come from the API, which derives them from this chain and reports its
+  // source. The browser does not re-implement the weight or worst-case math.
+  const allocationQuery = useQuery({
+    queryKey: ["portfolio-allocation", raw],
+    queryFn: () => api.portfolioAllocation(raw),
+    enabled: valid,
+    retry: 1,
+    refetchInterval: 15_000,
+  });
+  const riskQuery = useQuery({
+    queryKey: ["portfolio-risk", raw],
+    queryFn: () => api.portfolioRisk(raw),
+    enabled: valid,
+    retry: 1,
+    refetchInterval: 15_000,
+  });
+  const allocationData = allocationQuery.data?.data;
+  const riskData = riskQuery.data?.data;
+
   // ---- derived values ---------------------------------------------------------------------
   const enriched = useMemo(
     () =>
       positions.map((position, slot) => {
-        const worst = positionAmountBounds(position.liquidity, position.tickLower, position.tickUpper);
         const tick = ticks.get(position.poolId.toLowerCase());
         return {
           ...position,
           slot,
           tick,
-          worst,
           inRange: tick !== undefined && tick >= position.tickLower && tick <= position.tickUpper,
         };
       }),
     [positions, ticks],
   );
-  const currentWeights = useMemo(() => liquidityWeights(positions.map((position) => position.liquidity)), [positions]);
-  const targetWeights = allocation?.targetWeightBps.length
-    ? [...allocation.targetWeightBps]
-    : chainMandate?.targetWeightBps.length
-      ? [...chainMandate.targetWeightBps]
+  const currentWeights = allocationData?.current.weightBps ?? [];
+  const targetWeights = allocationData?.target.weightBps.length
+    ? allocationData.target.weightBps
+    : allocation
+      ? [...allocation.targetWeightBps]
       : [];
-  const totalWorst0 = enriched.reduce((sum, position) => sum + position.worst.amount0, 0n);
-  const totalWorst1 = enriched.reduce((sum, position) => sum + position.worst.amount1, 0n);
-  const poolTotals = useMemo(() => {
-    const map = new Map<string, {amount0: bigint; amount1: bigint}>();
-    for (const position of enriched) {
-      const key = position.poolId.toLowerCase();
-      const running = map.get(key) ?? {amount0: 0n, amount1: 0n};
-      map.set(key, {
-        amount0: running.amount0 + position.worst.amount0,
-        amount1: running.amount1 + position.worst.amount1,
-      });
-    }
-    return map;
-  }, [enriched]);
 
   const managementLocked = activeRoundId > 0;
   const status = portfolioStatusName(statusCode);
@@ -729,62 +730,137 @@ export default function PortfolioDashboardPage() {
   const addNeeded1 = asUint128((addRequired.amount1 * 102n) / 100n + 1n);
   const addFunded = (balance0.balance ?? 0n) >= addNeeded0 && (balance1.balance ?? 0n) >= addNeeded1;
 
+  // Adding a slot must not silently rebalance the LP's existing targets: the current vector keeps
+  // its proportions inside whatever share remains after the new slot's explicit target. The exact
+  // before/after vector is shown next to the form, and this function is what the transaction uses.
+  const proposedWeights = useMemo(() => {
+    const count = positions.length;
+    if (count === 0) return [10_000];
+    const requested = Math.max(0, Math.min(10_000, Math.round(num(addForm.weightBps))));
+    const base = targetWeights.length === count ? targetWeights : equalWeights(count);
+    const baseSum = base.reduce((sum, weight) => sum + weight, 0);
+    const remaining = 10_000 - requested;
+    const scaled = base.map((weight) =>
+      baseSum === 0 ? Math.floor(remaining / count) : Math.floor((weight * remaining) / baseSum),
+    );
+    const drift = remaining - scaled.reduce((sum, weight) => sum + weight, 0);
+    if (scaled.length) scaled[scaled.length - 1] += drift;
+    return [...scaled, requested];
+  }, [positions.length, targetWeights, addForm.weightBps]);
+
   const addPosition = () =>
     runAction("Position added", async () => {
       await guardIdle();
       if (!addPool || !addRange || !addTickRow) throw new Error("Pick a pool with a live tick first.");
       if (addLiquidity === 0n) throw new Error("These amounts produce zero liquidity.");
       if (!addFunded) throw new Error("The vault does not hold enough of both tokens for this mint.");
+      if (proposedWeights.length !== positions.length + 1 || proposedWeights.reduce((sum, w) => sum + w, 0) !== 10_000) {
+        throw new Error("The proposed target vector must cover every slot and sum to 10,000 bps.");
+      }
       const liveMandate = await readMandate();
       const liveBudget = await readBudget();
       const newCount = positions.length + 1;
-      const weights = equalWeights(newCount);
+      const weights = proposedWeights;
+      const mintRequest = {
+        keys: [{
+          currency0: addPool.currency0 as Address,
+          currency1: addPool.currency1 as Address,
+          fee: addPool.fee,
+          tickSpacing: addPool.tickSpacing,
+          hooks: addPool.hooks as Address,
+        }],
+        tickLower: [addRange.tickLower],
+        tickUpper: [addRange.tickUpper],
+        liquidity: [addLiquidity],
+        amount0Max: [addNeeded0],
+        amount1Max: [addNeeded1],
+      };
+      let budgetRaised = false;
+      let mandateRaised = false;
+      let minted = false;
 
-      // A position can only exist if the mandate and the risk budget allow the new slot. Raising
-      // either is itself idle-only, so each send re-checks the round slot.
-      if (liveMandate.maxActivePositions < newCount || liveMandate.targetWeightBps.length !== newCount) {
-        await guardIdle();
-        await tx.sendAsync({
-          address: v2.mandate!,
-          abi: portfolioMandateAbi,
-          functionName: "updateMandate",
-          args: [portfolioId!, raiseMandate(liveMandate, newCount, weights)],
+      try {
+        // The risk budget has to admit the new slot first, so that widening is the one write that may
+        // precede the mint. Everything else waits for the mint to be simulated and confirmed.
+        if (Number(liveBudget.maxPositions) < newCount) {
+          await guardIdle();
+          await tx.sendAsync({
+            address: vault!,
+            abi: portfolioVaultAbi,
+            functionName: "setRiskBudget",
+            args: [{...liveBudget, maxPositions: newCount}],
+          });
+          budgetRaised = true;
+        }
+
+        // Simulate before the mandate moves. A plan that cannot mint must never leave the rulebook
+        // widened, even for the block between two transactions.
+        await publicClient.simulateContract({
+          address: vault!,
+          abi: portfolioVaultAbi,
+          functionName: "addPositions",
+          args: [mintRequest, deadline()],
+          account: address!,
         });
-      }
-      if (Number(liveBudget.maxPositions) < newCount) {
+
+        if (liveMandate.maxActivePositions < newCount || liveMandate.targetWeightBps.length !== newCount) {
+          await guardIdle();
+          await tx.sendAsync({
+            address: v2.mandate!,
+            abi: portfolioMandateAbi,
+            functionName: "updateMandate",
+            args: [portfolioId!, raiseMandate(liveMandate, newCount, weights)],
+          });
+          mandateRaised = true;
+        }
+
         await guardIdle();
         await tx.sendAsync({
           address: vault!,
           abi: portfolioVaultAbi,
-          functionName: "setRiskBudget",
-          args: [{...liveBudget, maxPositions: newCount}],
+          functionName: "addPositions",
+          args: [mintRequest, deadline()],
         });
+        minted = true;
+
+        // Targets move only after the slot exists; if this fails the old targets stay meaningful and
+        // the raised limits match the minted slot instead of being rolled back underneath it.
+        await guardIdle();
+        await tx.sendAsync({address: vault!, abi: portfolioVaultAbi, functionName: "setAllocation", args: [weights, liveMandate.maxWeightDeviationBps]});
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Position add failed.";
+        const unrestored: string[] = [];
+        if (!minted && mandateRaised) {
+          try {
+            await guardIdle();
+            await tx.sendAsync({
+              address: v2.mandate!,
+              abi: portfolioMandateAbi,
+              functionName: "updateMandate",
+              args: [
+                portfolioId!,
+                raiseMandate(liveMandate, liveMandate.maxActivePositions, [...liveMandate.targetWeightBps].map(Number)),
+              ],
+            });
+          } catch {
+            unrestored.push("mandate");
+          }
+        }
+        if (!minted && budgetRaised) {
+          try {
+            await guardIdle();
+            await tx.sendAsync({address: vault!, abi: portfolioVaultAbi, functionName: "setRiskBudget", args: [liveBudget]});
+          } catch {
+            unrestored.push("risk budget");
+          }
+        }
+        if (unrestored.length) {
+          throw new Error(
+            `${message} The ${unrestored.join(" and ")} could not be restored and remains raised; set it back before opening a round.`,
+          );
+        }
+        throw error;
       }
-      await guardIdle();
-      await tx.sendAsync({
-        address: vault!,
-        abi: portfolioVaultAbi,
-        functionName: "addPositions",
-        args: [
-          {
-            keys: [{
-              currency0: addPool.currency0 as Address,
-              currency1: addPool.currency1 as Address,
-              fee: addPool.fee,
-              tickSpacing: addPool.tickSpacing,
-              hooks: addPool.hooks as Address,
-            }],
-            tickLower: [addRange.tickLower],
-            tickUpper: [addRange.tickUpper],
-            liquidity: [addLiquidity],
-            amount0Max: [addNeeded0],
-            amount1Max: [addNeeded1],
-          },
-          deadline(),
-        ],
-      });
-      await guardIdle();
-      await tx.sendAsync({address: vault!, abi: portfolioVaultAbi, functionName: "setAllocation", args: [weights, liveMandate.maxWeightDeviationBps]});
     });
 
   const busyNow = busy !== null || tx.isBusy;
@@ -956,11 +1032,12 @@ export default function PortfolioDashboardPage() {
                 const current = currentWeights[position.slot] ?? 0;
                 const target = targetWeights[position.slot] ?? null;
                 const delta = target === null ? null : current - target;
+                const band = allocationData?.target.maxDeviationBps ?? chainMandate?.maxWeightDeviationBps ?? null;
                 return (
                   <div key={position.positionId}>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-ink">Slot {position.slot}</span>
-                      <span className={delta !== null && chainMandate && Math.abs(delta) > chainMandate.maxWeightDeviationBps ? "text-error" : "text-ink-muted"}>
+                      <span className={delta !== null && band !== null && Math.abs(delta) > band ? "text-error" : "text-ink-muted"}>
                         {weightToPct(current)} live · {target === null ? "no target" : `${weightToPct(target)} target`}
                         {delta !== null && ` (${signed(delta)} bps)`}
                       </span>
@@ -1000,69 +1077,126 @@ export default function PortfolioDashboardPage() {
           </Card>
 
           <Card className="p-6">
-            <SectionLabel>Risk-budget usage</SectionLabel>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] text-left text-[11px]">
-                <thead>
-                  <tr className="text-[10px] uppercase tracking-widest text-ink-muted">
-                    <th className="pb-2 font-semibold">Slot</th>
-                    <th className="pb-2 font-semibold">Worst-case token 0</th>
-                    <th className="pb-2 font-semibold">Worst-case token 1</th>
-                    <th className="pb-2 font-semibold">Per-position cap</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {enriched.map((position) => {
-                    const over0 = budget ? position.worst.amount0 > budget.maxAmount0PerPosition : false;
-                    const over1 = budget ? position.worst.amount1 > budget.maxAmount1PerPosition : false;
-                    return (
-                      <tr key={position.positionId} className="border-t border-line">
-                        <td className="py-2 pr-2">{position.slot}</td>
-                        <td className={`py-2 pr-2 font-mono text-[10px] ${over0 ? "text-error" : ""}`}>{formatTokenAmount(position.worst.amount0, decimals0, 2)}</td>
-                        <td className={`py-2 pr-2 font-mono text-[10px] ${over1 ? "text-error" : ""}`}>{formatTokenAmount(position.worst.amount1, decimals1, 2)}</td>
-                        <td className="py-2 pr-2 font-mono text-[10px]">
-                          {budget ? `${formatTokenAmount(budget.maxAmount0PerPosition, decimals0, 2)} / ${formatTokenAmount(budget.maxAmount1PerPosition, decimals1, 2)}` : "—"}
-                        </td>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <SectionLabel>Risk-budget usage</SectionLabel>
+              <Badge tone={!riskData ? "neutral" : riskData.withinBudget ? "positive" : "negative"}>
+                {!riskData
+                  ? riskQuery.isLoading
+                    ? "reading"
+                    : "unavailable"
+                  : riskData.withinBudget
+                    ? "within budget"
+                    : `${riskData.violations.length} violation${riskData.violations.length === 1 ? "" : "s"}`}
+              </Badge>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-ink-muted">
+              {riskData?.basis ??
+                (riskQuery.isError
+                  ? "The risk endpoint could not answer for this portfolio. The budget rules below still come from chain reads."
+                  : "Reading worst-case amounts and live weight drift from the portfolio API…")}
+            </p>
+
+            {riskData && (
+              <>
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full min-w-[600px] text-left text-[11px]">
+                    <thead>
+                      <tr className="text-[10px] uppercase tracking-widest text-ink-muted">
+                        <th className="pb-2 font-semibold">Slot</th>
+                        <th className="pb-2 font-semibold">Worst-case token 0</th>
+                        <th className="pb-2 font-semibold">Worst-case token 1</th>
+                        <th className="pb-2 font-semibold">Target</th>
+                        <th className="pb-2 font-semibold">Budget per-position cap</th>
                       </tr>
+                    </thead>
+                    <tbody>
+                      {riskData.usage.positions.map((usage) => {
+                        const cap0 = riskData.budget ? BigInt(riskData.budget.caps.perPosition.amount0) : null;
+                        const cap1 = riskData.budget ? BigInt(riskData.budget.caps.perPosition.amount1) : null;
+                        const over0 = cap0 !== null && BigInt(usage.worstCaseAmount0) > cap0;
+                        const over1 = cap1 !== null && BigInt(usage.worstCaseAmount1) > cap1;
+                        return (
+                          <tr key={`${usage.slot}:${usage.tokenId}`} className="border-t border-line">
+                            <td className="py-2 pr-2">{usage.slot}</td>
+                            <td className={`py-2 pr-2 font-mono text-[10px] ${over0 ? "text-error" : ""}`}>
+                              {formatTokenAmount(BigInt(usage.worstCaseAmount0), decimals0, 2)}
+                            </td>
+                            <td className={`py-2 pr-2 font-mono text-[10px] ${over1 ? "text-error" : ""}`}>
+                              {formatTokenAmount(BigInt(usage.worstCaseAmount1), decimals1, 2)}
+                            </td>
+                            <td className="py-2 pr-2 font-mono text-[10px]">{weightToPct(usage.targetWeightBps ?? null)}</td>
+                            <td className="py-2 pr-2 font-mono text-[10px]">
+                              {riskData.budget
+                                ? `${formatTokenAmount(BigInt(riskData.budget.caps.perPosition.amount0), decimals0, 2)} / ${formatTokenAmount(BigInt(riskData.budget.caps.perPosition.amount1), decimals1, 2)}`
+                                : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-muted">Portfolio totals</p>
+                    <p className="mt-1 font-mono text-[11px]">
+                      {formatTokenAmount(BigInt(riskData.usage.totals.amount0), decimals0, 2)}
+                      {riskData.budget ? ` / ${formatTokenAmount(BigInt(riskData.budget.caps.portfolio.amount0), decimals0, 2)}` : ""} token0
+                    </p>
+                    <p className="font-mono text-[11px]">
+                      {formatTokenAmount(BigInt(riskData.usage.totals.amount1), decimals1, 2)}
+                      {riskData.budget ? ` / ${formatTokenAmount(BigInt(riskData.budget.caps.portfolio.amount1), decimals1, 2)}` : ""} token1
+                    </p>
+                    {riskData.mandateCaps && (
+                      <p className="mt-1 font-mono text-[10px] text-ink-muted">
+                        mandate ≤ {formatTokenAmount(BigInt(riskData.mandateCaps.portfolio.amount0), decimals0, 2)} /{" "}
+                        {formatTokenAmount(BigInt(riskData.mandateCaps.portfolio.amount1), decimals1, 2)}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-muted">Per-pool caps</p>
+                    {riskData.usage.poolTotals.length === 0 && <p className="font-mono text-[10px] text-ink-muted">No positions.</p>}
+                    {riskData.usage.poolTotals.map((totals) => {
+                      const limit = chainMandate?.poolLimits.find((entry) => entry.poolId.toLowerCase() === totals.poolId.toLowerCase());
+                      const over = limit ? BigInt(totals.amount0) > limit.maxAmount0 || BigInt(totals.amount1) > limit.maxAmount1 : false;
+                      return (
+                        <p key={totals.poolId} className={`font-mono text-[10px] ${over ? "text-error" : ""}`}>
+                          {shortAddress(totals.poolId, 4)}: {formatTokenAmount(BigInt(totals.amount0), decimals0, 2)} /{" "}
+                          {formatTokenAmount(BigInt(totals.amount1), decimals1, 2)}
+                          {limit ? ` ≤ ${formatTokenAmount(limit.maxAmount0, decimals0, 2)} / ${formatTokenAmount(limit.maxAmount1, decimals1, 2)}` : " no mandate cap"}
+                        </p>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-5">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-muted">Weight band</p>
+                  {!riskData.usage.weightBandChecked && (
+                    <p className="mt-1 text-[11px] text-ink-muted">No target vector or no weight band is configured, so drift is not bounded.</p>
+                  )}
+                  {riskData.usage.weightBand.map((delta, slot) => {
+                    const limit = riskData.usage.weightBandLimitBps;
+                    if (delta === null) return null;
+                    const outside = limit !== null && Math.abs(delta) > limit;
+                    return (
+                      <p key={slot} className={`font-mono text-[10px] ${outside ? "text-error" : "text-ink-muted"}`}>
+                        slot {slot}: {signed(delta)} bps vs target{limit === null ? "" : ` (limit ±${limit})`}
+                      </p>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-muted">Portfolio totals</p>
-                <p className="mt-1 font-mono text-[11px]">
-                  {formatTokenAmount(totalWorst0, decimals0, 2)} / {budget ? formatTokenAmount(budget.maxPortfolioAmount0, decimals0, 2) : "—"} token0
-                </p>
-                <p className="font-mono text-[11px]">
-                  {formatTokenAmount(totalWorst1, decimals1, 2)} / {budget ? formatTokenAmount(budget.maxPortfolioAmount1, decimals1, 2) : "—"} token1
-                </p>
-              </div>
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-ink-muted">Per-pool caps</p>
-                {[...poolTotals.entries()].map(([poolId, totals]) => {
-                  const limit = chainMandate?.poolLimits.find((entry) => entry.poolId.toLowerCase() === poolId);
-                  const over = limit ? totals.amount0 > limit.maxAmount0 || totals.amount1 > limit.maxAmount1 : false;
-                  return (
-                    <p key={poolId} className={`font-mono text-[10px] ${over ? "text-error" : ""}`}>
-                      {shortAddress(poolId, 4)}: {formatTokenAmount(totals.amount0, decimals0, 2)} / {formatTokenAmount(totals.amount1, decimals1, 2)}
-                      {limit ? ` ≤ ${formatTokenAmount(limit.maxAmount0, decimals0, 2)} / ${formatTokenAmount(limit.maxAmount1, decimals1, 2)}` : " no mandate cap"}
-                    </p>
-                  );
-                })}
-              </div>
-            </div>
-
-            {enriched.some((position) => {
-              const target = targetWeights[position.slot];
-              return target !== undefined && chainMandate && Math.abs((currentWeights[position.slot] ?? 0) - target) > chainMandate.maxWeightDeviationBps;
-            }) && (
-              <p className="mt-4 rounded-xl border border-error/25 bg-error-container px-4 py-3 text-[11px] text-on-error-container">
-                At least one slot is outside the mandate&apos;s weight band. The next accepted plan has to move it back
-                inside, or the LP can retarget the allocation.
-              </p>
+                {riskData.violations.length > 0 && (
+                  <ul className="mt-4 space-y-1 rounded-xl border border-error/25 bg-error-container px-4 py-3 text-[11px] text-on-error-container">
+                    {riskData.violations.map((violation) => (
+                      <li key={violation}>{violation}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
 
             <div className="my-6 h-px bg-line" />
@@ -1318,15 +1452,31 @@ export default function PortfolioDashboardPage() {
                       <TextInput value={addForm.amount1} inputMode="decimal" onChange={(event) => setAddForm((current) => ({...current, amount1: event.target.value}))} />
                     </Field>
                   </div>
+                  <Field
+                    label="New slot target (bps)"
+                    hint={positions.length === 0 ? "the first slot takes the whole allocation" : `${weightToPct(num(addForm.weightBps))} of the portfolio`}
+                  >
+                    <TextInput
+                      value={positions.length === 0 ? "10000" : addForm.weightBps}
+                      inputMode="numeric"
+                      disabled={positions.length === 0}
+                      onChange={(event) => setAddForm((current) => ({...current, weightBps: event.target.value}))}
+                    />
+                  </Field>
                 </div>
                 <p className="mt-3 text-[11px] leading-relaxed text-ink-muted">
                   {addLiquidity > 0n
-                    ? `Mints with ${formatTokenAmount(addNeeded0, decimals0, 4)} / ${formatTokenAmount(addNeeded1, decimals1, 4)} max. ${
-                      (chainMandate?.maxActivePositions ?? 0) <= positions.length
-                        ? "The mandate and allocation are raised to allow the slot first."
-                        : "The mandate already allows the slot."
-                    }`
+                    ? `Mints with ${formatTokenAmount(addNeeded0, decimals0, 4)} / ${formatTokenAmount(addNeeded1, decimals1, 4)} max.`
                     : "Enter amounts that produce liquidity at the live tick."}
+                </p>
+                <p className="mt-2 font-mono text-[10px] text-ink-muted">
+                  Targets after add:{" "}
+                  {proposedWeights.map((weight, index) => `${index === proposedWeights.length - 1 ? "new " : "slot " + index + " "}${weightToPct(weight)}`).join(" · ")}
+                </p>
+                <p className="mt-1 text-[10px] leading-snug text-ink-muted/80">
+                  Existing targets keep their relative sizes and are scaled into the remaining {weightToPct(10_000 - (proposedWeights.at(-1) ?? 0))};
+                  nothing is rebalanced to equal weights. The mint is simulated first, and the vault raises the mandate and budget only
+                  for a mint that can proceed, restoring them if it fails.
                 </p>
                 {!addFunded && addLiquidity > 0n && (
                   <p className="mt-2 text-[11px] text-error">Fund the vault with both tokens before minting.</p>
@@ -1337,11 +1487,8 @@ export default function PortfolioDashboardPage() {
                   onClick={addPosition}
                   disabled={!canManage || busyNow || !addPool || !addRange || addLiquidity === 0n || !addFunded}
                 >
-                  Raise limits, mint & retarget
+                  Mint & retarget
                 </Button>
-                <p className="mt-2 text-[10px] leading-snug text-ink-muted/80">
-                  Minting is one batch; the mandate and risk budget are raised first only if the new slot needs it.
-                </p>
               </>
             )}
           </Card>
@@ -1479,11 +1626,7 @@ export default function PortfolioDashboardPage() {
             <Button size="sm" className="flex-1" onClick={resume} disabled={!isOwner || busyNow}>
               Resume
             </Button>
-          ) : (
-            <Button size="sm" variant="outline" className="flex-1" onClick={() => void refresh()} disabled={busyNow}>
-              Refresh
-            </Button>
-          )}
+          ) : null}
           {status !== "Closed" && (
             <Button
               size="sm"
