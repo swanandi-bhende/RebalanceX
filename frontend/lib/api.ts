@@ -7,8 +7,11 @@ import type {
   Mandate,
   MandateDetail,
   Pool,
+  PortfolioDetail,
+  PortfolioExecutionBundle,
   PortfolioPositionView,
   PortfolioRisk,
+  PortfolioRoundDetail,
   PortfolioSummary,
   Proposal,
   Round,
@@ -42,7 +45,11 @@ export const api = {
   execution: (roundId: string) => request<Execution>(`/api/executions/${roundId}`),
   portfolios: (owner?: string) =>
     request<PortfolioSummary[]>(`/api/portfolios${owner ? `?owner=${owner}` : ""}`),
-  portfolio: (portfolioId: string) => request<PortfolioSummary>(`/api/portfolios/${portfolioId}`),
+  portfolio: (portfolioId: string) => request<PortfolioDetail>(`/api/portfolios/${portfolioId}`),
+  portfolioRound: (portfolioId: string, roundId: string) =>
+    request<PortfolioRoundDetail>(`/api/portfolios/${portfolioId}/rounds/${roundId}`),
+  portfolioExecutions: (portfolioId: string) =>
+    request<PortfolioExecutionBundle>(`/api/portfolios/${portfolioId}/executions`),
   portfolioPositions: (portfolioId: string) =>
     request<{portfolioId: string; positions: PortfolioPositionView[]}>(`/api/portfolios/${portfolioId}/positions`),
   portfolioRisk: (portfolioId: string) => request<PortfolioRisk>(`/api/portfolios/${portfolioId}/risk`),

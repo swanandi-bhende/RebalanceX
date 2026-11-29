@@ -385,7 +385,7 @@ async function chainModel(
   const vault = view.vault as Address;
   if (!vault || isZero(vault)) return null;
 
-  const [positions, mandate, allocation, riskBudget, escrow] = await Promise.all([
+  const [positions, mandate, allocation, riskBudget, escrow, coordinator] = await Promise.all([
     client.readContract({address: vault, abi: portfolioVaultReads, functionName: "positions"}) as Promise<
       readonly Record<string, any>[]
     >,
@@ -413,6 +413,9 @@ async function chainModel(
         })
         .catch(() => null) as Promise<bigint | null>)
       : Promise.resolve(null),
+    client
+      .readContract({address: vault, abi: portfolioVaultReads, functionName: "coordinator"})
+      .catch(() => ZERO),
   ]);
 
   const model = emptyModel(portfolioId);
@@ -424,6 +427,7 @@ async function chainModel(
   model.membershipVersion = num(view.membershipVersion);
   model.membershipHash = lower(view.membershipHash);
   model.activeRoundId = num(view.activeRoundId) === 0 ? null : String(view.activeRoundId);
+  model.coordinator = isZero(coordinator) ? null : lower(coordinator);
   model.createdAt = num(view.createdAt);
   model.updatedAt = num(view.updatedAt);
   model.mandate = mandateFromChain(mandate);
@@ -577,6 +581,8 @@ async function loadModel(
 // ------------------------------------------------------------------------------- presenters
 
 const statusView = (status: number) => ({status: portfolioStatusName(status), statusCode: status});
+const roundStatusView = (status: number) => ({status: portfolioRoundStatusName(status), statusCode: status});
+const proposalStatusView = (status: number) => ({status: portfolioProposalStatusName(status), statusCode: status});
 
 function detailPayload(model: PortfolioModel) {
   return {
@@ -601,7 +607,7 @@ function detailPayload(model: PortfolioModel) {
     counts: model.counts,
     rounds: model.rounds.slice(0, 10).map((round) => ({
       roundId: round.roundId,
-      ...statusView(round.status),
+      ...roundStatusView(round.status),
       openedAt: round.openedAt,
       proposalDeadline: round.proposalDeadline,
       proposalCount: round.proposalCount,
@@ -672,33 +678,30 @@ function riskPayload(model: PortfolioModel) {
   const bandLimit = mandate?.caps.maxWeightDeviationBps ?? budget?.maxWeightDeviationBps ?? null;
   const violations: string[] = [];
 
-  const perPosition = model.positions.map((position) => {
-    const bounds = positionAmountBounds(
+  // One bounds computation per slot, reused by the usage list, the totals and the caps checks.
+  const bounded = model.positions.map((position) => ({
+    position,
+    bounds: positionAmountBounds(
       BigInt(position.liquidity || "0"),
       position.tickLower,
       position.tickUpper,
-    );
-    return {
-      slot: position.slot,
-      tokenId: position.tokenId,
-      poolId: position.poolId,
-      liquidity: position.liquidity,
-      worstCaseAmount0: String(bounds.maxAmount0),
-      worstCaseAmount1: String(bounds.maxAmount1),
-      targetWeightBps: position.targetWeightBps,
-    };
-  });
+    ),
+  }));
+  const perPosition = bounded.map(({position, bounds}) => ({
+    slot: position.slot,
+    tokenId: position.tokenId,
+    poolId: position.poolId,
+    liquidity: position.liquidity,
+    worstCaseAmount0: String(bounds.maxAmount0),
+    worstCaseAmount1: String(bounds.maxAmount1),
+    targetWeightBps: position.targetWeightBps,
+  }));
 
   let total0 = 0n;
   let total1 = 0n;
   const poolTotals = new Map<string, {amount0: bigint; amount1: bigint}>();
 
-  for (const position of model.positions) {
-    const bounds = positionAmountBounds(
-      BigInt(position.liquidity || "0"),
-      position.tickLower,
-      position.tickUpper,
-    );
+  for (const {position, bounds} of bounded) {
     total0 += bounds.maxAmount0;
     total1 += bounds.maxAmount1;
     if (budget && (bounds.maxAmount0 > BigInt(budget.caps.perPosition.amount0) ||
@@ -901,7 +904,7 @@ async function roundsHandler(deps: PortfolioRouteDeps, raw: string, state: Index
     return;
   }
   deps.send(200, {
-    data: rounds.map((round) => ({...round, ...statusView(round.status)})),
+    data: rounds.map((round) => ({...round, ...roundStatusView(round.status)})),
     source: "index",
     ...deps.metadata(state),
   });
@@ -951,7 +954,7 @@ async function roundHandler(
           proposalId: str(proposal.proposalId),
           keeper: lower(proposal.keeper),
           submittedAt: num(proposal.submittedAt),
-          ...statusView(num(proposal.status)),
+          ...proposalStatusView(num(proposal.status)),
           score: str(proposal.breakdown?.score),
           breakdown: {
             allocationPenalty: str(proposal.breakdown?.allocationPenalty),
@@ -987,7 +990,7 @@ async function roundHandler(
           roundId: roundIdRaw,
           portfolioId,
           vault: lower(round.vault),
-          ...statusView(num(round.status)),
+          ...roundStatusView(num(round.status)),
           mandateVersion: num(round.mandateVersion),
           portfolioVersion: num(round.portfolioVersion),
           membershipVersion: num(round.membershipVersion),
@@ -1006,7 +1009,14 @@ async function roundHandler(
       const index = state?.portfolio;
       const round = index?.rounds[roundIdRaw];
       if (!index || !round || round.portfolioId?.toLowerCase() !== portfolioId) return null;
-      return {round: roundFromIndex(index, round), proposals: roundFromIndex(index, round).proposals};
+      const model = roundFromIndex(index, round);
+      return {
+        round: {...model, ...roundStatusView(round.status)},
+        // Indexed proposals already carry their decoded name; chain proposals are raw numbers.
+        proposals: model.proposals.map((proposal) =>
+          typeof proposal.status === "string" ? proposal : {...proposal, ...proposalStatusView(Number(proposal.status))},
+        ),
+      };
     },
   );
 

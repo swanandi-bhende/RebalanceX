@@ -202,6 +202,131 @@ export interface PortfolioSummary {
   createdAt: number;
 }
 
+export interface PortfolioMandateView {
+  status: number;
+  version: number;
+  maxActivePositions: number;
+  caps: {
+    perPosition: {amount0: string; amount1: string};
+    portfolio: {amount0: string; amount1: string};
+    maxWeightDeviationBps: number;
+  };
+  targetWeightBps: number[];
+  maxKeeperReward: string;
+  windows: {proposalSeconds: number; executionSeconds: number; cooldownSeconds: number};
+  scoring: {
+    targetWidthTicks: number;
+    maxWidthForPenalty: number;
+    maxCenterDeviationTicks: number;
+    weights: {allocation: number; width: number; center: number; reward: number; budget: number};
+  };
+  poolLimits: {poolId: string; maxAmount0: string; maxAmount1: string}[];
+  createdAt: number;
+  updatedAt: number;
+  lastExecutedAt: number;
+}
+
+export interface PortfolioRoundSummary {
+  roundId: string;
+  status: string;
+  statusCode: number;
+  openedAt: number;
+  proposalDeadline: number;
+  proposalCount: number;
+  selectedProposalId: string | null;
+  execution?: {keeper?: string; newTokenId?: string; txHash?: string} | null;
+}
+
+/** `/api/portfolios/:id` — the detail payload, not just the list summary. */
+export interface PortfolioDetail extends PortfolioSummary {
+  updatedAt: number | null;
+  allocation: {targetWeightBps: number[]; maxWeightDeviationBps: number; updatedAt: number};
+  riskBudget: {
+    maxPositions: number;
+    maxTurnoverBps: number;
+    maxWeightDeviationBps: number;
+    caps: {perPosition: {amount0: string; amount1: string}; portfolio: {amount0: string; amount1: string}};
+  } | null;
+  escrow: {balance: string | null};
+  mandate: PortfolioMandateView | null;
+  counts: {rounds: number; proposals: number; executions: number};
+  rounds: PortfolioRoundSummary[];
+}
+
+export interface PortfolioPlanLeg {
+  slot: number;
+  vault: string;
+  tickLower: number;
+  tickUpper: number;
+  referenceTick: number;
+  maxTickDrift: number;
+  targetWeightBps: number;
+  targetLiquidity: string;
+  amount0: string;
+  amount1: string;
+}
+
+export interface PortfolioProposalView {
+  proposalId: string;
+  keeper: string;
+  submittedAt: number;
+  status: string;
+  statusCode: number;
+  score: string | null;
+  breakdown?: Record<string, string>;
+  plan?: {planHash: string; requestedReward: string; proposalDeadline: number; executionDeadline: number; legs: PortfolioPlanLeg[]};
+}
+
+export interface PortfolioRoundDetail {
+  round: {
+    roundId: string;
+    portfolioId: string;
+    vault: string;
+    status: string;
+    statusCode: number;
+    mandateVersion: number;
+    portfolioVersion: number;
+    membershipVersion: number;
+    membershipHash: string;
+    openedAt: number;
+    proposalDeadline: number;
+    executionDeadline: number;
+    selectedProposalId: string | null;
+    proposalCount: number;
+    execution: unknown;
+  };
+  proposals: PortfolioProposalView[];
+}
+
+export interface PortfolioExecutionBundle {
+  portfolioId: string;
+  executions: {
+    portfolioId: string;
+    roundId: string;
+    proposalId: string | null;
+    keeper: string;
+    executionId: string;
+    blockNumber: number;
+    logIndex: number;
+    txHash: string;
+    timestamp: number;
+  }[];
+  allocations: {
+    portfolioId: string;
+    executionId: string;
+    sourceSlot: number;
+    destinationSlot: number;
+    sourceLiquidity: string;
+    destinationLiquidity: string;
+    blockNumber: number;
+    txHash: string;
+    timestamp: number;
+  }[];
+  payouts: {portfolioId: string; roundId: string; keeper: string; amount: string; txHash: string; timestamp: number}[];
+  escrow: {portfolioId: string; funded: string; paid: string; refunded: string} | null;
+  escrowBalance: string | null;
+}
+
 export interface PortfolioPositionView {
   slot: number;
   positionId: string | null;

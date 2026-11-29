@@ -3,7 +3,7 @@
 import {useQueryClient} from "@tanstack/react-query";
 import Link from "next/link";
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
-import {encodeAbiParameters, keccak256, parseUnits, zeroAddress, type Address, type Hex} from "viem";
+import {encodeAbiParameters, formatUnits, keccak256, parseUnits, zeroAddress, type Address, type Hex} from "viem";
 import {useAccount, useReadContract, useReadContracts} from "wagmi";
 
 import {TxStatus} from "@/components/tx/TxStatus";
@@ -591,7 +591,7 @@ export default function NewPortfolioPage() {
 
   const doneCount = Object.values(progress).filter((entry) => entry.status === "done").length;
   const hasWork = doneCount > 0 && phase !== "done";
-  const inRange = computedLegs.filter((leg) => leg.valid && leg.pool && leg.tick !== undefined);
+  const pricedLegs = computedLegs.filter((leg) => leg.valid && leg.pool && leg.tick !== undefined);
   const projectedWeight = (index: number) => weights[index] ?? 0;
 
   return (
@@ -758,7 +758,22 @@ export default function NewPortfolioPage() {
                 type="checkbox"
                 aria-label="Derive caps from positions"
                 checked={!form.manualCaps}
-                onChange={(event) => setForm((current) => ({...current, manualCaps: !event.target.checked}))}
+                onChange={(event) =>
+                  setForm((current) =>
+                    event.target.checked
+                      ? {...current, manualCaps: false}
+                      : {
+                        ...current,
+                        manualCaps: true,
+                        // Start from the derived caps rather than zeroes, so switching to manual
+                        // editing never silently drops every position over budget.
+                        maxAmount0PerPosition: formatUnits(derivedPerPosition0, decimals0),
+                        maxAmount1PerPosition: formatUnits(derivedPerPosition1, decimals1),
+                        maxPortfolioAmount0: formatUnits(derivedPortfolio0, decimals0),
+                        maxPortfolioAmount1: formatUnits(derivedPortfolio1, decimals1),
+                      },
+                  )
+                }
                 className="h-4 w-4 accent-ink"
               />
             </div>
@@ -1005,7 +1020,7 @@ export default function NewPortfolioPage() {
                 </>
               )}
               <p className="mt-3">
-                {inRange.length === form.legs.length && form.legs.length > 0
+                {pricedLegs.length === form.legs.length && form.legs.length > 0
                   ? "Every range is aligned to its pool's tick spacing and centred on the live tick."
                   : "Waiting for live ticks — no transaction can be built until every pool has a price."}
               </p>
@@ -1115,7 +1130,10 @@ export default function NewPortfolioPage() {
                     </div>
                   </dl>
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <ButtonLink href="/dashboard" size="sm">
+                    <ButtonLink href={`/portfolios/${portfolioId}`} size="sm">
+                      Open portfolio dashboard
+                    </ButtonLink>
+                    <ButtonLink href="/dashboard" size="sm" variant="outline">
                       LP dashboard
                     </ButtonLink>
                     {explorerTxUrl(tx.hash) && (

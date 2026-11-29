@@ -118,6 +118,7 @@ export const portfolioVaultAbi = parseAbi([
   "function owner() view returns (address)",
   "function coordinator() view returns (address)",
   "function status() view returns (uint8)",
+  "function version() view returns (uint32)",
   "function positionCount() view returns (uint8)",
   "function positions() view returns ((bytes32 positionId, address vault, bytes32 mandateId, bytes32 poolId, address currency0, address currency1, uint256 tokenId, int24 tickLower, int24 tickUpper, uint128 liquidity, uint32 epoch, uint16 targetWeightBps)[])",
   "function allocation() view returns (uint16[] targetWeightBps, uint16 maxWeightDeviationBps, uint32 updatedAt)",
@@ -129,11 +130,23 @@ export const portfolioVaultAbi = parseAbi([
   "function withdraw(address currency, uint256 amount)",
   "function addPositions(((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)[] keys, int24[] tickLower, int24[] tickUpper, uint128[] liquidity, uint128[] amount0Max, uint128[] amount1Max) request, uint64 deadline) returns (uint256[] tokenIds)",
   "function exitAll(uint128[] amount0Min, uint128[] amount1Min, uint64 deadline)",
+  "function activeRoundId() view returns (uint256)",
+  "function childVaults() view returns (address[])",
+  "function childVaultCount() view returns (uint8)",
+  "function isChildVault(address vault) view returns (bool)",
+  "function tokenPair() view returns (address currency0, address currency1)",
+  "function targetWeightBps(uint8 slot) view returns (uint16)",
+  "function pauseManagement()",
+  "function resumeManagement()",
+  "function addChildVault(address childVault)",
+  "function removeChildVault(address childVault)",
 ]);
 
 export const portfolioMandateAbi = parseAbi([
   "function createMandate(bytes32 portfolioId, (uint8 maxActivePositions, uint128 maxAmount0PerPosition, uint128 maxAmount1PerPosition, uint256 maxPortfolioAmount0, uint256 maxPortfolioAmount1, uint16 maxWeightDeviationBps, uint16[] targetWeightBps, uint256 maxKeeperReward, uint32 proposalWindowSeconds, uint32 executionWindowSeconds, uint32 cooldownSeconds, (uint32 targetWidthTicks, uint32 maxWidthForPenalty, uint32 maxCenterDeviationTicks, uint32 allocationWeight, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint32 budgetWeight) scoring, bytes32[] permittedPools, uint128[] poolMaxAmount0, uint128[] poolMaxAmount1) params)",
+  "function updateMandate(bytes32 portfolioId, (uint8 maxActivePositions, uint128 maxAmount0PerPosition, uint128 maxAmount1PerPosition, uint256 maxPortfolioAmount0, uint256 maxPortfolioAmount1, uint16 maxWeightDeviationBps, uint16[] targetWeightBps, uint256 maxKeeperReward, uint32 proposalWindowSeconds, uint32 executionWindowSeconds, uint32 cooldownSeconds, (uint32 targetWidthTicks, uint32 maxWidthForPenalty, uint32 maxCenterDeviationTicks, uint32 allocationWeight, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint32 budgetWeight) scoring, bytes32[] permittedPools, uint128[] poolMaxAmount0, uint128[] poolMaxAmount1) params)",
   "function mandateVersionOf(bytes32 portfolioId) view returns (uint32)",
+  "function mandateOf(bytes32 portfolioId) view returns (bytes32 portfolioId, address owner, address vault, uint8 status, uint32 version, uint8 maxActivePositions, uint128 maxAmount0PerPosition, uint128 maxAmount1PerPosition, uint256 maxPortfolioAmount0, uint256 maxPortfolioAmount1, uint16 maxWeightDeviationBps, uint16[] targetWeightBps, uint256 maxKeeperReward, uint32 proposalWindowSeconds, uint32 executionWindowSeconds, uint32 cooldownSeconds, (uint32 targetWidthTicks, uint32 maxWidthForPenalty, uint32 maxCenterDeviationTicks, uint32 allocationWeight, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint32 budgetWeight) scoring, uint64 createdAt, uint64 updatedAt, uint64 lastExecutedAt, (bytes32 poolId, uint128 maxAmount0, uint128 maxAmount1)[] poolLimits)",
 ]);
 
 export const portfolioEscrowAbi = parseAbi([

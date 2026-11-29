@@ -131,6 +131,22 @@ export function positionAmountBounds(
   };
 }
 
+/**
+ * Each slot's share of the portfolio's total liquidity, in basis points. Same definition the API
+ * reports as `current` allocation: liquidity is the only price-free weight the vault stores.
+ */
+export function liquidityWeights(liquidities: readonly bigint[]): number[] {
+  const total = liquidities.reduce((sum, value) => sum + value, 0n);
+  if (total === 0n) return liquidities.map(() => 0);
+  let assigned = 0;
+  return liquidities.map((value, index) => {
+    if (index === liquidities.length - 1) return 10_000 - assigned;
+    const weight = Number((value * 10_000n) / total);
+    assigned += weight;
+    return weight;
+  });
+}
+
 export const UINT128_MAX = (1n << 128n) - 1n;
 
 export const asUint128 = (value: bigint): bigint => (value > UINT128_MAX ? UINT128_MAX : value);
