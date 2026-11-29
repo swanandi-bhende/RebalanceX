@@ -24,6 +24,7 @@ import {
 } from "@rebalancex/shared";
 import {isAddress} from "viem";
 import {config, healthFile, stateFile} from "./config.js";
+import {handlePortfolioRoutes, PORTFOLIO_ENDPOINTS} from "./portfolio-routes.js";
 
 const client = createClient(config);
 
@@ -682,6 +683,10 @@ async function healthHandler(res: ServerResponse): Promise<void> {
         keepers: Object.keys(state.keepers).length,
         executions: Object.keys(state.executions).length,
         payouts: state.payouts.length,
+        portfolios: Object.keys(state.portfolio.portfolios).length,
+        portfolioPositions: Object.keys(state.portfolio.positions).length,
+        portfolioRounds: Object.keys(state.portfolio.rounds).length,
+        portfolioProposals: Object.keys(state.portfolio.proposals).length,
       }
       : null,
   });
@@ -712,6 +717,23 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       if (path === "/api/mandates") return await mandatesHandler(res);
       if (path === "/api/keepers") return await keepersHandler(res);
 
+      // V2 portfolio routes are matched first so /api/keepers/:address/portfolio-performance is not
+      // swallowed by the V1 /api/keepers/:address handler (which requires exactly three parts).
+      if (
+        await handlePortfolioRoutes(
+          {
+            config,
+            client,
+            snapshot,
+            send: (status, body) => send(res, status, body),
+            metadata: staleMetadata,
+            preferOnchain,
+          },
+          parts,
+          url,
+        )
+      ) return;
+
       if (parts[0] === "api" && parts[1] === "mandates" && parts[2]) {
         if (parts.length === 3) return await mandateHandler(res, parts[2]);
         if (parts.length === 4 && parts[3] === "rounds") return await mandateRoundsHandler(res, parts[2]);
@@ -738,6 +760,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
           "GET /api/keepers",
           "GET /api/keepers/:address",
           "GET /api/executions/:id",
+          ...PORTFOLIO_ENDPOINTS,
         ],
       });
     } catch (error) {

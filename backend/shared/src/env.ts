@@ -54,6 +54,12 @@ export interface ChainConfig {
     rewardEscrow: Address;
     rewardToken: Address | null;
     bondToken: Address | null;
+    /** V2 contracts. Each is optional: an unconfigured chain keeps V1 working and indexes no V2 data. */
+    portfolioRegistry: Address | null;
+    portfolioFactory: Address | null;
+    portfolioMandateRegistry: Address | null;
+    portfolioCoordinator: Address | null;
+    portfolioRewardEscrow: Address | null;
   };
   startBlock: bigint | null;
   pollMs: number;
@@ -83,6 +89,11 @@ export function loadChainConfig(overrides: {pollEnv?: string; stateFile?: string
       rewardEscrow: address("REWARD_ESCROW_ADDRESS"),
       rewardToken: addressOrNull("REWARD_TOKEN_ADDRESS"),
       bondToken: addressOrNull("BOND_TOKEN_ADDRESS"),
+      portfolioRegistry: addressOrNull("PORTFOLIO_REGISTRY_ADDRESS"),
+      portfolioFactory: addressOrNull("PORTFOLIO_FACTORY_ADDRESS"),
+      portfolioMandateRegistry: addressOrNull("PORTFOLIO_MANDATE_REGISTRY_ADDRESS"),
+      portfolioCoordinator: addressOrNull("PORTFOLIO_COORDINATOR_ADDRESS"),
+      portfolioRewardEscrow: addressOrNull("PORTFOLIO_REWARD_ESCROW_ADDRESS"),
     },
     startBlock: bigIntOr("INDEXER_START_BLOCK", null),
     pollMs: intOr(pollEnv, 3000),

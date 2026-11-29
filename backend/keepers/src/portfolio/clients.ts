@@ -39,7 +39,7 @@ export interface SigningContext {
   address: Address;
 }
 
-export function createSigner(privateKey: Hex, chain: Chain, rpcUrl: string): SigningContext {
+function createSigner(privateKey: Hex, chain: Chain, rpcUrl: string): SigningContext {
   const account = privateKeyToAccount(privateKey);
   const walletClient = createWalletClient({
     account,

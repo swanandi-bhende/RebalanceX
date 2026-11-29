@@ -1,5 +1,18 @@
 import {publicEnv} from "./env";
-import type {Envelope, Execution, Health, Keeper, Mandate, MandateDetail, Pool, Proposal, Round} from "./types";
+import type {
+  Envelope,
+  Execution,
+  Health,
+  Keeper,
+  Mandate,
+  MandateDetail,
+  Pool,
+  PortfolioPositionView,
+  PortfolioRisk,
+  PortfolioSummary,
+  Proposal,
+  Round,
+} from "./types";
 
 /**
  * Thin client for the read API. Every call returns the API's envelope so pages can show whether the
@@ -27,4 +40,10 @@ export const api = {
   keepers: () => request<Keeper[]>("/api/keepers"),
   keeper: (address: string) => request<Keeper>(`/api/keepers/${address}`),
   execution: (roundId: string) => request<Execution>(`/api/executions/${roundId}`),
+  portfolios: (owner?: string) =>
+    request<PortfolioSummary[]>(`/api/portfolios${owner ? `?owner=${owner}` : ""}`),
+  portfolio: (portfolioId: string) => request<PortfolioSummary>(`/api/portfolios/${portfolioId}`),
+  portfolioPositions: (portfolioId: string) =>
+    request<{portfolioId: string; positions: PortfolioPositionView[]}>(`/api/portfolios/${portfolioId}/positions`),
+  portfolioRisk: (portfolioId: string) => request<PortfolioRisk>(`/api/portfolios/${portfolioId}/risk`),
 };

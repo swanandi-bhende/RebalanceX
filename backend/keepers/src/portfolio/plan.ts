@@ -1,4 +1,4 @@
-import {encodeAbiParameters, keccak256, type Address, type Hex} from "viem";
+import {encodeAbiParameters, keccak256, type Hex} from "viem";
 
 import type {PortfolioPlan, PortfolioPlanDraft, PortfolioPlanLeg} from "./types.js";
 
@@ -105,7 +105,3 @@ export function planToTuple(plan: PortfolioPlan) {
   };
 }
 
-/** Convenience for callers that build a plan by hand. */
-export function buildPlanDraft(input: PortfolioPlanDraft & {keeper: Address}): PortfolioPlan {
-  return withPlanHash(input);
-}

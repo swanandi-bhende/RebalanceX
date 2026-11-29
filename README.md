@@ -200,6 +200,7 @@ npm run contracts:test:ir     # same suite through the via-IR profile
 npm run contracts:fmt         # formatting check for contracts
 npm run verify:abis           # ABI drift check (102 signatures used, 0 missing)
 npm run typecheck             # tsc --noEmit across all workspaces
+npm run test:backend          # indexer replay/dedup/reorg tests (node:test)
 npm run build:web             # next build
 ```
 
@@ -208,7 +209,7 @@ npm run build:web             # next build
 | Command | Purpose |
 | --- | --- |
 | `npm run web` | Next.js dev server on `:3000` |
-| `npm run api` | read API on `:4000` (`/api/health`, pools, mandates, rounds, proposals, keepers, executions) |
+| `npm run api` | read API on `:4000` (`/api/health`, pools, mandates, rounds, proposals, keepers, executions, V2 portfolios under `/api/portfolios`) |
 | `npm run indexer` | event indexer, writes `.data/indexer-state.json` and `.data/indexer-health.json` |
 | `npm run keepers` | all three keeper agents in one process |
 | `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one agent per process |

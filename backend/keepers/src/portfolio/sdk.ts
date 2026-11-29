@@ -2,7 +2,7 @@ import type {Address, Hex, PublicClient} from "viem";
 
 import {keeperRegistryAbi} from "../abis.js";
 import {describeError, logger, recordTx, withRetry} from "../utils.js";
-import {portfolioCoordinatorAbi, portfolioMandateRegistryAbi, portfolioRegistryAbi, portfolioVaultAbi} from "./abis.js";
+import {portfolioCoordinatorAbi, portfolioMandateRegistryAbi, portfolioRegistryAbi} from "./abis.js";
 import {
   createKeeperClients,
   createReadClient,
@@ -35,8 +35,6 @@ import {describeValidation, validatePortfolioPlan, type ValidationResult} from "
  * - **Strategy is data in, plan out.** `PortfolioStrategy` implementations are pure; the SDK is the
  *   only place that talks RPC or signs.
  */
-export const KEEPER_SELECTORS = ["openRound", "submitProposal", "finalizeRound", "executeRound", "expireRound"] as const;
-
 export interface PortfolioKeeperAddresses {
   /** `PortfolioAuthorizationRegistry` (also the portfolio registry). */
   registry: Address;
@@ -124,6 +122,9 @@ export class PortfolioKeeper {
     const found = latest >= from ? await discoverPortfolios(this.publicClient, this.addresses.registry, from, latest) : [];
     this.discoveredAt = latest;
 
+    // Snapshot the ids known before this scan: they need a refresh because status, membership and
+    // versions move. Newly discovered portfolios are loaded once, not twice.
+    const previouslyKnown = [...this.known.keys()];
     for (const entry of found) {
       try {
         this.known.set(entry.portfolioId.toLowerCase(), await this.loadPortfolio(entry.portfolioId));
@@ -131,8 +132,7 @@ export class PortfolioKeeper {
         this.log.warn(`portfolio ${short(entry.portfolioId)} unreadable: ${describeError(error)}`);
       }
     }
-    // Refresh everything already known: status, membership and versions move.
-    for (const id of [...this.known.keys()]) {
+    for (const id of previouslyKnown) {
       try {
         this.known.set(id, await this.loadPortfolio(id as Hex));
       } catch (error) {

@@ -1,5 +1,6 @@
 import {
   applyLog,
+  applyPortfolioLog,
   coordinatorReads,
   createClient,
   emptyState,
@@ -7,6 +8,14 @@ import {
   keeperRegistryReads,
   loadChainConfig,
   mandateRegistryReads,
+  portfolioCoordinatorReads,
+  portfolioEscrowReads,
+  portfolioEventGroups,
+  portfolioMandateReads,
+  portfolioRegistryReads,
+  portfolioVaultEvents,
+  portfolioVaultReads,
+  pruneApplied,
   readState,
   replayEnv,
   retry,
@@ -19,6 +28,13 @@ import {
   type Hex,
   type IndexerState,
   type MandateRecord,
+  type PortfolioExecutionRecord,
+  type PortfolioGroup,
+  type PortfolioLog,
+  type PortfolioMandateRecord,
+  type PortfolioProposalRecord,
+  type PortfolioRecord,
+  type PortfolioRoundRecord,
   type ProposalRecord,
   type RoundRecord,
 } from "@rebalancex/shared";
@@ -26,18 +42,38 @@ import {decodeEventLog, type Log} from "viem";
 
 const CHUNK_BLOCKS = 2_000n;
 const RECONCILE_EVERY = 10;
+/** How far behind the tip the idempotency ledger is kept; deeper than any reorg this indexer accepts. */
+const DEDUPE_WINDOW = 512;
+const MAX_RECONCILE_PORTFOLIOS = 25;
+const MAX_RECONCILE_ROUNDS = 10;
 
 const config = loadChainConfig();
 const client = createClient(config);
 const healthPath = `${config.stateFile.replace(/[^/]+$/, "")}indexer-health.json`;
 
+const V2 = {
+  registry: config.addresses.portfolioRegistry,
+  factory: config.addresses.portfolioFactory,
+  mandate: config.addresses.portfolioMandateRegistry,
+  coordinator: config.addresses.portfolioCoordinator,
+  escrow: config.addresses.portfolioRewardEscrow,
+};
+const v2Addresses = Object.values(V2).filter((value): value is Address => value !== null);
+const v2Configured = V2.registry !== null && V2.coordinator !== null;
+
 let state: IndexerState;
 let cycle = 0;
 let lastError: string | null = null;
+let lastRebuildAt = 0;
 
-function groupFor(address: Address): EventGroup | null {
+interface GroupMatch {
+  v1?: EventGroup;
+  v2?: PortfolioGroup;
+}
+
+function groupFor(address: Address): GroupMatch | null {
   const a = address.toLowerCase();
-  const entries: Array<[Address, EventGroup]> = [
+  const v1Entries: Array<[Address, EventGroup]> = [
     [config.addresses.poolManager, "poolManager"],
     [config.addresses.factory, "factory"],
     [config.addresses.mandateRegistry, "mandateRegistry"],
@@ -45,8 +81,19 @@ function groupFor(address: Address): EventGroup | null {
     [config.addresses.coordinator, "coordinator"],
     [config.addresses.rewardEscrow, "rewardEscrow"],
   ];
-  for (const [candidate, group] of entries) {
-    if (candidate.toLowerCase() === a) return group;
+  for (const [candidate, group] of v1Entries) {
+    if (candidate.toLowerCase() === a) return {v1: group};
+  }
+
+  const v2Entries: Array<[Address | null, PortfolioGroup]> = [
+    [V2.registry, "portfolioRegistry"],
+    [V2.factory, "portfolioFactory"],
+    [V2.mandate, "portfolioMandate"],
+    [V2.coordinator, "portfolioCoordinator"],
+    [V2.escrow, "portfolioEscrow"],
+  ];
+  for (const [candidate, group] of v2Entries) {
+    if (candidate && candidate.toLowerCase() === a) return {v2: group};
   }
   return null;
 }
@@ -63,15 +110,29 @@ async function blockTimestamp(blockNumber: number): Promise<number> {
   return timestamp;
 }
 
-async function decodeLog(log: Log): Promise<DecodedLog | null> {
+async function decodeLog(log: Log): Promise<DecodedLog | PortfolioLog | null> {
   const group = groupFor(log.address);
-  const isVault = Boolean(state.vaults[log.address.toLowerCase()]);
-  const abi = group ? eventGroups[group] : isVault ? eventGroups.vault : null;
+  const v2Vault = state.portfolio.vaultIndex[log.address.toLowerCase()];
+  const v1Vault = Boolean(state.vaults[log.address.toLowerCase()]);
+
+  let abi: readonly unknown[] | null = null;
+  let portfolioGroup: PortfolioGroup | undefined;
+  if (group?.v1) {
+    abi = eventGroups[group.v1];
+  } else if (group?.v2) {
+    abi = portfolioEventGroups[group.v2];
+    portfolioGroup = group.v2;
+  } else if (v2Vault) {
+    abi = portfolioVaultEvents;
+    portfolioGroup = "portfolioVault";
+  } else if (v1Vault) {
+    abi = eventGroups.vault;
+  }
   if (!abi) return null;
 
   let decoded: {eventName: string; args: unknown};
   try {
-    decoded = decodeEventLog({abi, data: log.data, topics: log.topics}) as unknown as {
+    decoded = decodeEventLog({abi: abi as never, data: log.data, topics: log.topics}) as unknown as {
       eventName: string;
       args: unknown;
     };
@@ -79,7 +140,7 @@ async function decodeLog(log: Log): Promise<DecodedLog | null> {
     return null;
   }
 
-  return {
+  const base: DecodedLog = {
     eventName: decoded.eventName,
     args: (decoded.args ?? {}) as Record<string, unknown>,
     address: log.address,
@@ -88,74 +149,123 @@ async function decodeLog(log: Log): Promise<DecodedLog | null> {
     txHash: log.transactionHash as Hex,
     logIndex: Number(log.logIndex),
   };
+  return portfolioGroup ? {...base, group: portfolioGroup} : base;
 }
 
-async function collectLogs(fromBlock: bigint, toBlock: bigint): Promise<Log[]> {
-  const watched = [
+function applyDecoded(decoded: DecodedLog | PortfolioLog): void {
+  if ("group" in decoded) {
+    applyPortfolioLog(state, decoded);
+  } else {
+    applyLog(state, decoded);
+  }
+}
+
+function watchedAddresses(): Address[] {
+  const v2Vaults = Object.keys(state.portfolio.vaultIndex) as Address[];
+  const watched = new Set<string>([
     config.addresses.poolManager,
     config.addresses.factory,
     config.addresses.mandateRegistry,
     config.addresses.keeperRegistry,
     config.addresses.coordinator,
     config.addresses.rewardEscrow,
-    ...Object.keys(state.vaults).map((vault) => vault as Address),
-  ];
+    ...v2Addresses,
+    ...Object.keys(state.vaults),
+    ...v2Vaults,
+  ]);
+  return [...watched] as Address[];
+}
 
+async function collectLogs(fromBlock: bigint, toBlock: bigint, addresses: readonly Address[]): Promise<Log[]> {
   const logs: Log[] = [];
-  for (const address of watched) {
-    const found = await retry(() =>
-      client.getLogs({address, fromBlock, toBlock}),
-    );
-    logs.push(...found);
+  for (const address of addresses) {
+    logs.push(...(await retry(() => client.getLogs({address, fromBlock, toBlock}))));
   }
-  return logs.sort((left, right) =>
-    Number(left.blockNumber) - Number(right.blockNumber) ||
-    Number(left.logIndex) - Number(right.logIndex),
-  );
+  return logs.sort(compareLogs);
+}
+
+const compareLogs = (left: Log, right: Log): number =>
+  Number(left.blockNumber) - Number(right.blockNumber) || Number(left.logIndex) - Number(right.logIndex);
+
+/** Rebuilds from the configured start block. The snapshot is a cache; logs are the source. */
+async function rebuild(reason: string): Promise<void> {
+  if (Date.now() - lastRebuildAt < 60_000) {
+    throw new Error(`reorg detected (${reason}) but a rebuild ran under a minute ago; refusing to loop`);
+  }
+  lastRebuildAt = Date.now();
+  console.warn(`[indexer] ${reason}: rebuilding the snapshot from block ${state.startBlock}`);
+  const startBlock = state.startBlock;
+  state = emptyState(config.chainId, startBlock);
+  writeState(config.stateFile, state);
+}
+
+async function detectReorg(): Promise<boolean> {
+  if (!state.tip || state.tip.number !== state.lastIndexedBlock) return false;
+  let block: {hash: string};
+  try {
+    block = await retry(() => client.getBlock({blockNumber: BigInt(state.tip!.number)}));
+  } catch {
+    // The remembered tip no longer exists: the chain was recreated or pruned under us.
+    console.warn(`[indexer] block ${state.tip.number} is gone; treating it as a reorg`);
+    return true;
+  }
+  return block.hash.toLowerCase() !== state.tip.hash.toLowerCase();
+}
+
+async function applyAll(logs: readonly Log[]): Promise<number> {
+  let applied = 0;
+  for (const log of logs) {
+    const decoded = await decodeLog(log);
+    if (!decoded) continue;
+    try {
+      applyDecoded(decoded);
+      applied += 1;
+    } catch (error) {
+      lastError = `${decoded.eventName}@${decoded.blockNumber}: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      console.error(`[indexer] ${lastError}`);
+    }
+  }
+  return applied;
 }
 
 async function syncChunk(): Promise<boolean> {
+  if (await detectReorg()) {
+    await rebuild("tip hash changed");
+    return true;
+  }
+
   const latest = await retry(() => client.getBlockNumber());
   const from = BigInt(state.lastIndexedBlock) + 1n;
   if (from > latest) return false;
 
   const to = from + CHUNK_BLOCKS - 1n > latest ? latest : from + CHUNK_BLOCKS - 1n;
 
-  const applyAll = async (logs: Log[]): Promise<void> => {
-    for (const log of logs) {
-      const decoded = await decodeLog(log);
-      if (!decoded) continue;
-      try {
-        applyLog(state, decoded);
-      } catch (error) {
-        lastError = `${decoded.eventName}@${decoded.blockNumber}: ${
-          error instanceof Error ? error.message : String(error)
-        }`;
-        console.error(`[indexer] ${lastError}`);
-      }
-    }
-  };
+  // Pass 1: every address known before the chunk, plus every vault already discovered.
+  const knownV1Vaults = new Set(Object.keys(state.vaults));
+  const knownV2Vaults = new Set(Object.keys(state.portfolio.vaultIndex));
+  await applyAll(await collectLogs(from, to, watchedAddresses()));
 
-  const knownVaults = new Set(Object.keys(state.vaults));
-  await applyAll(await collectLogs(from, to));
-
-  // Vaults created in this chunk emit their initial mint in the same range; index those too.
-  const newVaults = Object.keys(state.vaults).filter((vault) => !knownVaults.has(vault)) as Address[];
+  // Pass 2: vaults created in this chunk emit their first position in the same range. Their logs are
+  // fetched once their address is known, then applied in chain order so the result is canonical.
+  const newVaults = [
+    ...Object.keys(state.vaults).filter((vault) => !knownV1Vaults.has(vault)),
+    ...Object.keys(state.portfolio.vaultIndex).filter((vault) => !knownV2Vaults.has(vault)),
+  ] as Address[];
   if (newVaults.length) {
     const extra: Log[] = [];
-    for (const address of newVaults) {
+    for (const address of new Set(newVaults)) {
       extra.push(...(await retry(() => client.getLogs({address, fromBlock: from, toBlock: to}))));
     }
-    await applyAll(
-      extra.sort((left, right) =>
-        Number(left.blockNumber) - Number(right.blockNumber) ||
-        Number(left.logIndex) - Number(right.logIndex),
-      ),
-    );
+    await applyAll(extra.sort(compareLogs));
   }
 
+  const block = await retry(() => client.getBlock({blockNumber: to}));
   state.lastIndexedBlock = Number(to);
   state.updatedAt = new Date().toISOString();
+  state.tip = {number: Number(to), hash: block.hash as Hex};
+  pruneApplied(state, state.lastIndexedBlock - DEDUPE_WINDOW);
   writeState(config.stateFile, state);
   return to < latest;
 }
@@ -163,11 +273,6 @@ async function syncChunk(): Promise<boolean> {
 // ---------------------------------------------------------------------------------- reconciliation
 
 type MaybeUndefined<T> = T | undefined;
-
-function assignment<T>(current: T, onchain: T): {value: T; changed: boolean} {
-  const changed = String(current) !== String(onchain);
-  return {value: onchain, changed};
-}
 
 async function refreshMandate(mandate: MandateRecord): Promise<void> {
   const onchain = (await retry(() =>
@@ -359,6 +464,346 @@ async function refreshKeeper(address: Address): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------------- V2 reconciliation
+
+async function refreshPortfolio(portfolio: PortfolioRecord): Promise<void> {
+  if (!V2.registry || !V2.mandate) return;
+  const portfolioId = portfolio.portfolioId;
+
+  const [view, positions, allocation, riskBudget, mandate, escrowBalance] = await Promise.all([
+    retry(() =>
+      client.readContract({
+        address: V2.registry!,
+        abi: portfolioRegistryReads,
+        functionName: "portfolioView",
+        args: [portfolioId],
+      }),
+    ) as Promise<Record<string, any>>,
+    retry(() =>
+      client.readContract({address: portfolio.vault, abi: portfolioVaultReads, functionName: "positions"}),
+    ) as Promise<readonly Record<string, any>[]>,
+    retry(() =>
+      client.readContract({address: portfolio.vault, abi: portfolioVaultReads, functionName: "allocation"}),
+    ) as Promise<Record<string, any>>,
+    retry(() =>
+      client.readContract({address: portfolio.vault, abi: portfolioVaultReads, functionName: "riskBudget"}),
+    ) as Promise<Record<string, any>>,
+    retry(() =>
+      client.readContract({
+        address: V2.mandate!,
+        abi: portfolioMandateReads,
+        functionName: "mandateOf",
+        args: [portfolioId],
+      }),
+    ) as Promise<Record<string, any>>,
+    V2.escrow
+      ? (retry(() =>
+        client.readContract({
+          address: V2.escrow!,
+          abi: portfolioEscrowReads,
+          functionName: "escrowOf",
+          args: [portfolioId],
+        }),
+      ) as Promise<bigint>)
+      : Promise.resolve(null),
+  ]);
+
+  const fields: Array<[keyof PortfolioRecord, unknown]> = [
+    ["owner", String(view.owner).toLowerCase()],
+    ["status", Number(view.status)],
+    ["version", Number(view.version)],
+    ["membershipVersion", Number(view.membershipVersion)],
+    ["membershipHash", String(view.membershipHash).toLowerCase()],
+    ["activeRoundId", Number(view.activeRoundId) === 0 ? null : String(view.activeRoundId)],
+    ["mandateId", String(view.mandateId).toLowerCase()],
+  ];
+  for (const [key, value] of fields) {
+    if (String(portfolio[key]) !== String(value)) {
+      (portfolio as unknown as Record<string, unknown>)[key] = value;
+      state.reconciliation.adjustments += 1;
+    }
+  }
+
+  portfolio.targetWeightBps = (allocation.targetWeightBps as readonly unknown[]).map(Number);
+  portfolio.allocationDeviationBps = Number(allocation.maxWeightDeviationBps);
+  portfolio.allocationUpdatedAt = Number(allocation.updatedAt);
+
+  state.portfolio.riskBudgets[portfolioId.toLowerCase()] = {
+    portfolioId,
+    maxAmount0PerPosition: String(riskBudget.maxAmount0PerPosition),
+    maxAmount1PerPosition: String(riskBudget.maxAmount1PerPosition),
+    maxPortfolioAmount0: String(riskBudget.maxPortfolioAmount0),
+    maxPortfolioAmount1: String(riskBudget.maxPortfolioAmount1),
+    maxTurnoverBps: Number(riskBudget.maxTurnoverBps),
+    maxWeightDeviationBps: Number(riskBudget.maxWeightDeviationBps),
+    maxPositions: Number(riskBudget.maxPositions),
+    updatedAtBlock: state.lastIndexedBlock,
+    updatedAtLogIndex: 0,
+  };
+
+  const seen = new Set<string>();
+  positions.forEach((position, slot) => {
+    const key = `${portfolioId.toLowerCase()}:${slot}`;
+    seen.add(key);
+    const record = (state.portfolio.positions[key] ??= {
+      positionId: String(position.positionId).toLowerCase() as Hex,
+      portfolioId,
+      slot,
+      vault: String(position.vault).toLowerCase() as Address,
+      mandateId: String(position.mandateId).toLowerCase() as Hex,
+      poolId: String(position.poolId).toLowerCase() as Hex,
+      currency0: String(position.currency0).toLowerCase() as Address,
+      currency1: String(position.currency1).toLowerCase() as Address,
+      tokenId: String(position.tokenId),
+      tickLower: Number(position.tickLower),
+      tickUpper: Number(position.tickUpper),
+      liquidity: String(position.liquidity),
+      epoch: Number(position.epoch),
+      targetWeightBps: Number(position.targetWeightBps),
+      updatedAtBlock: state.lastIndexedBlock,
+      updatedAtLogIndex: 0,
+      updatedAtTx: "0x" as Hex,
+    });
+    const before = JSON.stringify(record);
+    Object.assign(record, {
+      positionId: String(position.positionId).toLowerCase(),
+      vault: String(position.vault).toLowerCase(),
+      mandateId: String(position.mandateId).toLowerCase(),
+      poolId: String(position.poolId).toLowerCase(),
+      currency0: String(position.currency0).toLowerCase(),
+      currency1: String(position.currency1).toLowerCase(),
+      tokenId: String(position.tokenId),
+      tickLower: Number(position.tickLower),
+      tickUpper: Number(position.tickUpper),
+      liquidity: String(position.liquidity),
+      epoch: Number(position.epoch),
+      targetWeightBps: Number(position.targetWeightBps),
+    });
+    if (JSON.stringify(record) !== before) state.reconciliation.adjustments += 1;
+  });
+  for (const key of Object.keys(state.portfolio.positions)) {
+    if (key.startsWith(`${portfolioId.toLowerCase()}:`) && !seen.has(key)) {
+      delete state.portfolio.positions[key];
+      state.reconciliation.adjustments += 1;
+    }
+  }
+
+  const mandateRecord = (state.portfolio.mandates[portfolioId.toLowerCase()] ??= {
+    portfolioId,
+    owner: null,
+    vault: null,
+    status: Number(mandate.status),
+    version: Number(mandate.version),
+    maxActivePositions: Number(mandate.maxActivePositions),
+    maxAmount0PerPosition: String(mandate.maxAmount0PerPosition),
+    maxAmount1PerPosition: String(mandate.maxAmount1PerPosition),
+    maxPortfolioAmount0: String(mandate.maxPortfolioAmount0),
+    maxPortfolioAmount1: String(mandate.maxPortfolioAmount1),
+    maxWeightDeviationBps: Number(mandate.maxWeightDeviationBps),
+    targetWeightBps: [],
+    maxKeeperReward: String(mandate.maxKeeperReward),
+    proposalWindowSeconds: Number(mandate.proposalWindowSeconds),
+    executionWindowSeconds: Number(mandate.executionWindowSeconds),
+    cooldownSeconds: Number(mandate.cooldownSeconds),
+    scoring: {
+      targetWidthTicks: Number(mandate.scoring?.targetWidthTicks ?? 0),
+      maxWidthForPenalty: Number(mandate.scoring?.maxWidthForPenalty ?? 0),
+      maxCenterDeviationTicks: Number(mandate.scoring?.maxCenterDeviationTicks ?? 0),
+      allocationWeight: Number(mandate.scoring?.allocationWeight ?? 0),
+      widthWeight: Number(mandate.scoring?.widthWeight ?? 0),
+      centerWeight: Number(mandate.scoring?.centerWeight ?? 0),
+      rewardWeight: Number(mandate.scoring?.rewardWeight ?? 0),
+      budgetWeight: Number(mandate.scoring?.budgetWeight ?? 0),
+    },
+    poolLimits: [],
+    createdAt: Number(mandate.createdAt),
+    updatedAt: Number(mandate.updatedAt),
+    lastExecutedAt: Number(mandate.lastExecutedAt),
+    lastEventBlock: state.lastIndexedBlock,
+    lastEventLogIndex: 0,
+  });
+  const mandateBefore = JSON.stringify(mandateRecord);
+  Object.assign(mandateRecord, {
+    owner: String(mandate.owner).toLowerCase(),
+    vault: String(mandate.vault).toLowerCase(),
+    status: Number(mandate.status),
+    version: Number(mandate.version),
+    maxActivePositions: Number(mandate.maxActivePositions),
+    maxAmount0PerPosition: String(mandate.maxAmount0PerPosition),
+    maxAmount1PerPosition: String(mandate.maxAmount1PerPosition),
+    maxPortfolioAmount0: String(mandate.maxPortfolioAmount0),
+    maxPortfolioAmount1: String(mandate.maxPortfolioAmount1),
+    maxWeightDeviationBps: Number(mandate.maxWeightDeviationBps),
+    targetWeightBps: (mandate.targetWeightBps as readonly unknown[]).map(Number),
+    maxKeeperReward: String(mandate.maxKeeperReward),
+    proposalWindowSeconds: Number(mandate.proposalWindowSeconds),
+    executionWindowSeconds: Number(mandate.executionWindowSeconds),
+    cooldownSeconds: Number(mandate.cooldownSeconds),
+    scoring: {
+      targetWidthTicks: Number(mandate.scoring.targetWidthTicks),
+      maxWidthForPenalty: Number(mandate.scoring.maxWidthForPenalty),
+      maxCenterDeviationTicks: Number(mandate.scoring.maxCenterDeviationTicks),
+      allocationWeight: Number(mandate.scoring.allocationWeight),
+      widthWeight: Number(mandate.scoring.widthWeight),
+      centerWeight: Number(mandate.scoring.centerWeight),
+      rewardWeight: Number(mandate.scoring.rewardWeight),
+      budgetWeight: Number(mandate.scoring.budgetWeight),
+    },
+    poolLimits: (mandate.poolLimits as readonly Record<string, unknown>[]).map((limit) => ({
+      poolId: String(limit.poolId).toLowerCase(),
+      maxAmount0: String(limit.maxAmount0),
+      maxAmount1: String(limit.maxAmount1),
+    })),
+    createdAt: Number(mandate.createdAt),
+    updatedAt: Number(mandate.updatedAt),
+    lastExecutedAt: Number(mandate.lastExecutedAt),
+  });
+  if (JSON.stringify(mandateRecord) !== mandateBefore) state.reconciliation.adjustments += 1;
+
+  if (escrowBalance !== null) {
+    const record = state.portfolio.escrows[portfolioId.toLowerCase()];
+    const derived = record ? BigInt(record.funded) - BigInt(record.paid) - BigInt(record.refunded) : 0n;
+    if (derived !== BigInt(escrowBalance)) {
+      // The idle snapshot disagrees with the contract; log it and let the next state read prefer the
+      // chain. Nothing is rewritten from the chain here: the ledger stays event-derived.
+      console.warn(
+        `[indexer] portfolio ${portfolioId.slice(0, 10)} escrow ledger ${derived} != onchain ${escrowBalance}`,
+      );
+      state.reconciliation.adjustments += 1;
+    }
+  }
+
+  await refreshPortfolioRounds(portfolio);
+}
+
+async function refreshPortfolioRounds(portfolio: PortfolioRecord): Promise<void> {
+  if (!V2.coordinator) return;
+  const rounds = Object.values(state.portfolio.rounds)
+    .filter((round) => round.portfolioId?.toLowerCase() === portfolio.portfolioId.toLowerCase())
+    .sort((left, right) => Number(right.roundId) - Number(left.roundId))
+    .slice(0, MAX_RECONCILE_ROUNDS);
+
+  for (const round of rounds) {
+    const onchain = (await retry(() =>
+      client.readContract({
+        address: V2.coordinator!,
+        abi: portfolioCoordinatorReads,
+        functionName: "getRound",
+        args: [BigInt(round.roundId)],
+      }),
+    )) as Record<string, any>;
+
+    const fields: Array<[keyof PortfolioRoundRecord, unknown]> = [
+      ["portfolioId", String(onchain.portfolioId).toLowerCase()],
+      ["vault", String(onchain.vault).toLowerCase()],
+      ["mandateVersion", Number(onchain.mandateVersion)],
+      ["portfolioVersion", Number(onchain.portfolioVersion)],
+      ["membershipVersion", Number(onchain.membershipVersion)],
+      ["membershipHash", String(onchain.membershipHash).toLowerCase()],
+      ["openedAt", Number(onchain.openedAt)],
+      ["proposalDeadline", Number(onchain.proposalDeadline)],
+      ["executionDeadline", Number(onchain.executionDeadline)],
+      ["selectedProposalId",
+        Number(onchain.selectedProposalId) === 0 ? null : String(onchain.selectedProposalId)],
+      ["proposalCount", Number(onchain.proposalCount)],
+      ["status", Number(onchain.status)],
+    ];
+    for (const [key, value] of fields) {
+      if (String(round[key]) !== String(value)) {
+        (round as unknown as Record<string, unknown>)[key] = value;
+        state.reconciliation.adjustments += 1;
+      }
+    }
+
+    const ids = (await retry(() =>
+      client.readContract({
+        address: V2.coordinator!,
+        abi: portfolioCoordinatorReads,
+        functionName: "getRoundProposals",
+        args: [BigInt(round.roundId)],
+      }),
+    )) as readonly bigint[];
+
+    for (const id of ids.slice(0, 16)) {
+      const onchainProposal = (await retry(() =>
+        client.readContract({
+          address: V2.coordinator!,
+          abi: portfolioCoordinatorReads,
+          functionName: "getProposal",
+          args: [BigInt(round.roundId), id],
+        }),
+      )) as Record<string, any>;
+      const key = `${round.roundId}:${String(id)}`;
+      const proposal: PortfolioProposalRecord = (state.portfolio.proposals[key] ??= {
+        proposalId: String(id),
+        roundId: round.roundId,
+        portfolioId: portfolio.portfolioId,
+        keeper: String(onchainProposal.keeper).toLowerCase() as Address,
+        submittedAt: 0,
+        status: 0,
+        score: null,
+        allocationPenalty: null,
+        widthPenalty: null,
+        centerPenalty: null,
+        rewardPenalty: null,
+        budgetPenalty: null,
+        rejectionReason: null,
+        requestedReward: "0",
+        proposalDeadline: 0,
+        executionDeadline: 0,
+        legs: [],
+        submittedAtBlock: state.lastIndexedBlock,
+        submittedTx: "0x" as Hex,
+        lastEventBlock: state.lastIndexedBlock,
+        lastEventLogIndex: 0,
+      });
+      const before = JSON.stringify(proposal);
+      const breakdown = onchainProposal.breakdown as Record<string, any>;
+      const plan = onchainProposal.plan as Record<string, any>;
+      Object.assign(proposal, {
+        keeper: String(onchainProposal.keeper).toLowerCase(),
+        submittedAt: Number(onchainProposal.submittedAt),
+        status: Number(onchainProposal.status),
+        score: String(breakdown.score),
+        allocationPenalty: String(breakdown.allocationPenalty),
+        widthPenalty: String(breakdown.widthPenalty),
+        centerPenalty: String(breakdown.centerPenalty),
+        rewardPenalty: String(breakdown.rewardPenalty),
+        budgetPenalty: String(breakdown.budgetPenalty),
+        requestedReward: String(plan.requestedReward),
+        proposalDeadline: Number(plan.proposalDeadline),
+        executionDeadline: Number(plan.executionDeadline),
+        legs: (plan.positions as readonly Record<string, unknown>[]).map((leg) => ({
+          slot: Number(leg.slot),
+          vault: String(leg.vault).toLowerCase(),
+          tickLower: Number(leg.tickLower),
+          tickUpper: Number(leg.tickUpper),
+          referenceTick: Number(leg.referenceTick),
+          maxTickDrift: Number(leg.maxTickDrift),
+          targetWeightBps: Number(leg.targetWeightBps),
+          targetLiquidity: String(leg.targetLiquidity),
+          amount0: String(leg.amount0),
+          amount1: String(leg.amount1),
+        })),
+      });
+      if (JSON.stringify(proposal) !== before) state.reconciliation.adjustments += 1;
+    }
+
+    const execution: PortfolioExecutionRecord | undefined = state.portfolio.executions[round.roundId];
+    if (execution) {
+      execution.proposalId = execution.proposalId ?? String(onchain.selectedProposalId ?? 0);
+    }
+  }
+}
+
+async function reconcilePortfolios(): Promise<void> {
+  if (!v2Configured) return;
+  const recent = Object.values(state.portfolio.portfolios)
+    .sort((left, right) => right.createdAtBlock - left.createdAtBlock)
+    .slice(0, MAX_RECONCILE_PORTFOLIOS);
+  for (const portfolio of recent) await refreshPortfolio(portfolio);
+}
+
 async function reconcile(): Promise<void> {
   for (const mandate of Object.values(state.mandates)) await refreshMandate(mandate);
 
@@ -368,6 +813,8 @@ async function reconcile(): Promise<void> {
   for (const round of recentRounds) await refreshRound(round);
 
   for (const keeper of Object.values(state.keepers)) await refreshKeeper(keeper.address);
+
+  await reconcilePortfolios();
 
   state.reconciliation.lastRunAt = new Date().toISOString();
   state.reconciliation.lastRunBlock = state.lastIndexedBlock;
@@ -397,6 +844,14 @@ async function main(): Promise<void> {
   console.log(
     `[indexer] resuming from block ${state.lastIndexedBlock + 1} (start ${state.startBlock}); state ${config.stateFile}`,
   );
+  if (v2Configured) {
+    console.log(
+      `[indexer] V2 portfolios: registry ${V2.registry} coordinator ${V2.coordinator}` +
+        `${V2.mandate ? "" : " (mandate registry unset)"}${V2.escrow ? "" : " (escrow unset)"}`,
+    );
+  } else {
+    console.log("[indexer] V2 portfolio addresses are not configured; indexing V1 only");
+  }
 
   const tick = async (): Promise<void> => {
     cycle += 1;
@@ -426,6 +881,15 @@ async function main(): Promise<void> {
         proposals: Object.keys(state.proposals).length,
         keepers: Object.keys(state.keepers).length,
         executions: Object.keys(state.executions).length,
+        portfolios: Object.keys(state.portfolio.portfolios).length,
+        portfolioPositions: Object.keys(state.portfolio.positions).length,
+        portfolioRounds: Object.keys(state.portfolio.rounds).length,
+        portfolioProposals: Object.keys(state.portfolio.proposals).length,
+      },
+      v2: {
+        configured: v2Configured,
+        registry: V2.registry,
+        coordinator: V2.coordinator,
       },
       reconciliation: state.reconciliation,
     });

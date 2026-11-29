@@ -1,3 +1,5 @@
+import type {PortfolioIndex} from "./portfolio-types.js";
+
 export type Address = `0x${string}`;
 export type Hex = `0x${string}`;
 
@@ -215,11 +217,16 @@ export interface ReconciledAt {
 }
 
 export interface IndexerState {
-  version: 1;
+  /** 2 added the V2 `portfolio` slice and the reorg `tip`; older snapshots are normalised on read. */
+  version: 2;
   chainId: number;
   startBlock: number;
   lastIndexedBlock: number;
   updatedAt: string;
+  /** V2 portfolios. Deliberately separate from the V1 maps below. */
+  portfolio: PortfolioIndex;
+  /** Hash of the last indexed block, used to detect a chain reorganization. */
+  tip: {number: number; hash: Hex} | null;
   pools: Record<string, PoolRecord>;
   vaults: Record<string, VaultRecord>;
   mandates: Record<string, MandateRecord>;

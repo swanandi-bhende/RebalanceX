@@ -35,6 +35,13 @@ export const publicEnv = {
     factory: optional(process.env.NEXT_PUBLIC_VAULT_FACTORY_ADDRESS),
     rewardEscrow: optional(process.env.NEXT_PUBLIC_REWARD_ESCROW_ADDRESS),
     rewardToken: optional(process.env.NEXT_PUBLIC_REWARD_TOKEN_ADDRESS),
+    // V2 portfolio deployment. All empty until `deployments/local.json` is applied; the portfolio
+    // flow then states that it cannot build transactions instead of guessing addresses.
+    portfolioRegistry: optional(process.env.NEXT_PUBLIC_PORTFOLIO_REGISTRY_ADDRESS),
+    portfolioFactory: optional(process.env.NEXT_PUBLIC_PORTFOLIO_FACTORY_ADDRESS),
+    portfolioMandateRegistry: optional(process.env.NEXT_PUBLIC_PORTFOLIO_MANDATE_REGISTRY_ADDRESS),
+    portfolioCoordinator: optional(process.env.NEXT_PUBLIC_PORTFOLIO_COORDINATOR_ADDRESS),
+    portfolioRewardEscrow: optional(process.env.NEXT_PUBLIC_PORTFOLIO_REWARD_ESCROW_ADDRESS),
   },
 } as const;
 

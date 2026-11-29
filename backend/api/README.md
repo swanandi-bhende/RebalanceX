@@ -21,6 +21,28 @@ happens in `RebalanceCoordinator`, and execution is signed by the selected keepe
 | `GET /api/keepers/:address` | one keeper: stake (available + locked), reputation, recent events |
 | `GET /api/executions/:id` | one execution by round id: old and new token id, new range, tx |
 
+### V2 portfolios
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/portfolios?owner=0x…` | V2 portfolios, newest first; `owner` filters to one LP wallet |
+| `GET /api/portfolios/:portfolioId` | identity, lifecycle, mandate, allocation config, risk budget, escrow, recent rounds |
+| `GET /api/portfolios/:portfolioId/positions` | every child position with its range, liquidity and pool details (fees, spacing, hook, live tick) |
+| `GET /api/portfolios/:portfolioId/allocation` | target weights plus current weights (each slot's liquidity share) and per-slot deviation |
+| `GET /api/portfolios/:portfolioId/risk` | mandate and vault risk budgets against worst-case token usage, with violations |
+| `GET /api/portfolios/:portfolioId/rounds` | every portfolio round, its proposals and execution |
+| `GET /api/portfolios/:portfolioId/rounds/:roundId` | one round and its proposals with plans and score breakdowns |
+| `GET /api/portfolios/:portfolioId/executions` | plan executions, capital allocations, reward payouts and escrow ledger |
+| `GET /api/keepers/:address/portfolio-performance` | that keeper's V2 proposals, selections, executions, rewards and per-portfolio totals |
+
+V2 routes only ever read the portfolio records. A chain without the V2 contracts answers
+`configured: false` with an empty list — it never relabels V1 mandates as portfolios, and a V1
+mandate id requested as a portfolio is a `404 portfolio_not_found`.
+
+Risk usage is the **worst-case token split over each position's range**, the same price-free bound
+`PortfolioMandateRegistry.validatePlan` uses, so "within budget" means the same thing in both places.
+Allocation weights are liquidity shares, not a USD valuation: the contracts never price a portfolio.
+
 A 404 lists the routes above. Every other method returns `405`; `OPTIONS` returns `204` for CORS.
 
 ## Response envelope
@@ -63,6 +85,10 @@ Optional:
 | `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | — | shown in health/escrow output |
 | `INDEXER_STATE_FILE` | `.data/indexer-state.json` | snapshot read as the fallback source |
 | `INDEXER_POLL_MS` | `3000` | indexer poll used by `/api/health` |
+| `PORTFOLIO_REGISTRY_ADDRESS` | — | V2 portfolio registry; absent disables every V2 route's onchain reads |
+| `PORTFOLIO_MANDATE_REGISTRY_ADDRESS` | — | V2 mandate (risk budgets) |
+| `PORTFOLIO_COORDINATOR_ADDRESS` | — | V2 round competition |
+| `PORTFOLIO_FACTORY_ADDRESS`, `PORTFOLIO_REWARD_ESCROW_ADDRESS` | — | V2 creation and rewards |
 
 ## Run
 

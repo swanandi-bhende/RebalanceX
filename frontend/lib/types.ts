@@ -185,6 +185,81 @@ export interface Execution {
   status: string;
 }
 
+/** One V2 portfolio as `/api/portfolios` reports it. */
+export interface PortfolioSummary {
+  portfolioId: Hex;
+  owner: string;
+  vault: string;
+  mandateId: string;
+  nonce?: number | null;
+  coordinator?: string | null;
+  status: string;
+  statusCode: number;
+  version: number;
+  membershipVersion: number;
+  activeRoundId: string | null;
+  positionCount: number;
+  createdAt: number;
+}
+
+export interface PortfolioPositionView {
+  slot: number;
+  positionId: string | null;
+  vault: string;
+  poolId: Hex;
+  tokenId: string;
+  tickLower: number;
+  tickUpper: number;
+  liquidity: string;
+  epoch: number;
+  targetWeightBps: number | null;
+  currency0: string | null;
+  currency1: string | null;
+  pool: {
+    poolId: Hex;
+    fee: number | null;
+    tickSpacing: number | null;
+    hooks: string | null;
+    enabled: boolean | null;
+    currentTick: number | null;
+  } | null;
+  inRange: boolean | null;
+}
+
+/** `/api/portfolios/:id/risk` — usage against the mandate and risk budget, worst case, no oracle. */
+export interface PortfolioRisk {
+  portfolioId: Hex;
+  basis: string;
+  budget: {
+    maxPositions: number;
+    maxTurnoverBps: number;
+    maxWeightDeviationBps: number;
+    caps: {perPosition: {amount0: string; amount1: string}; portfolio: {amount0: string; amount1: string}};
+  } | null;
+  mandateCaps: {
+    perPosition: {amount0: string; amount1: string};
+    portfolio: {amount0: string; amount1: string};
+    maxWeightDeviationBps: number;
+  } | null;
+  usage: {
+    positions: {
+      slot: number;
+      tokenId: string;
+      poolId: Hex;
+      worstCaseAmount0: string;
+      worstCaseAmount1: string;
+      targetWeightBps: number | null;
+    }[];
+    totals: {amount0: string; amount1: string};
+    poolTotals: {poolId: Hex; amount0: string; amount1: string}[];
+    weightBand: (number | null)[];
+    weightBandLimitBps: number | null;
+    weightBandChecked: boolean;
+  };
+  withinBudget: boolean;
+  violations: string[];
+}
+
 export interface Pool {
   poolId: Hex;
   currency0: string;

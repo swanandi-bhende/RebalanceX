@@ -107,6 +107,34 @@ export function amountsForLiquidity(
   };
 }
 
+/**
+ * Worst-case token split of `liquidity` over its whole range, with no price input: the amount of
+ * token0 needed if the price sits at or below `tickLower`, and of token1 if it sits at or above
+ * `tickUpper`. This is the bound `PortfolioAllocationLib.positionAmountBounds` enforces, and the
+ * number the portfolio preview compares against the risk budget. Preview precision, like the rest
+ * of this module.
+ */
+export function positionAmountBounds(
+  liquidity: bigint,
+  tickLower: number,
+  tickUpper: number,
+): {amount0: bigint; amount1: bigint} {
+  if (liquidity <= 0n || tickLower >= tickUpper) return {amount0: 0n, amount1: 0n};
+  const l = Number(liquidity);
+  const sqrtLower = Math.sqrt(Math.pow(1.0001, tickLower));
+  const sqrtUpper = Math.sqrt(Math.pow(1.0001, tickUpper));
+  const amount0 = l * (1 / sqrtLower - 1 / sqrtUpper);
+  const amount1 = l * (sqrtUpper - sqrtLower);
+  return {
+    amount0: Number.isFinite(amount0) ? BigInt(Math.ceil(amount0)) : 0n,
+    amount1: Number.isFinite(amount1) ? BigInt(Math.ceil(amount1)) : 0n,
+  };
+}
+
+export const UINT128_MAX = (1n << 128n) - 1n;
+
+export const asUint128 = (value: bigint): bigint => (value > UINT128_MAX ? UINT128_MAX : value);
+
 export const isInRange = (tick: number | undefined, lower: number | undefined, upper: number | undefined): boolean =>
   tick !== undefined && lower !== undefined && upper !== undefined && tick >= lower && tick <= upper;
 

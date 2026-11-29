@@ -9,6 +9,7 @@ import {publicEnv} from "@/lib/env";
 
 const links = [
   {href: "/dashboard", label: "LP dashboard"},
+  {href: "/portfolios/new", label: "New portfolio"},
   {href: "/mandates/new", label: "Create mandate"},
   {href: "/keepers", label: "Keepers"},
   {href: "/history", label: "History"},
