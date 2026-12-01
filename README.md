@@ -12,8 +12,9 @@ API, keeper agents and the Next.js frontend share one chain and one deployment m
 rounds — open → competing proposals → deterministic selection → position migration through
 `PositionManager` → hook authorization → reward payout → reputation update — have been executed and
 recorded with transaction hashes for both products, including a full V2 run on Base Sepolia
-(`docs/deployment.md` §12). Re-verified **2026-11-30** on a clean build: **496 Foundry tests** pass
-across 21 suites (0 failed, three invariant campaigns), the ABI drift check is clean, `tsc` passes,
+(`docs/deployment.md` §12). Re-verified **2026-12-01** on a clean build: **500 Foundry tests** pass
+across 22 suites (0 failed, three invariant campaigns, both the via-IR default and the non-IR
+`noir` profile), the ABI drift check is clean, `tsc` passes,
 `next build` exits 0, and the keeper self-tests/ABI checks pass. Not audited, testnet-only; see
 [Known limitations](#known-limitations).
 
@@ -280,7 +281,7 @@ the enable flag is set, and both the request host and the RPC are loopback.
 ## Test commands
 
 ```bash
-npm run contracts:test        # 496 Foundry tests, 21 suites (V1 + V2, security, three invariant campaigns)
+npm run contracts:test        # 500 Foundry tests, 22 suites (V1 + V2, security, three invariant campaigns)
 npm run contracts:test:ir     # same suite through the via-IR profile
 npm run contracts:fmt         # formatting check for contracts
 npm run verify:abis           # ABI drift check (102 signatures used, 0 missing)
@@ -426,11 +427,9 @@ general-purpose manager and does not support arbitrary pools, token pairs, cross
 cross-chain positions.
 - The V1 Base Sepolia deployment (§ above) is live but unseeded; the V2 deployment is seeded only with
 testnet mock tokens and two demo keepers.
-- Blockscout source verification covers six of the ten V2 contracts (see
-  [docs/deployment.md](docs/deployment.md) §12.3). `KeeperRegistry`, `PortfolioCoordinator`, RXUSD and
-  RXETH were resubmitted with matching compiler settings and constructor arguments and rejected with
-  `Fail - Unable to verify`; their bytecode, links and behaviour are verified on chain, their explorer
-  source is not uploaded.
+- Blockscout source verification now includes `KeeperRegistry`, `PortfolioCoordinator` and RXUSD,
+  submitted with the no-IR, 500-run compiler settings that match their bytecode. RXETH is the
+  remaining miss (rate limit, then a profile mismatch). See [docs/deployment.md](docs/deployment.md) §12.3.
 - The browser write paths (wallet-signed submit/execute) were not exercised against the live V2
 deployment; frontend evidence is logic/component level.
 
@@ -443,7 +442,9 @@ deployment; frontend evidence is logic/component level.
 | [docs/keeper-system.md](docs/keeper-system.md) | registry economics, agent loop, evidence |
 | [docs/scoring.md](docs/scoring.md) | formula, weights, tie-breakers, worked examples |
 | [docs/security.md](docs/security.md) | authority matrix, adversarial cases, residual risk |
-| [docs/testing.md](docs/testing.md) | 496-test breakdown, invariants, integrated runs |
+| [docs/testing.md](docs/testing.md) | test breakdown, invariants, integrated runs |
+| [docs/bug-ledger.md](docs/bug-ledger.md) | defects found in the gap-closure pass |
+| [docs/demo-runbook.md](docs/demo-runbook.md) | local and Base Sepolia demo procedure |
 | [docs/portfolio-allocation.md](docs/portfolio-allocation.md) | portfolio allocation and risk math: capital bounds, budgets, weights, conservation, worked examples |
 | [docs/portfolio-scoring.md](docs/portfolio-scoring.md) | portfolio proposal score: components, scales, aggregation consequences, tie-breakers, worked example |
 | [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | V2 round lifecycle, scoring wiring, execution rechecks, execution module, escrow, size measurements |

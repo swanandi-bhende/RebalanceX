@@ -40,7 +40,7 @@ import {
 } from "@rebalancex/shared";
 import {decodeEventLog, type Log} from "viem";
 
-const CHUNK_BLOCKS = 2_000n;
+const CHUNK_BLOCKS = BigInt(process.env.INDEXER_CHUNK_BLOCKS || 2_000);
 const RECONCILE_EVERY = 10;
 /** How far behind the tip the idempotency ledger is kept; deeper than any reorg this indexer accepts. */
 const DEDUPE_WINDOW = 512;
@@ -177,10 +177,8 @@ function watchedAddresses(): Address[] {
 }
 
 async function collectLogs(fromBlock: bigint, toBlock: bigint, addresses: readonly Address[]): Promise<Log[]> {
-  const logs: Log[] = [];
-  for (const address of addresses) {
-    logs.push(...(await retry(() => client.getLogs({address, fromBlock, toBlock}))));
-  }
+  if (addresses.length === 0) return [];
+  const logs = await retry(() => client.getLogs({address: [...addresses], fromBlock, toBlock}));
   return logs.sort(compareLogs);
 }
 
@@ -821,6 +819,15 @@ async function reconcile(): Promise<void> {
   writeState(config.stateFile, state);
 }
 
+function redactRpc(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "configured";
+  }
+}
+
 // ---------------------------------------------------------------------------------- main loop
 
 async function main(): Promise<void> {
@@ -840,7 +847,7 @@ async function main(): Promise<void> {
     throw new Error(`state file is for chain ${state.chainId}, configured chain is ${config.chainId}`);
   }
 
-  console.log(`[indexer] chain ${config.chainId} rpc ${config.rpcUrl}`);
+  console.log(`[indexer] chain ${config.chainId} rpc ${redactRpc(config.rpcUrl)}`);
   console.log(
     `[indexer] resuming from block ${state.lastIndexedBlock + 1} (start ${state.startBlock}); state ${config.stateFile}`,
   );

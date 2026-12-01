@@ -23,6 +23,7 @@ import {configured, useTokenBalance, useTokenMeta} from "@/hooks/useVaultData";
 import {erc20Abi, stateViewAbi} from "@/lib/abis";
 import {api} from "@/lib/api";
 import {runAddPosition, scaleTargetsForNewSlot} from "@/lib/portfolioAdd";
+import {canEmergencyExit} from "@/lib/portfolioExit";
 import {publicClient} from "@/lib/client";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {countdown, explorerTxUrl, formatTokenAmount, shortAddress, weightToPct} from "@/lib/format";
@@ -407,6 +408,12 @@ export default function PortfolioDashboardPage() {
   const status = portfolioStatusName(statusCode);
   const isOwner = Boolean(address && owner && address.toLowerCase() === owner.toLowerCase());
   const canManage = mounted && isConnected && isSupported && isOwner && !managementLocked;
+  const canExit = canEmergencyExit({
+    connected: mounted && isConnected,
+    supportedChain: isSupported,
+    isOwner,
+    status: statusCode ?? 0,
+  });
   const mandatePayments = useMemo(
     () => (bundle?.payouts ?? []).filter((payout) => payout.roundId === latestExecuted?.roundId),
     [bundle?.payouts, latestExecuted?.roundId],
@@ -640,7 +647,14 @@ export default function PortfolioDashboardPage() {
 
   const exitAll = () =>
     runAction("Emergency exit", async () => {
-      await guardIdle();
+      const liveStatus = await publicClient.readContract({
+        address: vault!,
+        abi: portfolioVaultAbi,
+        functionName: "status",
+      });
+      if (!canEmergencyExit({connected: true, supportedChain: true, isOwner: true, status: Number(liveStatus)})) {
+        throw new Error("Emergency exit is only available to the owner while the vault is Active or Paused.");
+      }
       await tx.sendAsync({
         address: vault!,
         abi: portfolioVaultAbi,
@@ -884,9 +898,8 @@ export default function PortfolioDashboardPage() {
 
       {managementLocked && (
         <Panel className="border-amber-500/30 bg-amber-500/10 p-5 text-[12px] leading-relaxed text-amber-900">
-          Round {activeRoundId} is open. Membership, allocation, risk-budget, mandate changes and emergency exit are
-          locked so a plan cannot be scored or executed against a portfolio that moves underneath it. Proposals and
-          execution continue normally; pause remains available.
+          Round {activeRoundId} is open. Membership, allocation, risk-budget and mandate changes are locked so a
+          plan cannot be scored against a portfolio that moves underneath it. Pause and emergency exit stay available.
         </Panel>
       )}
 
@@ -1545,7 +1558,7 @@ export default function PortfolioDashboardPage() {
                       leaves the tokens in the vault. Withdraw afterwards returns them to your wallet.
                     </p>
                     <div className="flex gap-2">
-                      <Button size="sm" variant="primary" onClick={exitAll} disabled={!canManage || busyNow}>
+                      <Button size="sm" variant="primary" onClick={exitAll} disabled={!canExit || busyNow}>
                         {busy === "Emergency exit" ? "Exiting…" : "Yes, exit all"}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setConfirmExit(false)} disabled={busyNow}>
@@ -1554,7 +1567,7 @@ export default function PortfolioDashboardPage() {
                     </div>
                   </div>
                 ) : (
-                  <Button variant="ghost" onClick={() => setConfirmExit(true)} disabled={!canManage || busyNow}>
+                  <Button variant="ghost" onClick={() => setConfirmExit(true)} disabled={!canExit || busyNow}>
                     Emergency exit all positions
                   </Button>
                 )
@@ -1569,7 +1582,11 @@ export default function PortfolioDashboardPage() {
 
               {!isConnected && <span className="text-[11px] text-ink-muted">Connect the owner wallet to use these controls.</span>}
               {isConnected && !isOwner && <span className="text-[11px] text-error">Only the vault owner can manage this portfolio.</span>}
-              {managementLocked && <span className="text-[11px] text-error">Exit and settings are locked while round {activeRoundId} is open.</span>}
+              {managementLocked && (
+                <span className="text-[11px] text-ink-muted">
+                  Settings are locked while round {activeRoundId} is open. Exit is not.
+                </span>
+              )}
 
               <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
             </div>
@@ -1605,7 +1622,7 @@ export default function PortfolioDashboardPage() {
               variant={confirmExit ? "primary" : "outline"}
               className="flex-1"
               onClick={() => (confirmExit ? exitAll() : setConfirmExit(true))}
-              disabled={!canManage || busyNow}
+              disabled={!canExit || busyNow}
             >
               {confirmExit ? "Confirm exit" : "Exit all"}
             </Button>

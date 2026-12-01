@@ -92,6 +92,7 @@ nothing — the symptom is an empty API against a fully seeded chain.
 | `RPC_URL`, `CHAIN_ID` | required | chain to follow |
 | `INDEXER_START_BLOCK` | head − 1000 | first block scanned; set it to the deployment block |
 | `INDEXER_POLL_MS` | `3000` | poll interval |
+| `INDEXER_CHUNK_BLOCKS` | `2000` | blocks per `eth_getLogs` request. Some RPCs reject ranges above 200; set `200` there |
 | `INDEXER_STATE_FILE` | `.data/indexer-state.json` | snapshot path |
 | `INDEXER_REBUILD` | — | `1` replays from `INDEXER_START_BLOCK`, ignoring the snapshot |
 | `PORTFOLIO_REGISTRY_ADDRESS`, `PORTFOLIO_FACTORY_ADDRESS`, `PORTFOLIO_MANDATE_REGISTRY_ADDRESS`, `PORTFOLIO_COORDINATOR_ADDRESS`, `PORTFOLIO_REWARD_ESCROW_ADDRESS` | — | V2 contracts; unset means V1 only, and the V2 slice stays empty |

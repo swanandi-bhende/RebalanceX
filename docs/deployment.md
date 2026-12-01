@@ -326,26 +326,34 @@ Explorer links are `https://base-sepolia.blockscout.com/address/<address>`.
 | RebalanceXHook (CREATE2, mined) | `0x60dCB92eD6080Ab469b3BCc439550345026D8a00` | verified |
 | PortfolioMandateRegistry | `0x402634a002405f8aCbA024fCF9bFBb33C92abDBb` | verified |
 | PortfolioRewardEscrow | `0x9bB992099C7c5b89Ef8593326A45120Aa49C2C83` | verified (`is_verified: true`, `is_partially_verified: true`) |
-| KeeperRegistry | `0xB0eeBD8004Fe3870E9C8846E4e989255399Cdfa2` | not verified — `Fail - Unable to verify` |
-| PortfolioCoordinator | `0xAB010c9Bfdc5513ecADC95f66AEc0C6070bF15F6` | not verified — `Fail - Unable to verify` |
-| RXUSD / RXETH (MockERC20) | see §12.2 | not verified — `Fail - Unable to verify` |
+| KeeperRegistry | `0xB0eeBD8004Fe3870E9C8846E4e989255399Cdfa2` | verified 2026-12-01 (`is_verified: true`, `is_partially_verified: true`) |
+| PortfolioCoordinator | `0xAB010c9Bfdc5513ecADC95f66AEc0C6070bF15F6` | verified 2026-12-01, linked to `PortfolioScoringLib` `0x75727d9e…1f93d` |
+| RXUSD (MockERC20) | `0x1C29B911f64f835daeE95f0bC4b59c190f4B6F58` | verified 2026-12-01 |
+| RXETH (MockERC20) | `0xD855c77Be3bF94f8267b2182d4FD4bd0eE1cBe4A` | not verified — see below |
 
-Five contracts verified cleanly. A sixth, `PortfolioRewardEscrow`, was verified on a later retry
-(`is_verified: true`, `is_partially_verified: true`). The remaining four were resubmitted after the
-first rate-limit window, one at a time with 60–90 s spacing and no `--watch` polling, built with the
-settings the deployed bytecode came from (`--via-ir --optimizer-runs 44444444 --evm-version cancun
---compiler-version 0.8.26 --compilation-profile default`) and their exact constructor arguments.
-Blockscout answered `Fail - Unable to verify` for each of them, and
-`GET /api/v2/smart-contracts/<address>` still returns no `is_verified` field for those addresses, so
-their source is not published.
+Rechecked on 2026-12-01 against chain id 84532. Every manifest address still has bytecode. The hook
+mask is `0xa00` and `getHookPermissions()` enables only `beforeAddLiquidity` and
+`beforeRemoveLiquidity`. Both pools are supported and enabled at tick 0. PositionManager and
+StateView still report the official PoolManager. Coordinator, mandate registry, escrow, factory and
+hook immutables match the manifest. The vault implementation is 24,475 bytes and its execution
+module is 8,595 bytes. Both recorded portfolios are `Closed`, rounds are idle, and round 12 is
+`Executed` with proposal 24 selected. Escrow for those portfolios still holds `0.9e18` RXUSD; refund
+is a separate owner call after the mandate is closed and was not part of the recorded exit.
 
-The cause is not proven. `backend/contracts/out` is shared by two Foundry profiles (`default`: via-ir,
-44 444 444 runs; `posm`: optimizer 500, no via-ir), and `forge test` rewrites the artefacts between
-attempts. A retry pinned to `--optimizer-runs 500` was rejected as well, so the mismatch is not
-simply the run count; it may be the via-ir metadata or a Blockscout-side limit on this bytecode.
-Nothing about those four is unverified *on chain*: their code sizes, constructor links and behaviour
-were checked by the deploy script's postflight and by the E2E assertions in §12.5 and §12.7. The
-explorer source upload remains outstanding.
+The earlier `Fail - Unable to verify` results used via-IR and 44,444,444 optimizer runs. That is the
+default Foundry profile, and it does **not** match these four bytecodes. KeeperRegistry's deployed
+code matches solc 0.8.26, Cancun, optimizer 500, `viaIR: false`, `bytecodeHash: none`. The
+coordinator matches that same pipeline once `PortfolioScoringLib` is linked. Submitting those
+settings, without `--watch`, returned `OK` for KeeperRegistry, PortfolioCoordinator and RXUSD.
+Blockscout still marks them `is_partially_verified: true`, which is also how it marks the contracts
+that were already listed as verified.
+
+RXETH was not accepted in this pass. The first submit returned `Too many requests` from Blockscout.
+A later `forge verify-contract` attempt either hit that rate limit or reported `Local bytecode
+doesn't match on-chain bytecode` when the `posm` compilation profile was selected. The matching
+no-IR artifact then could not be selected because the cache contained both `default` and `posm`.
+RXETH's runtime is 2,941 bytes, the same size as the verified RXUSD, but the bytes are not
+identical, so RXUSD's verification does not cover it.
 
 Hook address permission bits: `0x60dCB92e…8a00 & 0x3fff == 0xa00` (`BEFORE_ADD_LIQUIDITY_FLAG |
 BEFORE_REMOVE_LIQUIDITY_FLAG`), mined against the canonical CREATE2 deployer `0x4e59…4956C` so Forge's

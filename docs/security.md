@@ -197,8 +197,8 @@ forge test --gas-report
 cd ../.. && npm run typecheck && npm test --workspace frontend && npm run build:web
 ```
 
-Current result (2026-11-29): **496 Foundry tests passing, 0 failing** in both the default via-IR
-profile and `FOUNDRY_PROFILE=noir`; `forge fmt --check` clean; **13 frontend tests passing**;
+Current result (2026-12-01): **500 Foundry tests passing, 0 failing** in both the default via-IR
+profile and `FOUNDRY_PROFILE=noir`; **15 frontend tests passing**;
 workspace typecheck and `next build` pass. Four suites are stateful invariant campaigns (V1 principal,
 V1 payouts, V2 portfolio properties). Gas and size highlights from the run are in section 8.
 

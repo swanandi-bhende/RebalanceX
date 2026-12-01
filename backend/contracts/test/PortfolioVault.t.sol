@@ -415,6 +415,31 @@ contract PortfolioVaultTest is Test {
         assertEq(token0.balanceOf(address(this)), before + amount);
     }
 
+    function test_ExitAllDuringOpenRound() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        vm.prank(controller);
+        vault.openRound(7);
+        assertEq(vault.activeRoundId(), 7);
+
+        uint128[] memory mins = new uint128[](2);
+        vault.exitAll(mins, mins, _deadline());
+
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+        assertEq(vault.activeRoundId(), 7, "exit releases custody without clearing the coordinator lock");
+        assertGt(token0.balanceOf(address(vault)), 0, "assets return to the vault");
+    }
+
+    function test_ExitAllWhilePausedDuringOpenRound() public {
+        vault.addPositions(_twoPoolRequest(), _deadline());
+        vm.prank(controller);
+        vault.openRound(7);
+        vault.pauseManagement();
+
+        uint128[] memory mins = new uint128[](2);
+        vault.exitAll(mins, mins, _deadline());
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+    }
+
     function test_ExitWorksAfterPoolDeactivation() public {
         vault.addPositions(_twoPoolRequest(), _deadline());
         registry.setPoolSupport(poolA, false);
