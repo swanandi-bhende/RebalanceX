@@ -42,6 +42,9 @@ export const publicEnv = {
     portfolioMandateRegistry: optional(process.env.NEXT_PUBLIC_PORTFOLIO_MANDATE_REGISTRY_ADDRESS),
     portfolioCoordinator: optional(process.env.NEXT_PUBLIC_PORTFOLIO_COORDINATOR_ADDRESS),
     portfolioRewardEscrow: optional(process.env.NEXT_PUBLIC_PORTFOLIO_REWARD_ESCROW_ADDRESS),
+    /** V2 keeper registry and its stake token. Separate from the V1 registry so the two markets do not mix. */
+    portfolioKeeperRegistry: optional(process.env.NEXT_PUBLIC_PORTFOLIO_KEEPER_REGISTRY_ADDRESS),
+    portfolioRewardToken: optional(process.env.NEXT_PUBLIC_PORTFOLIO_REWARD_TOKEN_ADDRESS),
   },
 } as const;
 

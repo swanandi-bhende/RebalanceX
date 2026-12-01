@@ -5,6 +5,7 @@ import {
   createClient,
   emptyState,
   eventGroups,
+  healthFileFor,
   keeperRegistryReads,
   loadChainConfig,
   mandateRegistryReads,
@@ -49,7 +50,7 @@ const MAX_RECONCILE_ROUNDS = 10;
 
 const config = loadChainConfig();
 const client = createClient(config);
-const healthPath = `${config.stateFile.replace(/[^/]+$/, "")}indexer-health.json`;
+const healthPath = healthFileFor(config.stateFile);
 
 const V2 = {
   registry: config.addresses.portfolioRegistry,
@@ -64,7 +65,6 @@ const v2Configured = V2.registry !== null && V2.coordinator !== null;
 let state: IndexerState;
 let cycle = 0;
 let lastError: string | null = null;
-let lastRebuildAt = 0;
 
 interface GroupMatch {
   v1?: EventGroup;
@@ -185,29 +185,27 @@ async function collectLogs(fromBlock: bigint, toBlock: bigint, addresses: readon
 const compareLogs = (left: Log, right: Log): number =>
   Number(left.blockNumber) - Number(right.blockNumber) || Number(left.logIndex) - Number(right.logIndex);
 
-/** Rebuilds from the configured start block. The snapshot is a cache; logs are the source. */
-async function rebuild(reason: string): Promise<void> {
-  if (Date.now() - lastRebuildAt < 60_000) {
-    throw new Error(`reorg detected (${reason}) but a rebuild ran under a minute ago; refusing to loop`);
-  }
-  lastRebuildAt = Date.now();
-  console.warn(`[indexer] ${reason}: rebuilding the snapshot from block ${state.startBlock}`);
-  const startBlock = state.startBlock;
-  state = emptyState(config.chainId, startBlock);
-  writeState(config.stateFile, state);
-}
-
-async function detectReorg(): Promise<boolean> {
-  if (!state.tip || state.tip.number !== state.lastIndexedBlock) return false;
-  let block: {hash: string};
+async function detectReorg(): Promise<void> {
+  if (!state.tip || state.tip.number !== state.lastIndexedBlock) return;
+  let block: {hash: string | null} | null;
   try {
     block = await retry(() => client.getBlock({blockNumber: BigInt(state.tip!.number)}));
   } catch {
-    // The remembered tip no longer exists: the chain was recreated or pruned under us.
-    console.warn(`[indexer] block ${state.tip.number} is gone; treating it as a reorg`);
-    return true;
+    // A public RPC often fails a single historical read. That is not a chain reorg.
+    console.warn(`[indexer] block ${state.tip.number} could not be read; continuing`);
+    return;
   }
-  return block.hash.toLowerCase() !== state.tip.hash.toLowerCase();
+  if (!block?.hash) {
+    console.warn(`[indexer] block ${state.tip.number} has no hash yet; continuing`);
+    return;
+  }
+  if (block.hash.toLowerCase() === state.tip.hash.toLowerCase()) return;
+  // Rewind a short window and reread it. Rebuilding from the deployment block on a public RPC
+  // looped forever when the tip read flickered, and it threw away the snapshot.
+  const rewindTo = Math.max(state.startBlock, state.lastIndexedBlock - 32);
+  console.warn(`[indexer] tip hash changed at ${state.tip.number}; rewinding to ${rewindTo}`);
+  state.lastIndexedBlock = rewindTo - 1;
+  state.tip = null;
 }
 
 async function applyAll(logs: readonly Log[]): Promise<number> {
@@ -229,10 +227,7 @@ async function applyAll(logs: readonly Log[]): Promise<number> {
 }
 
 async function syncChunk(): Promise<boolean> {
-  if (await detectReorg()) {
-    await rebuild("tip hash changed");
-    return true;
-  }
+  await detectReorg();
 
   const latest = await retry(() => client.getBlockNumber());
   const from = BigInt(state.lastIndexedBlock) + 1n;
@@ -262,7 +257,7 @@ async function syncChunk(): Promise<boolean> {
   const block = await retry(() => client.getBlock({blockNumber: to}));
   state.lastIndexedBlock = Number(to);
   state.updatedAt = new Date().toISOString();
-  state.tip = {number: Number(to), hash: block.hash as Hex};
+  state.tip = block?.hash ? {number: Number(to), hash: block.hash as Hex} : null;
   pruneApplied(state, state.lastIndexedBlock - DEDUPE_WINDOW);
   writeState(config.stateFile, state);
   return to < latest;
@@ -822,7 +817,7 @@ async function reconcile(): Promise<void> {
 function redactRpc(url: string): string {
   try {
     const parsed = new URL(url);
-    return `${parsed.protocol}//${parsed.host}`;
+    return parsed.host;
   } catch {
     return "configured";
   }
@@ -860,18 +855,7 @@ async function main(): Promise<void> {
     console.log("[indexer] V2 portfolio addresses are not configured; indexing V1 only");
   }
 
-  const tick = async (): Promise<void> => {
-    cycle += 1;
-    try {
-      let more = true;
-      while (more) more = await syncChunk();
-      if (cycle % RECONCILE_EVERY === 0) await reconcile();
-      lastError = null;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-      console.error(`[indexer] cycle failed: ${lastError}`);
-    }
-
+  const publishHealth = async (): Promise<void> => {
     const latest = await client.getBlockNumber().catch(() => BigInt(state.lastIndexedBlock));
     writeHealth(healthPath, {
       status: lastError ? "degraded" : "ok",
@@ -900,6 +884,26 @@ async function main(): Promise<void> {
       },
       reconciliation: state.reconciliation,
     });
+  };
+
+  const tick = async (): Promise<void> => {
+    cycle += 1;
+    try {
+      let more = true;
+      let chunks = 0;
+      while (more) {
+        more = await syncChunk();
+        chunks += 1;
+        if (chunks % 10 === 0) await publishHealth();
+      }
+      if (cycle % RECONCILE_EVERY === 0) await reconcile();
+      lastError = null;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      console.error(`[indexer] cycle failed: ${lastError}`);
+    }
+
+    await publishHealth();
   };
 
   await tick();

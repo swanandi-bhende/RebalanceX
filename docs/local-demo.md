@@ -1,5 +1,9 @@
 # Local demo: deploy, seed and run the keepers
 
+> Historical record. The application no longer starts Anvil or rewrites `.env`. Use
+> `docs/frontend-testing-guide.md` and the Base Sepolia commands in the README. The steps below
+> describe an old local chain and must not be run against the current keeper keys.
+
 End-to-end local run: an anvil chain, a seeded vault with one active mandate, three funded keeper
 wallets, the indexer, the read API and three competing keeper agents. Everything below is scripted —
 nothing is done by hand.

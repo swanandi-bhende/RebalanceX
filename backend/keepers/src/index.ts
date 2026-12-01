@@ -28,6 +28,7 @@ interface Selection {
 /**
  * CLI surface:
  *   all                 → the three V1 agents plus the three portfolio agents (portfolio rules optional)
+ *   v1                  → the three V1 agents only
  *   alpha|beta|gamma    → one V1 agent
  *   portfolio           → the three portfolio agents
  *   portfolio-alpha|portfolio-beta|portfolio-gamma → one portfolio agent
@@ -36,6 +37,9 @@ function selectedAgents(): Selection {
   const argument = process.argv[2];
   if (!argument || argument === "all") {
     return {v1: [...AGENT_NAMES], portfolio: [...PORTFOLIO_AGENT_NAMES]};
+  }
+  if (argument === "v1") {
+    return {v1: [...AGENT_NAMES], portfolio: []};
   }
   if (AGENT_NAMES.includes(argument as AgentName)) {
     return {v1: [argument as AgentName], portfolio: []};

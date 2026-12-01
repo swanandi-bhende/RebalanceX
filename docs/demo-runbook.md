@@ -1,5 +1,9 @@
 # Demo and test runbook
 
+> The running application is Base Sepolia only. Do not start Anvil, and do not run a command that
+> rewrites `.env` or the keeper keys. Browser testing is `docs/frontend-testing-guide.md`. The local
+> sections below are historical.
+
 Commands assume the repository root and the tools in the README: Node >= 22.9, Foundry, the pinned
 Uniswap sources from `npm run contracts:setup`. One root `.env`. Do not point that file at Base
 Sepolia to run a check. Pass testnet variables in the process environment; `node --env-file` does

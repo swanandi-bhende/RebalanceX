@@ -1,17 +1,22 @@
 "use client";
 
 import Link from "next/link";
+import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
+import {parseUnits} from "viem";
 import {useAccount, useReadContracts} from "wagmi";
 
+import {useContractWrite} from "@/hooks/useContractWrite";
 import {useKeeperProfile} from "@/hooks/useMarket";
 import {useMounted} from "@/hooks/useMounted";
 import {Badge} from "@/components/ui/Badge";
-import {ButtonLink} from "@/components/ui/Button";
+import {Button, ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
+import {Field, TextInput} from "@/components/ui/Field";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {SectionLabel} from "@/components/ui/SectionLabel";
 import {Stat} from "@/components/ui/Stat";
+import {erc20Abi, keeperRegistryAbi} from "@/lib/abis";
 import {api} from "@/lib/api";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
@@ -23,6 +28,12 @@ const coordinator = hasAddress(publicEnv.addresses.portfolioCoordinator)
 const escrow = hasAddress(publicEnv.addresses.portfolioRewardEscrow)
   ? publicEnv.addresses.portfolioRewardEscrow
   : null;
+const portfolioKeeperRegistry = hasAddress(publicEnv.addresses.portfolioKeeperRegistry)
+  ? publicEnv.addresses.portfolioKeeperRegistry
+  : null;
+const portfolioRewardToken = hasAddress(publicEnv.addresses.portfolioRewardToken)
+  ? publicEnv.addresses.portfolioRewardToken
+  : null;
 
 /**
  * Portfolio-level keeper discovery. The list comes from the index; status, round lock, trigger and
@@ -31,7 +42,11 @@ const escrow = hasAddress(publicEnv.addresses.portfolioRewardEscrow)
 export default function KeeperPortfoliosPage() {
   const mounted = useMounted();
   const {address, isConnected} = useAccount();
-  const profile = useKeeperProfile(address);
+  const profile = useKeeperProfile(address, portfolioKeeperRegistry);
+  const tx = useContractWrite();
+  const [stakeAmount, setStakeAmount] = useState("0.01");
+  const [stakeError, setStakeError] = useState<string | null>(null);
+  const [stakeLabel, setStakeLabel] = useState<string | null>(null);
   const portfolios = useQuery({queryKey: ["portfolios"], queryFn: () => api.portfolios()});
   const summaries = (portfolios.data?.data ?? []).slice(0, 24);
 
@@ -52,6 +67,40 @@ export default function KeeperPortfoliosPage() {
     ]),
     query: {enabled: Boolean(coordinator), refetchInterval: 15_000},
   });
+
+  const parsedStake = (() => {
+    try {
+      return parseUnits(stakeAmount || "0", 18);
+    } catch {
+      return 0n;
+    }
+  })();
+
+  const stake = async (method: "register" | "addStake") => {
+    if (!portfolioKeeperRegistry || !portfolioRewardToken || parsedStake <= 0n) return;
+    setStakeError(null);
+    try {
+      setStakeLabel("Approving RXUSD stake…");
+      await tx.sendAsync({
+        address: portfolioRewardToken,
+        abi: erc20Abi,
+        functionName: "approve",
+        args: [portfolioKeeperRegistry, parsedStake],
+      });
+      setStakeLabel(method === "register" ? "Registering keeper…" : "Adding stake…");
+      await tx.sendAsync({
+        address: portfolioKeeperRegistry,
+        abi: keeperRegistryAbi,
+        functionName: method,
+        args: [parsedStake],
+      });
+      await profile.refetch();
+    } catch (caught) {
+      setStakeError(caught instanceof Error ? ((caught as Error & {shortMessage?: string}).shortMessage ?? caught.message) : String(caught));
+    } finally {
+      setStakeLabel(null);
+    }
+  };
 
   const read = <T,>(index: number): T | undefined => {
     const entry = reads.data?.[index] as {status?: string; result?: T} | undefined;
@@ -77,10 +126,27 @@ export default function KeeperPortfoliosPage() {
         </Panel>
       )}
 
-      {mounted && isConnected && !profile.eligible && (
-        <Panel className="p-5 text-[12px] leading-relaxed text-ink-muted">
-          <span className="font-semibold text-ink">Your keeper is not eligible yet.</span> Submit is disabled until the
-          keeper registry accepts this wallet; stake and registration live in the single-position marketplace.
+      {mounted && isConnected && (
+        <Panel className="flex flex-col gap-3 p-5 text-[12px] leading-relaxed text-ink-muted">
+          <p>
+            <span className="font-semibold text-ink">
+              {profile.eligible ? "This wallet is eligible on the portfolio keeper registry." : "This wallet is not eligible on the portfolio keeper registry."}
+            </span>{" "}
+            Stake is RXUSD, the testnet demo token. The single-position marketplace uses a different registry.
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="RXUSD stake" className="w-40">
+              <TextInput value={stakeAmount} onChange={(event) => setStakeAmount(event.target.value)} inputMode="decimal" />
+            </Field>
+            <Button size="sm" disabled={tx.isBusy || parsedStake <= 0n || profile.record?.status !== 0 && Boolean(profile.record)} onClick={() => stake("register")}>
+              Register
+            </Button>
+            <Button size="sm" variant="outline" disabled={tx.isBusy || parsedStake <= 0n || !profile.record || profile.record.status === 0} onClick={() => stake("addStake")}>
+              Add stake
+            </Button>
+          </div>
+          {stakeLabel && <p className="text-ink">{stakeLabel} Confirm the wallet prompt, then wait for the receipt.</p>}
+          {stakeError && <p className="text-error">{stakeError}</p>}
         </Panel>
       )}
 

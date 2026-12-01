@@ -26,7 +26,7 @@ import {
 } from "./types.js";
 import {describeError, logger, recordTx, sleep, withRetry} from "./utils.js";
 
-const SCAN_CHUNK = 50_000n;
+const SCAN_CHUNK = BigInt(process.env.KEEPER_SCAN_BLOCKS || 50_000);
 
 /**
  * One keeper process: discovery, round participation, selection monitoring and execution.

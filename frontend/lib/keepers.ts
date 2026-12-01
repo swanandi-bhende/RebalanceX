@@ -4,7 +4,7 @@ import {hasAddress} from "./env";
  * Identity labels for the three demo keeper wallets.
  *
  * Alpha, Beta and Gamma are three separate on-chain keeper identities, each with its own wallet,
- * stake and reputation counters. They are driven by the bundled strategy scripts on this local chain
+ * stake and reputation counters. They are driven by the bundled strategy scripts on Base Sepolia
  * — they are demo agents, not independent production operators, and the UI says so wherever it
  * labels them.
  */
@@ -25,6 +25,6 @@ export function keeperName(address?: string | null): string | null {
 }
 
 export const DEMO_KEEPER_NOTE =
-  "Alpha, Beta and Gamma are three demo keeper wallets driven by the bundled strategy scripts on this local chain. They are separate on-chain identities with their own stake and counters — not independent production operators.";
+  "Alpha, Beta and Gamma are three demo keeper wallets driven by the bundled strategy scripts. They are separate on-chain identities with their own stake and counters — not independent production operators.";
 
 export const DEMO_KEEPER_SHORT = "Demo keeper wallets — not independent production operators.";

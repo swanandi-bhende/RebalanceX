@@ -392,9 +392,12 @@ position and was left usable): `test_ExitClosesPositionAndKeepsAssetsInVault`,
 
 ### Reproducing
 
+The commands below are a historical local-chain procedure. Do not run them for the application.
+The current startup is in `docs/frontend-testing-guide.md`.
+
 ```bash
-npm run anvil            # terminal 1
-npm run local:deploy     # terminal 2
+npm run anvil            # historical only
+npm run local:deploy     # historical only; rewrites .env
 npm run indexer & npm run api & npm run web &
 npm run keepers
 npm run local:move       # move price out of the active range

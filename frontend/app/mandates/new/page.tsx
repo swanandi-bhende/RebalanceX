@@ -381,7 +381,7 @@ export default function CreateMandatePage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {restored && <Badge tone="warning">resumed draft</Badge>}
-            <Badge tone="neutral">Anvil · local</Badge>
+            <Badge tone="neutral">{publicEnv.chainName}</Badge>
           </div>
         }
       />

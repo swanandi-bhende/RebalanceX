@@ -117,7 +117,7 @@ const v2 = {
   mandate: hasAddress(publicEnv.addresses.portfolioMandateRegistry) ? publicEnv.addresses.portfolioMandateRegistry : null,
   coordinator: hasAddress(publicEnv.addresses.portfolioCoordinator) ? publicEnv.addresses.portfolioCoordinator : null,
   escrow: hasAddress(publicEnv.addresses.portfolioRewardEscrow) ? publicEnv.addresses.portfolioRewardEscrow : null,
-  rewardToken: hasAddress(publicEnv.addresses.rewardToken) ? publicEnv.addresses.rewardToken : null,
+  rewardToken: hasAddress(publicEnv.addresses.portfolioRewardToken) ? publicEnv.addresses.portfolioRewardToken : null,
   stateView: configured.stateView,
   positionManager: configured.positionManager,
 };
@@ -599,7 +599,7 @@ export default function NewPortfolioPage() {
       <PageHeader
         eyebrow="New portfolio"
         title="Several positions, one custody vault, one mandate"
-        description="Pick supported hooked v4 pools, size each position, then set the allocation targets and risk budgets the coordinator must satisfy. Your wallet stays the only owner; the vault holds every NFT."
+        description="Pick supported hooked v4 pools, size each position, then set the allocation targets and risk budgets the coordinator must satisfy. Your wallet stays the only owner; the vault holds every NFT. On Base Sepolia the pair is the demo tokens RXUSD and RXETH, not USDC or WETH."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {restored && <Badge tone="warning">resumed draft</Badge>}

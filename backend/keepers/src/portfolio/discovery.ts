@@ -27,7 +27,7 @@ export interface DiscoveryAddresses {
   stateView: Address;
 }
 
-const SCAN_CHUNK = 50_000n;
+const SCAN_CHUNK = BigInt(process.env.KEEPER_SCAN_BLOCKS || 50_000);
 
 export interface DiscoveredPortfolio {
   portfolioId: Hex;

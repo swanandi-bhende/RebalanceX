@@ -87,8 +87,14 @@ export default function KeeperPortfolioRoundPage() {
   const {isSupported} = useNetwork();
   const tx = useContractWrite();
   const queryClient = useQueryClient();
-  const profile = useKeeperProfile(address);
-  const rewardToken = useTokenMeta(configured.rewardToken ?? undefined);
+  const portfolioKeeperRegistry = hasAddress(publicEnv.addresses.portfolioKeeperRegistry)
+    ? publicEnv.addresses.portfolioKeeperRegistry
+    : null;
+  const portfolioRewardToken = hasAddress(publicEnv.addresses.portfolioRewardToken)
+    ? publicEnv.addresses.portfolioRewardToken
+    : null;
+  const profile = useKeeperProfile(address, portfolioKeeperRegistry);
+  const rewardToken = useTokenMeta(portfolioRewardToken ?? undefined);
   const rewardDecimals = rewardToken.decimals ?? 18;
 
   const [legs, setLegs] = useState<Record<number, LegDraft>>({});
@@ -231,25 +237,25 @@ export default function KeeperPortfolioRoundPage() {
   const reputationRead = useReadContracts({
     contracts: keepers.flatMap((keeper) => [
       {
-        address: configured.keeperRegistry as Address,
+        address: portfolioKeeperRegistry as Address,
         abi: keeperRegistryAbi,
         functionName: "getKeeper" as const,
         args: [keeper as Address] as const,
       },
       {
-        address: configured.keeperRegistry as Address,
+        address: portfolioKeeperRegistry as Address,
         abi: keeperRegistryAbi,
         functionName: "successRateBps" as const,
         args: [keeper as Address] as const,
       },
       {
-        address: configured.keeperRegistry as Address,
+        address: portfolioKeeperRegistry as Address,
         abi: keeperRegistryAbi,
         functionName: "isEligible" as const,
         args: [keeper as Address] as const,
       },
     ]),
-    query: {enabled: Boolean(configured.keeperRegistry && keepers.length > 0)},
+    query: {enabled: Boolean(portfolioKeeperRegistry && keepers.length > 0)},
   });
   const reputation = useMemo(() => {
     const map: Record<string, KeeperReputation> = {};

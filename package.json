@@ -12,11 +12,11 @@
     "node": ">=22.9"
   },
   "scripts": {
-    "web": "npm run dev --workspace frontend",
-    "build:web": "npm run build --workspace frontend",
-    "api": "npm run dev --workspace backend/api",
-    "indexer": "npm run dev --workspace backend/indexer",
-    "keepers": "npm run start --workspace backend/keepers",
+    "web": "node scripts/with-base-sepolia.mjs --service=web",
+    "build:web": "node scripts/with-base-sepolia.mjs --service=web-build",
+    "api": "node scripts/with-base-sepolia.mjs --service=api",
+    "indexer": "node scripts/with-base-sepolia.mjs --service=indexer",
+    "keepers": "node scripts/with-base-sepolia.mjs --service=keepers",
     "keeper:alpha": "npm run alpha --workspace backend/keepers",
     "keeper:beta": "npm run beta --workspace backend/keepers",
     "keeper:gamma": "npm run gamma --workspace backend/keepers",
@@ -30,11 +30,7 @@
     "contracts:test:ir": "forge test --root backend/contracts --via-ir",
     "contracts:fmt": "forge fmt --root backend/contracts",
     "verify:abis": "node scripts/check-abis.mjs",
-    "anvil": "anvil --chain-id 84532 --block-time 2",
     "env:check": "node run.mjs node --version",
-    "local:deploy": "cd backend/contracts && forge script script/DeployLocal.s.sol --rpc-url ${RPC_URL:-http://127.0.0.1:8545} --broadcast --slow --non-interactive && cd ../.. && node scripts/local-env.mjs",
-    "local:env": "node scripts/local-env.mjs",
-    "local:move": "cd backend/contracts && DEMO_TARGET_TICK=${DEMO_TARGET_TICK:-1500} forge script script/MovePrice.s.sol --rpc-url ${RPC_URL:-http://127.0.0.1:8545} --broadcast --non-interactive",
     "deploy:base-sepolia": "node scripts/deploy-base-sepolia.mjs",
     "test:api": "npm test --workspace backend/api"
   }

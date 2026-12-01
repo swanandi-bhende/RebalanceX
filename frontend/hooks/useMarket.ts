@@ -414,10 +414,9 @@ function normaliseKeeper(raw: unknown): KeeperRecord | undefined {
 
 const ZERO_ARG_READS = new Set(["minStake", "unstakeCooldown", "stakeToken"]);
 
-export function useKeeperProfile(keeper?: Address) {
-  const registry = configured.keeperRegistry;
+export function useKeeperProfile(keeper?: Address, registry: Address | null = configured.keeperRegistry) {
   const query = useQuery({
-    queryKey: ["keeper-profile", keeper ?? "none"],
+    queryKey: ["keeper-profile", registry ?? "none", keeper ?? "none"],
     enabled: Boolean(keeper && registry),
     queryFn: async () => {
       if (!keeper || !registry) throw new Error("Keeper registry is not configured");

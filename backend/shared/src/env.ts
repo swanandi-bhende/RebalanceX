@@ -69,6 +69,19 @@ export interface ChainConfig {
 }
 
 /**
+ * Health file that belongs to one indexer snapshot.
+ *
+ * `.data/base-sepolia-v2-indexer-state.json` maps to
+ * `.data/base-sepolia-v2-indexer-health.json`, so a Base Sepolia run does not write the local snapshot's health file.
+ */
+export function healthFileFor(stateFile: string): string {
+  if (stateFile.endsWith("indexer-state.json")) {
+    return stateFile.replace(/indexer-state\.json$/, "indexer-health.json");
+  }
+  return `${stateFile}.health.json`;
+}
+
+/**
  * Reads the single repository .env (loaded by `node --env-file`). Shared by the indexer and API so
  * both always agree on the deployment they serve.
  */

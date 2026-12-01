@@ -144,7 +144,7 @@ const v2 = {
   escrow: hasAddress(publicEnv.addresses.portfolioRewardEscrow)
     ? publicEnv.addresses.portfolioRewardEscrow
     : null,
-  rewardToken: hasAddress(publicEnv.addresses.rewardToken) ? publicEnv.addresses.rewardToken : null,
+  rewardToken: hasAddress(publicEnv.addresses.portfolioRewardToken) ? publicEnv.addresses.portfolioRewardToken : null,
   stateView: configured.stateView,
 };
 

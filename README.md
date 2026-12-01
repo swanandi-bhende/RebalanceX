@@ -247,17 +247,22 @@ cp .env.example .env                    # one shared env file; never commit it
 npm run contracts:build                 # compile
 ```
 
-Start a local chain (terminal 1) and deploy + seed everything (terminal 2):
+The application runs against the existing Base Sepolia deployment (chain id 84532). Do not start
+Anvil and do not run a local deploy. `npm run web`, `npm run api`, `npm run indexer` and
+`npm run keepers` overlay the addresses in `backend/contracts/deployments/base-sepolia.json` and
+`base-sepolia-v2.json` onto the process. They do not write `.env`. Keepers start in dry-run and send
+no transactions. The full browser walkthrough is `docs/frontend-testing-guide.md`.
 
 ```bash
-npm run anvil
-npm run local:deploy                    # writes .env from the deployment manifest
+npm run indexer    # terminal 1, resumes .data/base-sepolia-v2-indexer-state.json
+npm run api        # terminal 2
+npm run keepers    # terminal 3, monitoring only
+npm run web        # terminal 4, http://localhost:3000
 ```
 
-`local:deploy` deploys the v4 stack, Permit2 (canonical address, `anvil_setCode`), the seven
-RebalanceX contracts, creates the demo vault + mandate, mints the initial position, funds escrow and
-registers the three keeper wallets. `npm run local:env` regenerates `.env` from
-`backend/contracts/deployments/local.json` without redeploying.
+Foundry unit, fuzz and invariant tests still run in memory with `npm run contracts:test`. They do not
+need a node. `backend/contracts/deployments/local.json` is a historical local record and is not the
+application configuration.
 
 ## Root `.env` configuration
 
@@ -266,9 +271,9 @@ indexer and keepers use `--env-file-if-exists`, and Foundry commands go through 
 
 | Group | Variables | Notes |
 | --- | --- | --- |
-| Chain | `CHAIN_ID`, `RPC_URL` | local demo `84532` / `http://127.0.0.1:8545` |
-| Uniswap v4 | `POOL_MANAGER_ADDRESS`, `POSITION_MANAGER_ADDRESS`, `STATE_VIEW_ADDRESS` | official Base Sepolia values in `.env.example`; local values after `local:deploy` |
-| RebalanceX | `REBALANCE_HOOK_ADDRESS`, `MANDATE_REGISTRY_ADDRESS`, `KEEPER_REGISTRY_ADDRESS`, `COORDINATOR_ADDRESS`, `VAULT_FACTORY_ADDRESS`, `REWARD_ESCROW_ADDRESS`, `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | written by `local:deploy` |
+| Chain | `CHAIN_ID`, `RPC_URL`, `BASE_SEPOLIA_RPC_URL` | application startup uses chain `84532` and `BASE_SEPOLIA_RPC_URL`; it does not rewrite this file |
+| Uniswap v4 | `POOL_MANAGER_ADDRESS`, `POSITION_MANAGER_ADDRESS`, `STATE_VIEW_ADDRESS` | official Base Sepolia addresses from the deployment manifests at startup |
+| RebalanceX | `REBALANCE_HOOK_ADDRESS`, `MANDATE_REGISTRY_ADDRESS`, `KEEPER_REGISTRY_ADDRESS`, `COORDINATOR_ADDRESS`, `VAULT_FACTORY_ADDRESS`, `REWARD_ESCROW_ADDRESS`, `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | V1 addresses from `deployments/base-sepolia.json`; V2 addresses are overlaid separately |
 | Browser | `NEXT_PUBLIC_*` (chain, RPC, API URL, explorer, all addresses, pool tokens/fee/spacing, keeper identities, min stake) | only `NEXT_PUBLIC_*` reaches the bundle |
 | Local dev wallet | `NEXT_PUBLIC_ENABLE_LOCAL_WALLET`, `ANVIL_LOCAL_WALLET_KEY` | development-only signer; key is server-side and never shipped |
 | API / indexer | `API_PORT`, `API_CORS_ORIGIN`, `INDEXER_START_BLOCK`, `INDEXER_POLL_MS` | indexer starts at the deployment block |
@@ -296,25 +301,25 @@ npm run build:web             # next build
 | --- | --- |
 | `npm run web` | Next.js dev server on `:3000` |
 | `npm run api` | read API on `:4000` (`/api/health`, pools, mandates, rounds, proposals, keepers, executions, V2 portfolios under `/api/portfolios`) |
-| `npm run indexer` | event indexer, writes `.data/indexer-state.json` and `.data/indexer-health.json` |
-| `npm run keepers` | all three keeper agents in one process |
-| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one agent per process |
-| `npm run keeper:portfolio` | three V2 portfolio agents (coordinated multi-pool plans, one wallet each) |
-| `npm run local:move` | move the demo pool price (`DEMO_TARGET_TICK`, default 1500) to trigger a round |
-| `npm run deploy:base-sepolia` | deploy the protocol against the official v4 deployment on Base Sepolia (no mock tokens, no Permit2 install) |
+| `npm run indexer` | resumes `.data/base-sepolia-v2-indexer-state.json` on Base Sepolia |
+| `npm run keepers` | V1 and V2 agents in dry-run. They share three wallets, so this launcher sends no transactions |
+| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one V1 agent using `.env` as written; prefer `npm run keepers` |
+| `npm run keeper:portfolio` | three V2 agents using `.env` as written; prefer `npm run keepers` |
+| `npm run deploy:base-sepolia` | redeploys. Do not run it for ordinary testing |
 
-A demo round, end to end:
+Start the four processes from the Setup section, then open `http://localhost:3000`. The browser
+walkthrough is `docs/frontend-testing-guide.md`.
 
 ```bash
-npm run local:deploy && npm run indexer & npm run api & npm run web &
+npm run indexer
+npm run api
 npm run keepers
-npm run local:move            # price leaves the current range, agents open a round
-# 45 s window → deterministic selection → selected keeper executes → payout
+npm run web
 ```
 
-## Contract addresses and transaction evidence (local chain 84532)
+## Contract addresses and transaction evidence (historical local chain)
 
-From `backend/contracts/deployments/local.json`; every address has code and its references were
+Not the running application. From `backend/contracts/deployments/local.json`; every address has code and its references were
 read back (see [docs/smart-contracts.md](docs/smart-contracts.md) §4).
 
 | Contract | Address |
