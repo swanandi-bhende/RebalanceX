@@ -71,7 +71,7 @@ contract PortfolioCoordinatorTest is Test {
     address keeperB = address(0xB0B);
     uint256 constant MIN_STAKE = 1e18;
 
-    function setUp() public {
+    function setUp() public virtual {
         vm.warp(1_000);
 
         manager = new PoolManager(address(this));
@@ -757,6 +757,117 @@ contract PortfolioCoordinatorTest is Test {
         assertEq(refunded, 1e18);
         assertEq(reward.balanceOf(address(this)), before + 1e18);
         assertEq(escrow.escrowOf(portfolioId), 0);
+    }
+
+    // ------------------------------------------------------------------ security properties
+
+    /// @dev Custody is per portfolio: exiting one portfolio must not touch another's positions,
+    ///      tokens or configuration, even though they share tokens and a coordinator.
+    function test_NoCrossPortfolioAssetMovement() public {
+        (PortfolioVault other, bytes32 otherId) = _newPortfolio(TICK_LOWER, TICK_UPPER, 0, true);
+        uint256 otherBalance0 = token0.balanceOf(address(other));
+        uint256 otherBalance1 = token1.balanceOf(address(other));
+        PortfolioTypes.Position[] memory otherBefore = other.positions();
+        uint32 otherVersion = other.version();
+        assertEq(coordinator.activeRoundOf(otherId), 0);
+
+        uint128[] memory min0 = new uint128[](2);
+        uint128[] memory min1 = new uint128[](2);
+        vault.exitAll(min0, min1, uint64(block.timestamp + 60));
+
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+        // The burned slots remain in the vault's historical array; Closed is terminal, so they can
+        // never be planned, executed or exited again. Other portfolios must be untouched.
+        assertEq(token0.balanceOf(address(other)), otherBalance0, "other portfolio token0 moved");
+        assertEq(token1.balanceOf(address(other)), otherBalance1, "other portfolio token1 moved");
+        assertEq(other.positionCount(), 2);
+        assertEq(other.version(), otherVersion);
+        for (uint256 i; i < 2; ++i) {
+            assertEq(other.positions()[i].tokenId, otherBefore[i].tokenId);
+            assertEq(other.positions()[i].liquidity, otherBefore[i].liquidity);
+        }
+    }
+
+    /// @dev A keeper is not the LP. The keeper can only submit and execute; every custody entry point
+    ///      is owner-gated, so no plan path can move principal to the keeper.
+    function test_KeeperCannotMoveLpPrincipal() public {
+        // Read outside the expectRevert window: a staticcall argument would consume the cheatcode.
+        PortfolioTypes.RiskBudget memory budget = vault.riskBudget();
+        vm.startPrank(keeperA);
+        vm.expectRevert();
+        vault.withdraw(address(token0), 1);
+        vm.expectRevert();
+        vault.addPositions(_mintRequest(TICK_LOWER, TICK_UPPER), uint64(block.timestamp + 60));
+        vm.expectRevert();
+        vault.setAllocation(new uint16[](2), 100);
+        vm.expectRevert();
+        vault.setRiskBudget(budget);
+        vm.expectRevert();
+        vault.pauseManagement();
+        vm.expectRevert();
+        vault.exitAll(new uint128[](2), new uint128[](2), uint64(block.timestamp + 60));
+        vm.stopPrank();
+
+        assertEq(vault.positionCount(), 2, "keeper changed custody");
+    }
+
+    /// @dev Submitting and selecting a plan is not execution: the escrow only releases the reward in
+    ///      the transaction that moves every slot.
+    function test_RewardPaidOnlyAfterCompleteExecution() public {
+        uint256 escrowBefore = escrow.escrowOf(portfolioId);
+        uint256 roundId = coordinator.openRound(portfolioId);
+        _submit(keeperA, roundId, _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600));
+        vm.warp(block.timestamp + 301);
+        coordinator.finalizeRound(roundId);
+        assertEq(escrow.escrowOf(portfolioId), escrowBefore, "reward paid before execution");
+        assertEq(coordinator.totalRewardsPaid(), 0);
+
+        vm.prank(keeperA);
+        coordinator.executeRound(roundId);
+        assertEq(escrow.escrowOf(portfolioId), escrowBefore - 1e17);
+        assertEq(coordinator.totalRewardsPaid(), 1e17);
+        assertEq(reward.balanceOf(keeperA), 1e17);
+    }
+
+    /// @dev After the mandate moves, a plan bound to the old version is refused even if its hash is
+    ///      intact. Mandate updates are idle-only, so this is the post-cancel/reopen path: the round
+    ///      must be re-run, never executed from a stale snapshot.
+    function test_StaleProposalRejectedAfterMandateUpdate() public {
+        uint256 roundId = coordinator.openRound(portfolioId);
+        PortfolioTypes.PortfolioPlan memory plan = _plan(keeperA, PLAN_LOWER, PLAN_UPPER, 0, 0, 1e17, 100, 600);
+        _submit(keeperA, roundId, plan);
+        coordinator.cancelRound(roundId);
+
+        PortfolioTypes.MandateParams memory params = _params();
+        params.maxKeeperReward = 2e18;
+        mandates.updateMandate(portfolioId, params);
+
+        (bool ok, bytes4 reason) = mandates.validateExecution(portfolioId, plan);
+        assertFalse(ok);
+        assertEq(reason, PortfolioPlanReasons.STALE_MANDATE);
+
+        (bool planOk, bytes4 planReason) = mandates.validatePlan(portfolioId, plan);
+        assertFalse(planOk);
+        assertEq(planReason, PortfolioPlanReasons.STALE_MANDATE);
+
+        vm.prank(keeperA);
+        vm.expectRevert(abi.encodeWithSelector(PortfolioCoordinator.RoundNotSelected.selector, roundId));
+        coordinator.executeRound(roundId);
+    }
+
+    /// @dev The emergency exit is an LP right, not a keeper or round privilege: it stays callable
+    ///      while a round lock is held and while management is paused.
+    function test_EmergencyExitAvailableWhileRoundOpen() public {
+        coordinator.openRound(portfolioId);
+        assertTrue(vault.activeRoundId() != 0);
+
+        uint128[] memory min0 = new uint128[](2);
+        uint128[] memory min1 = new uint128[](2);
+        vault.exitAll(min0, min1, uint64(block.timestamp + 60));
+
+        assertEq(uint8(vault.status()), uint8(PortfolioTypes.Status.Closed));
+        coordinator.cancelRound(coordinator.activeRoundOf(portfolioId));
+        assertEq(vault.activeRoundId(), 0);
     }
 
     // ------------------------------------------------------------------ helpers

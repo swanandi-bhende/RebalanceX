@@ -37,6 +37,8 @@ import {liquidityWeights, positionAmountBounds} from "@/lib/pool";
 import {
   compareProposals,
   describeExecution,
+  planLegAmountBounds,
+  planLegIssues,
   planReasonLabel,
   roundStatusName,
   type ChainPlanLeg,
@@ -115,6 +117,7 @@ export default function KeeperPortfolioRoundPage() {
   });
   const positions = (positionsRead.data ?? []) as readonly {
     slot?: number;
+    vault: Address;
     positionId: Hex;
     poolId: Hex;
     tickLower: number;
@@ -335,14 +338,22 @@ export default function KeeperPortfolioRoundPage() {
     setLegs(
       Object.fromEntries(
         positions.map((position, slot) => {
-          const bounds = positionAmountBounds(position.liquidity, position.tickLower, position.tickUpper);
+          // `validatePlan` demands the declared split cover the worst case of the larger of current
+          // and target liquidity over the planned range, so seed the bound with a rounding pad rather
+          // than the current position's own split.
+          const bounds = planLegAmountBounds(
+            position.liquidity,
+            position.liquidity,
+            position.tickLower,
+            position.tickUpper,
+          );
           return [
             slot,
             {
               lower: String(position.tickLower),
               upper: String(position.tickUpper),
               liquidity: String(position.liquidity),
-              weight: String(position.targetWeightBps ?? mandate?.targetWeightBps?.[slot] ?? 0),
+              weight: String(mandate?.targetWeightBps?.[slot] ?? position.targetWeightBps ?? 0),
               amount0: String(bounds.amount0),
               amount1: String(bounds.amount1),
             },
@@ -407,14 +418,19 @@ export default function KeeperPortfolioRoundPage() {
       const planLegs = positions.map((position, slot): ChainPlanLeg => {
         const draft = legs[slot];
         if (!draft) throw new Error(`Slot ${slot} has no plan leg.`);
-        const referenceTick = Math.round((num(draft.lower) + num(draft.upper)) / 2);
+        const tickLower = Math.round(num(draft.lower));
+        const tickUpper = Math.round(num(draft.upper));
         return {
           slot,
-          vault,
-          tickLower: Math.round(num(draft.lower)),
-          tickUpper: Math.round(num(draft.upper)),
-          referenceTick,
-          maxTickDrift: 50,
+          poolId: position.poolId,
+          // Each slot may be custodied by the vault or a member child vault; the mandate rejects a
+          // leg that names the wrong custody contract.
+          vault: position.vault,
+          tickLower,
+          tickUpper,
+          referenceTick: Math.round((tickLower + tickUpper) / 2),
+          // The drift budget may not exceed the range width.
+          maxTickDrift: Math.min(50, Math.max(0, tickUpper - tickLower)),
           targetWeightBps: Math.round(num(draft.weight)),
           targetLiquidity: safeBigInt(draft.liquidity),
           amount0: safeBigInt(draft.amount0),
@@ -423,6 +439,27 @@ export default function KeeperPortfolioRoundPage() {
       });
       const weightSum = planLegs.reduce((sum, leg) => sum + leg.targetWeightBps, 0);
       if (weightSum !== 10_000) throw new Error(`Plan weights sum to ${weightSum} bps; they must be exactly 10,000.`);
+      const issues = planLegs.flatMap((leg, slot) =>
+        planLegIssues({
+          draft: {
+            slot,
+            tickLower: leg.tickLower,
+            tickUpper: leg.tickUpper,
+            referenceTick: leg.referenceTick,
+            targetLiquidity: leg.targetLiquidity,
+            targetWeightBps: leg.targetWeightBps,
+            amount0: leg.amount0,
+            amount1: leg.amount1,
+          },
+          currentLiquidity: positions[slot].liquidity,
+          mandateTargetBps: mandate.targetWeightBps?.[slot],
+          maxWeightDeviationBps: budget?.maxWeightDeviationBps,
+          maxTickDrift: leg.maxTickDrift,
+          perPositionCap0: budget?.maxAmount0PerPosition,
+          perPositionCap1: budget?.maxAmount1PerPosition,
+        }),
+      );
+      if (issues.length > 0) throw new Error(issues.join(" "));
 
       const basePlan = {
         portfolioId,
@@ -476,6 +513,7 @@ export default function KeeperPortfolioRoundPage() {
     setProgress(null);
     try {
       const planLegs = selectedProposal.plan.positions;
+      const before = positions.map((position, slot) => ({slot, poolId: position.poolId}));
       await tx.sendAsync({address: coordinator, abi: portfolioCoordinatorAbi, functionName: "executeRound", args: [round.roundId]});
 
       // The receipt alone does not prove the vault moved: the coordinator can record a Failed round
@@ -488,14 +526,23 @@ export default function KeeperPortfolioRoundPage() {
           args: [round.roundId],
         }) as Promise<{status: number; executionDeadline: bigint}>,
         vault
-          ? (publicClient.readContract({address: vault, abi: portfolioVaultAbi, functionName: "positions"}) as Promise<readonly {tickLower: number; tickUpper: number}[]>)
+          ? (publicClient.readContract({address: vault, abi: portfolioVaultAbi, functionName: "positions"}) as Promise<
+              readonly {poolId: string; tickLower: number; tickUpper: number; liquidity: bigint}[]
+            >)
           : Promise.resolve([]),
       ]);
       const summary = describeExecution({
         txConfirmed: true,
         roundStatus: Number(freshRound.status),
         planLegs,
-        positionsAfter: freshPositions.map((position, slot) => ({slot, tickLower: position.tickLower, tickUpper: position.tickUpper})),
+        positionsBefore: before,
+        positionsAfter: freshPositions.map((position, slot) => ({
+          slot,
+          poolId: position.poolId,
+          tickLower: position.tickLower,
+          tickUpper: position.tickUpper,
+          liquidity: position.liquidity,
+        })),
       });
       setProgress(summary);
       setNotice(summary.note);

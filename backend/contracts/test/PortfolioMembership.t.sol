@@ -70,8 +70,11 @@ contract PortfolioMembershipTest is Test {
         assertEq(vault.membershipHash(), vault.computeMembershipHash());
 
         (address c0, address c1) = vault.tokenPair();
-        assertEq(c0, address(tokenA));
-        assertEq(c1, address(tokenB));
+        // The custody pair is canonical v4 order, which depends on the deployed token addresses.
+        (address expected0, address expected1) =
+            address(tokenA) < address(tokenB) ? (address(tokenA), address(tokenB)) : (address(tokenB), address(tokenA));
+        assertEq(c0, expected0);
+        assertEq(c1, expected1);
     }
 
     function test_RemoveChildVaultBumpsMembership() public {

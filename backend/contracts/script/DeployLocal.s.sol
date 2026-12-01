@@ -105,8 +105,7 @@ contract DeployLocal is Script {
 
         MockERC20 tokenA = new MockERC20("RebalanceX Token A", "RXA", 18);
         MockERC20 tokenB = new MockERC20("RebalanceX Token B", "RXB", 18);
-        (MockERC20 token0, MockERC20 token1) =
-            address(tokenA) < address(tokenB) ? (tokenA, tokenB) : (tokenB, tokenA);
+        (MockERC20 token0, MockERC20 token1) = address(tokenA) < address(tokenB) ? (tokenA, tokenB) : (tokenB, tokenA);
         d.token0 = address(token0);
         d.token1 = address(token1);
 
@@ -127,8 +126,7 @@ contract DeployLocal is Script {
         d.stateView = address(new StateView(IPoolManager(d.poolManager)));
         d.swapRouter = address(new PoolSwapTest(IPoolManager(d.poolManager)));
 
-        PositionVaultFactory factory =
-            new PositionVaultFactory(d.poolManager, d.positionManager, d.permit2);
+        PositionVaultFactory factory = new PositionVaultFactory(d.poolManager, d.positionManager, d.permit2);
         d.factory = address(factory);
         d.hook = _deployHook(factory);
 
@@ -196,12 +194,7 @@ contract DeployLocal is Script {
 
         MandateRegistry(d.mandateRegistry).createMandate(d.vault, _defaultMandateParams());
         vault.initializePosition(
-            -600,
-            600,
-            INITIAL_LIQUIDITY,
-            uint128(MAX_AMOUNT),
-            uint128(MAX_AMOUNT),
-            uint64(block.timestamp + 600)
+            -600, 600, INITIAL_LIQUIDITY, uint128(MAX_AMOUNT), uint128(MAX_AMOUNT), uint64(block.timestamp + 600)
         );
 
         token0.approve(d.rewardEscrow, type(uint256).max);
@@ -236,10 +229,7 @@ contract DeployLocal is Script {
     ///      recompiling it. Local chains only.
     function _installPermit2() private {
         string memory runtime = vm.readFile("script/permit2-runtime.hex");
-        vm.rpc(
-            "anvil_setCode",
-            string.concat("[\"0x000000000022D473030F116dDEE9F6B43aC78BA3\",\"", runtime, "\"]")
-        );
+        vm.rpc("anvil_setCode", string.concat("[\"0x000000000022D473030F116dDEE9F6B43aC78BA3\",\"", runtime, "\"]"));
     }
 
     function _defaultMandateParams() private pure returns (IMandateRegistry.MandateParams memory) {

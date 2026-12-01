@@ -629,50 +629,77 @@ positions when it changes.
 | `PortfolioRoundActive` | mandate registry | mandate change attempted while a round is open |
 | `NotPortfolioCoordinator` | mandate registry | execution report from a non-coordinator |
 
-## 12. Phase 1 status and next steps
+## 12. Implementation status
 
-Implemented and tested (117 V2 tests in §16):
+Both phases described above are implemented, tested and deployed. Phase 1 built the custody,
+membership, allocation and mandate layer; Phase 2 added the keeper market and the atomic execution
+path. The public-network evidence is Base Sepolia (chain id 84532), recorded in
+[deployment.md](deployment.md) §12; the requirement-by-requirement checklist is
+[v2-acceptance.md](v2-acceptance.md).
+
+### Phase 1 — custody, membership and mandates (delivered)
 
 - `PortfolioFactory` creation, owner binding, unique ids, owner-scoped lookup, creation pause;
 - `PortfolioAuthorizationRegistry` factory-only registration, multi-pool contexts, uniqueness,
-  replay rejection, and the supported-pool configuration layer (full-key, hook, fee, spacing,
+  replay rejection, and the supported-pool configuration layer (full key, hook, fee, spacing,
   PoolManager/PositionManager compatibility, initialization, duplicates and deactivation);
 - single token pair enforced across every batch, with mixed-pair and non-canonical keys rejected;
 - `PortfolioVault` identity, deposits, multi-pool mint, pause/resume, exit, owner-only withdrawal;
 - child-vault membership with registration/active/pair/owner checks, bounds, duplicate and
-  cross-owner rejection, swap-and-pop removal;
+  cross-owner rejection, swap-and-pop removal (membership accepts vaults registered by the portfolio's
+  configured `PositionVaultFactory`; `addPositions` mints new positions directly to the portfolio
+  vault instead of creating one child vault per position);
 - allocation-weight and risk-budget configuration with versioning;
 - portfolio mandate registry: owner-only create/update/pause/resume/close, token-unit and
-  basis-point budgets (position count, per-position, per-pool and portfolio caps, permitted pools,
-  weight band and sum, reward cap, proposal/execution/cooldown windows), complete-proposal validation
-  with portfolio/round/keeper/two-deadline bindings, a deterministic plan hash, a hard width cap,
-  full-coverage, membership, range and reference-tick checks, stale-mandate/portfolio/membership/round
-  rejection, declared amounts bound to `max(current capital, target liquidity)`
-  (`UNDER_DECLARED_AMOUNT`), and cross-portfolio isolation;
+  basis-point budgets, complete-proposal validation with portfolio/round/keeper/two-deadline
+  bindings, deterministic plan hash, hard width cap, full coverage, membership, range and
+  reference-tick checks, stale-mandate/portfolio/membership/round rejection, declared amounts bound
+  to `max(current capital, target liquidity)` (`UNDER_DECLARED_AMOUNT`), cross-portfolio isolation;
 - `PortfolioAllocationLib`: price-free capital bounds, current/proposed allocation, per-pool and
   portfolio budget checks, weight rounding and deviation bands, token conservation with a documented
-  rounding tolerance, and bounded/overflow-safe inputs, reproducible offchain;
-- controller-only `allocate`: a bounded, atomic decrease+increase batch between two positions of the
-  portfolio, with explicit custody/mandate/pair checks, `nonReentrant`, a closed execution context
-  and `CapitalAllocated` events; no ERC20 transfer, recipient or target exists;
-- position deactivation keeps exits working (`isSupportedPool` vs `isPoolEnabled`);
-- membership views/hash/version, position bound, non-owner and paused/closed rejections.
+  rounding tolerance, bounded/overflow-safe inputs, reproducible offchain;
+- controller-only `allocate`: bounded atomic decrease+increase between two positions of the
+  portfolio, with custody/mandate/pair checks, `nonReentrant`, a closed execution context and
+  `CapitalAllocated` events; no ERC20 transfer, recipient or target exists;
+- position deactivation keeps exits working (`isSupportedPool` vs `isPoolEnabled`).
 
-Not implemented (Phase 2, gated by `executePlan`):
+### Phase 2 — keeper market and execution (delivered)
 
-- coordinator `beginRound`/`finalize`/`execute` and keeper scoring;
-- coordinator wiring to `PortfolioMandateRegistry.validatePlan` (the validator exists, the
-  coordinator that calls it does not);
-- `activeRoundId` transitions and `Exiting` multi-step flow;
-- cross-pair swap allocation (needs ADR-0002);
-- keeper competition configuration (`setCompetition`) was removed from the Phase 1 vault surface to
-  keep the contract under EIP-170. That cut is now justified by scope: its only fields were a reward
-  cap, a cooldown and two timing windows, all of which the portfolio mandate owns as enforceable
-  limits, and its scoring weights were never enforced. The vault's `portfolioView` was a duplicate of
-  the registry snapshot (`portfolioView(portfolioId)`) and stays removed; a per-vault copy cost size
-  without adding a fact the registry did not already store.
-- frontend/indexer wiring for the new events;
-- factory-created child vaults (Phase 1 membership accepts registered V1 vaults only).
+- `PortfolioCoordinator`: per-portfolio round state machine (`Open → Selected → Executed | Failed`,
+  plus `Expired` and `Cancelled`), portfolio-level trigger and cooldown, one submission per keeper per
+  round, rejected plans stored with a reason code, selection through `PortfolioScoringLib`;
+- `PortfolioScoringLib` (linked, public): integer width/centre/reward penalties, published weights and
+  tie-breakers, reproducible by the frontend and SDK;
+- `PortfolioRewardEscrow`: per-portfolio account, permissionless funding, coordinator-only payout once
+  per round id capped by the mandate, owner refund after close;
+- `PortfolioExecutionModule` behind the vault's `delegatecall`: revalidates the round lock and
+  bindings, derives per-leg inputs at the live price with a 99 % minimum out, opens **one**
+  authorization context for every leg, submits a single `PositionManager.modifyLiquidities` batch
+  (all decreases, mints and burns, both settlements), closes the context and reconciles token ids,
+  epochs and the membership digest; a revert anywhere reverts the whole round with no custody change;
+- `PortfolioMandateRegistry.validateExecution` for the execution-time recheck (proposal deadline
+  waived, execution deadline still enforced, everything else shared with `validatePlan`);
+- `KeeperRegistry.recordExecution` / `recordExpiry` wiring, so reward and reputation move only after a
+  successful execution and an expired selection is recorded objectively;
+- indexer V2 fold, read API `/api/portfolios/**`, frontend portfolio screens, keeper portfolio agents
+  and the external keeper SDK (`backend/keepers/src/portfolio/sdk.ts`);
+- deployment script `script/DeployPortfolioV2.s.sol` (preflight and postflight checks) and phased E2E
+  driver `script/E2EPortfolioV2.s.sol`.
 
-Phase 2 must keep the same invariants: one open execution per portfolio, unique legs, exact-match
-authorization, no arbitrary targets or recipients, and the 4-position bound until new gas data exists.
+### Deviations from the Phase 1 plan, and why
+
+- `setCompetition` and the vault's duplicate `portfolioView` were removed to fit EIP-170. The cut is
+  justified by scope: the removed competition fields (reward cap, cooldown, two windows) are all owned
+  by the portfolio mandate as enforceable limits, its scoring weights were never enforced, and the
+  registry already exposes the portfolio snapshot.
+- `PortfolioVault` keeps **101 B** of runtime headroom under EIP-170; new execution logic belongs in
+  `PortfolioExecutionModule`, not the vault.
+- The portfolio keeps one token pair. Cross-pair reallocation needs a swap and a separate
+  authorization/pricing decision (ADR-0002) and is explicitly out of scope.
+
+### Remaining limits
+
+- At most 4 positions per portfolio (gas-measured bound), all in one token pair.
+- No cross-chain management, no arbitrary pools, no externally held position NFTs.
+- No fork test; the local v4 stack plus the Base Sepolia run are the evidence base.
+- Unaudited. See [security.md](security.md) §5 for the residual-risk list.

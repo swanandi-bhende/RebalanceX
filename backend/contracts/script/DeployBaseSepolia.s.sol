@@ -105,7 +105,8 @@ contract DeployBaseSepolia is Script {
 
         // Reward and bond token: WETH. No demo token is deployed.
         d.rewardEscrow = address(new RewardEscrow(WETH, d.mandateRegistry));
-        d.keeperRegistry = address(new KeeperRegistry(WETH, KEEPER_MIN_STAKE, UNSTAKE_COOLDOWN, EXPIRY_PENALTY_BPS, deployer));
+        d.keeperRegistry =
+            address(new KeeperRegistry(WETH, KEEPER_MIN_STAKE, UNSTAKE_COOLDOWN, EXPIRY_PENALTY_BPS, deployer));
 
         RebalanceCoordinator coordinator =
             new RebalanceCoordinator(d.mandateRegistry, d.keeperRegistry, d.rewardEscrow, POOL_MANAGER);
@@ -147,8 +148,7 @@ contract DeployBaseSepolia is Script {
         bytes memory constructorArgs = abi.encode(POOL_MANAGER, POSITION_MANAGER, address(factory));
         (address minedHook, bytes32 hookSalt) =
             HookMiner.find(CREATE2_DEPLOYER, HOOK_FLAGS, type(RebalanceXHook).creationCode, constructorArgs);
-        RebalanceXHook hook =
-            new RebalanceXHook{salt: hookSalt}(IPoolManager(POOL_MANAGER), POSITION_MANAGER, factory);
+        RebalanceXHook hook = new RebalanceXHook{salt: hookSalt}(IPoolManager(POOL_MANAGER), POSITION_MANAGER, factory);
         require(address(hook) == minedHook, "hook not mined at expected address");
         return address(hook);
     }

@@ -184,3 +184,114 @@ calldata, and pins the fixture plan's hash.
 
 If the `PORTFOLIO_*` variables are absent the `portfolio` agents log why they could not start and the
 V1 agents are unaffected — including under `npm run keepers` (`all`).
+
+## External operator onboarding
+
+This section is for a keeper operator who is not running the demo stack and has no access to the
+RebalanceX frontend, API or indexer. The SDK is the supported integration surface; the contracts are
+the authority.
+
+### 1. Prerequisites
+
+| Requirement | Why |
+| --- | --- |
+| Node.js >= 22.9 (or any runtime that can import the SDK's ESM output) | the workspace targets `node --env-file-if-exists` and modern ESM |
+| A dedicated EOA per keeper, with its own key | the coordinator records one proposal per keeper per round; sharing a wallet merges your identities and risks nonce races |
+| Gas on the target chain | submission, finalisation and execution are separate transactions |
+| The deployment's stake token | `KeeperRegistry.register(amount)` requires at least `minStake()` (1e16 on the recorded Base Sepolia run) |
+| RPC access to the target chain | reads are direct contract calls, not the RebalanceX index |
+
+The operator never needs an LP key, a vault role, or any RebalanceX-hosted credential. There is no
+signup, API key or allowlist: registration is a permissionless onchain transaction.
+
+### 2. Registration and stake
+
+```text
+stakeToken.approve(keeperRegistry, amount)   // stake token is chain-specific
+keeperRegistry.register(amount)              // amount >= minStake()
+keeperRegistry.getKeeper(you)                // {stake, lockedBond, jailed, successfulExecutions, ...}
+keeperRegistry.isEligible(you)               // must be true before submitting
+```
+
+- `register` reverts below `minStake()`. Additional stake goes through `addStake`.
+- Unstaking is two-step: `requestUnstake(amount)` starts a cooldown (`unstakeCooldown`, 600 s in the
+  recorded run), then `withdrawUnstaked()` after it. `bondableStake` is what remains available.
+- Expiring a selected round records an objective expiry against your address and locks part of your
+  bond (`expiryPenaltyBps`, 500 bps = 5 % in the recorded run, paid to the configured penalty
+  recipient). There is no subjective slashing path.
+- A jailed keeper is not eligible. Jail is an admin action on the recorded deployment; check
+  `getKeeper(you).jailed` before blaming the SDK.
+
+The deployment's stake token is whatever `keeperRegistry.stakeToken()` returns. On the Base Sepolia
+demo run it is **RXUSD, a testnet MockERC20**, not WETH or USDC (see `deployment.md` §12.2). Do not
+assume the V1 mainnet-style WETH stake.
+
+### 3. Configure the SDK
+
+```bash
+export RPC_URL=https://sepolia.base.org
+export CHAIN_ID=84532
+export PORTFOLIO_REGISTRY_ADDRESS=0x39590C1F8fC9e9B956795D98B686f3a78B1F6689
+export PORTFOLIO_MANDATE_REGISTRY_ADDRESS=0x402634a002405f8aCbA024fCF9bFBb33C92abDBb
+export PORTFOLIO_COORDINATOR_ADDRESS=0xAB010c9Bfdc5513ecADC95f66AEc0C6070bF15F6
+export KEEPER_REGISTRY_ADDRESS=0xB0eeBD8004Fe3870E9C8846E4e989255399Cdfa2
+export STATE_VIEW_ADDRESS=0x571291b572ed32ce6751a2Cb2486EbEe8DEfB9B4
+export KEEPER_ALPHA_PRIVATE_KEY=0x...        # your own key, never an LP or deployer key
+export KEEPER_ALPHA_REWARD=100000000000000000
+export KEEPER_DRY_RUN=1
+```
+
+Addresses above are the recorded Base Sepolia V2 deployment; always re-read them from your own
+deployment manifest when operating elsewhere. `KEEPER_<NAME>_REWARD` is an asking price in reward-token
+units and is clamped by the mandate's `maxKeeperReward`.
+
+### 4. Operator checklist
+
+1. **Read-only pass.** Create the keeper without `privateKey`. `discover()`, `loadPortfolio(id)` and
+   `trigger(id)` must return the portfolios and ticks you expect.
+2. **Dry run.** Set `KEEPER_DRY_RUN=1`. The agent plans, validates and records intent without sending.
+   Confirm `preview(id).validation.ok` and that the onchain preview (`{onchain: true}`) agrees.
+3. **Eligibility.** `keeperRegistry.isEligible(you)` is true; the wallet has gas; the reward token is
+   the one the escrow pays.
+4. **First live round.** Submit only when `trigger(id).met` and a round is open. The transaction should
+   appear as `ProposalSubmitted` with your address and proposal id; a rejected plan carries a reason
+   code such as `UNDER_DECLARED_AMOUNT` or `POOL_BUDGET_EXCEEDED`.
+5. **Selection and execution.** After the proposal window, anyone may call `finalizeRound`. If your
+   proposal won, the SDK re-reads every pool and executes. If another keeper won, do nothing; do not
+   call `executeRound` with your wallet (it reverts `NotSelectedKeeper`).
+6. **Expiry.** If the selected keeper does not execute inside `executionWindow`, anyone may call
+   `expireRound`; the selected keeper records an expiry and the bond penalty. Calling it for someone
+   else is allowed and does not reward you.
+7. **Accounting.** Read `getKeeper(you)` after the round: `successfulExecutions` and
+   `totalRewardsEarned` move only on a successful execution; the escrow pays once per round id.
+
+### 5. Monitoring
+
+| Signal | Source |
+| --- | --- |
+| open rounds per portfolio | `roundOf(portfolioId)` / `getRound(roundId)` |
+| your proposal status | `getProposal(roundId, proposalId)` (`Submitted`, `Selected`, `Rejected`, `Expired`, `Cancelled`) |
+| selection and execution | `ProposalSelected`, `PlanExecuted`, `RoundFailed` events |
+| eligibility, stake, bond | `KeeperRegistry.getKeeper` / `isEligible` / `bondableStake` |
+| your transactions | `.data/keeper-transactions.jsonl` (`sent`, `confirmed`, `failed`, `dry-run`) |
+
+A `RoundFailed` event means the vault batch reverted; your transaction succeeded and no reward was
+paid. Re-read the round before retrying, and do not re-send the same plan: the round is terminal.
+
+### 6. What the SDK will not do
+
+- It will not sign a transfer, approval, withdrawal or arbitrary call; the only selectors are the five
+  round methods.
+- It will not use another keeper's key or an LP key, and it does not read the frontend's local signer.
+- It will not guarantee selection, profit or a positive expected return. Competition is scored on
+  width, centre and reward; a cheaper or better-placed plan wins. Gas, stake lock-up and expiry
+  penalties are real costs and are not modelled by the SDK.
+- It will not operate on pools the deployment has not registered, or on a portfolio whose token pair
+  differs from the pools you can price.
+
+### 7. Support boundary
+
+The repository documents the interface; it does not provide an operated keeper service, an SLA, or a
+hosted endpoint. Base Sepolia is a testnet: state can be reset, the deployment is unaudited, and the
+stake token is a mock. Use a fresh key you are willing to lose, and treat every result as test
+evidence rather than production assurance.

@@ -7,6 +7,8 @@ import {ExecutionProgress, ProposalComparison} from "../components/portfolio/Pro
 import {
   compareProposals,
   describeExecution,
+  planLegAmountBounds,
+  planLegIssues,
   planReasonLabel,
   type ChainPlan,
   type ChainProposal,
@@ -153,6 +155,51 @@ test("rejected proposals are not executable and carry the decoded reason", () =>
   assert.match(html, /Rejected/);
 });
 
+test("the plan builder declares the worst-case bound the mandate demands", () => {
+  const bounds = planLegAmountBounds(10n ** 18n, 10n ** 18n, -600, 600);
+  assert.ok(bounds.amount0 > 0n && bounds.amount1 > 0n);
+  const valid = {
+    slot: 0,
+    tickLower: -600,
+    tickUpper: 600,
+    referenceTick: 0,
+    targetLiquidity: 10n ** 18n,
+    targetWeightBps: 6000,
+    amount0: bounds.amount0,
+    amount1: bounds.amount1,
+  };
+  assert.deepEqual(
+    planLegIssues({
+      draft: valid,
+      currentLiquidity: 10n ** 18n,
+      mandateTargetBps: 6000,
+      maxWeightDeviationBps: 500,
+      maxTickDrift: 50,
+    }),
+    [],
+  );
+
+  // Every check mirrors a reason the mandate returns, so a keeper sees the problem before signing.
+  assert.ok(planLegIssues({...{draft: {...valid, referenceTick: 900}, currentLiquidity: 10n ** 18n, maxTickDrift: 50}}).some((issue) => issue.includes("reference tick")));
+  assert.ok(
+    planLegIssues({draft: {...valid, amount0: 1n, amount1: 1n}, currentLiquidity: 10n ** 18n, maxTickDrift: 50}).some((issue) =>
+      issue.includes("below the worst-case bound"),
+    ),
+  );
+  assert.ok(
+    planLegIssues({draft: valid, currentLiquidity: 10n ** 18n, mandateTargetBps: 5000, maxWeightDeviationBps: 100, maxTickDrift: 50}).some(
+      (issue) => issue.includes("from the mandate target"),
+    ),
+  );
+  assert.ok(
+    planLegIssues({
+      draft: {...valid, tickLower: 0, tickUpper: 10, referenceTick: 5},
+      currentLiquidity: 10n ** 18n,
+      maxTickDrift: 50,
+    }).some((issue) => issue.includes("exceeds the range width")),
+  );
+});
+
 test("stale portfolio versions are surfaced and never eligible", () => {
   const rows = compareProposals({
     ...comparisonInput,
@@ -175,7 +222,11 @@ test("a failed execution shows per-slot failure and never claims execution", () 
     txConfirmed: true,
     roundStatus: 6,
     planLegs: plan().positions,
-    positionsAfter: positions,
+    positionsBefore: [
+      {slot: 0, poolId: POOL_A},
+      {slot: 1, poolId: POOL_B},
+    ],
+    positionsAfter: positions.map((position) => ({...position, liquidity: position.liquidity})),
   });
   assert.equal(summary.executed, false);
   assert.ok(summary.legs.every((leg) => leg.state === "failed"));
@@ -192,9 +243,13 @@ test("an execution is shown only after the round and every slot verify on chain"
     txConfirmed: true,
     roundStatus: 3,
     planLegs: plan().positions,
+    positionsBefore: [
+      {slot: 0, poolId: POOL_A},
+      {slot: 1, poolId: POOL_B},
+    ],
     positionsAfter: [
-      {slot: 0, tickLower: -300, tickUpper: 300},
-      {slot: 1, tickLower: -900, tickUpper: 900},
+      {slot: 0, poolId: POOL_A, tickLower: -300, tickUpper: 300, liquidity: 10n ** 18n},
+      {slot: 1, poolId: POOL_B, tickLower: -900, tickUpper: 900, liquidity: 10n ** 18n},
     ],
   });
   assert.equal(confirmed.executed, true);
@@ -207,9 +262,13 @@ test("an execution is shown only after the round and every slot verify on chain"
     txConfirmed: true,
     roundStatus: 3,
     planLegs: plan().positions,
+    positionsBefore: [
+      {slot: 0, poolId: POOL_A},
+      {slot: 1, poolId: POOL_B},
+    ],
     positionsAfter: [
-      {slot: 0, tickLower: -300, tickUpper: 300},
-      {slot: 1, tickLower: -600, tickUpper: 600},
+      {slot: 0, poolId: POOL_A, tickLower: -300, tickUpper: 300, liquidity: 10n ** 18n},
+      {slot: 1, poolId: POOL_B, tickLower: -600, tickUpper: 600, liquidity: 10n ** 18n},
     ],
   });
   assert.equal(mismatch.executed, false);
@@ -219,8 +278,46 @@ test("an execution is shown only after the round and every slot verify on chain"
     txConfirmed: false,
     roundStatus: 2,
     planLegs: plan().positions,
-    positionsAfter: positions,
+    positionsBefore: [
+      {slot: 0, poolId: POOL_A},
+      {slot: 1, poolId: POOL_B},
+    ],
+    positionsAfter: positions.map((position) => ({...position, liquidity: position.liquidity})),
   });
   assert.equal(unconfirmed.executed, false);
   assert.ok(unconfirmed.legs.every((leg) => leg.state === "pending"));
+
+  // A fresh read that moved a slot to another pool is not verified even though the range matches.
+  const movedPool = describeExecution({
+    txConfirmed: true,
+    roundStatus: 3,
+    planLegs: plan().positions,
+    positionsBefore: [
+      {slot: 0, poolId: POOL_A},
+      {slot: 1, poolId: POOL_B},
+    ],
+    positionsAfter: [
+      {slot: 0, poolId: POOL_A, tickLower: -300, tickUpper: 300, liquidity: 10n ** 18n},
+      {slot: 1, poolId: POOL_A, tickLower: -900, tickUpper: 900, liquidity: 10n ** 18n},
+    ],
+  });
+  assert.equal(movedPool.executed, false);
+  assert.equal(movedPool.legs[1].state, "unverified");
+
+  // Nor is a slot that lost its liquidity.
+  const drained = describeExecution({
+    txConfirmed: true,
+    roundStatus: 3,
+    planLegs: plan().positions,
+    positionsBefore: [
+      {slot: 0, poolId: POOL_A},
+      {slot: 1, poolId: POOL_B},
+    ],
+    positionsAfter: [
+      {slot: 0, poolId: POOL_A, tickLower: -300, tickUpper: 300, liquidity: 10n ** 18n},
+      {slot: 1, poolId: POOL_B, tickLower: -900, tickUpper: 900, liquidity: 0n},
+    ],
+  });
+  assert.equal(drained.executed, false);
+  assert.equal(drained.legs[1].state, "unverified");
 });

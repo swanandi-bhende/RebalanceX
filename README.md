@@ -6,13 +6,16 @@ selected plan at the moment liquidity actually moves.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-**Status:** full stack integrated and running against a local Anvil deployment (chain id 84532).
-Contracts, indexer, read API, three keeper agents and the Next.js frontend share one chain and one
-deployment manifest; a complete round — open → three competing proposals → deterministic selection →
-position migration through `PositionManager` → hook authorization → reward payout → reputation
-update — has been executed and recorded here with transaction hashes. Re-verified **2026-11-28**:
-**446 Foundry tests** pass (0 failed; 221 V1 + 6 V2 feasibility + 166 V2 Phase 1 registry/factory/membership/custody/supported-pools/capital-allocation/portfolio-mandate/allocation-library + 18 portfolio-scoring + 35 portfolio-coordinator), the ABI drift check is clean
-(102 used, 0 missing), `tsc` passes and `next build` exits 0. Not audited, testnet-only.
+**Status:** V1 single-position management and V2 portfolio management are both integrated and
+running against a local Anvil deployment (chain id 84532) and Base Sepolia. Contracts, indexer, read
+API, keeper agents and the Next.js frontend share one chain and one deployment manifest; complete
+rounds — open → competing proposals → deterministic selection → position migration through
+`PositionManager` → hook authorization → reward payout → reputation update — have been executed and
+recorded with transaction hashes for both products, including a full V2 run on Base Sepolia
+(`docs/deployment.md` §12). Re-verified **2026-11-30** on a clean build: **496 Foundry tests** pass
+across 21 suites (0 failed, three invariant campaigns), the ABI drift check is clean, `tsc` passes,
+`next build` exits 0, and the keeper self-tests/ABI checks pass. Not audited, testnet-only; see
+[Known limitations](#known-limitations).
 
 ## Problem statement
 
@@ -92,6 +95,88 @@ Execution path: keeper proposal → coordinator filters and scores → selected 
 `PositionManager.modifyLiquidities` batch (`DECREASE_LIQUIDITY`, `BURN_POSITION`, `MINT_POSITION`,
 `CLOSE_CURRENCY`) → hook validates the vault's short-lived execution context → PositionManager mints
 the new NFT to the vault → coordinator pays the keeper from escrow and updates reputation.
+
+## V2: portfolio management
+
+V2 keeps the V1 single-position system intact and adds a second, portfolio-level product: **one LP
+mandate over several positions in several pools that share a token pair**. The contracts are separate
+(`PortfolioFactory`, `PortfolioVault`, `PortfolioMandateRegistry`, `PortfolioCoordinator`,
+`PortfolioRewardEscrow`, `PortfolioAuthorizationRegistry`, `PortfolioExecutionModule`) and so is the
+hook context: each pool in a portfolio is registered against the same V2 hook, and every liquidity leg
+is authorized against the portfolio's open execution.
+
+```mermaid
+flowchart LR
+  LP[LP] -->|create + fund| PF[PortfolioFactory]
+  PF --> PV[PortfolioVault]
+  LP -->|positions, weights, risk budget| PV
+  LP -->|caps, windows, scoring| MR[PortfolioMandateRegistry]
+  K1[keeper A] -->|plan| CO[PortfolioCoordinator]
+  K2[keeper B] -->|plan| CO
+  CO -->|score, select| CO
+  CO -->|executeRound| PV
+  PV -->|delegatecall| EM[PortfolioExecutionModule]
+  EM -->|one modifyLiquidities batch| POSM[PositionManager]
+  POSM -->|beforeAdd / beforeRemove| H[RebalanceXHook]
+  H --> AR[PortfolioAuthorizationRegistry]
+  CO -->|reward once| RE[PortfolioRewardEscrow]
+```
+
+| Feature | Behaviour |
+| --- | --- |
+| Multi-position portfolio | Up to 4 positions per portfolio, each in a pool that shares the portfolio's single token pair; one mandate covers every slot |
+| Cross-pool allocation | Plans carry per-slot range, target liquidity and declared token amounts; `PortfolioVault.allocate` can move capital between two positions in one batch. Weights are liquidity shares, not a USD valuation |
+| Risk budgeting | Token-unit caps per position, per pool and per portfolio, permitted pools, weight band, width and centre-deviation limits; usage is the worst-case split over the range, so no oracle or price claim is involved |
+| Keeper competition | Open round → one plan per keeper → deterministic integer score (`PortfolioScoringLib`) → one winner → selected keeper executes |
+| Atomic execution | One `PositionManager.modifyLiquidities` batch for all decreases, mints and burns; any revert fails the round with no custody change and no payout |
+| Reward timing | `PortfolioRewardEscrow` pays once per round id, only after a successful execution; keeper counters and the mandate's cooldown clock move in the same transaction |
+| LP control | Owner-only deposits, position changes, mandate updates, pause/resume and `exitAll`; a round lock freezes configuration, never the exit |
+
+The V1 product remains the single-mandate path described above and below; V1 contracts were not
+modified for V2.
+
+### V2 on Base Sepolia
+
+Deployed 2026-11-30 against the official Uniswap v4 deployment (chain id `84532`). The manifest is
+`backend/contracts/deployments/base-sepolia-v2.json`; the full record, transactions and onchain
+assertions are in [docs/deployment.md](docs/deployment.md) §12.
+
+| Contract | Address |
+| --- | --- |
+| PortfolioAuthorizationRegistry | `0x39590C1F8fC9e9B956795D98B686f3a78B1F6689` |
+| PositionVaultFactory (child vaults) | `0x2098088CAbD2A85eA8d3d3390366Ef44050b9a34` |
+| PortfolioFactory | `0xDBd072957b04Affe64e1Cd60D0Ffe6DE1E788df1` |
+| RebalanceXHook | `0x60dCB92eD6080Ab469b3BCc439550345026D8a00` |
+| PortfolioMandateRegistry | `0x402634a002405f8aCbA024fCF9bFBb33C92abDBb` |
+| PortfolioRewardEscrow | `0x9bB992099C7c5b89Ef8593326A45120Aa49C2C83` |
+| KeeperRegistry | `0xB0eeBD8004Fe3870E9C8846E4e989255399Cdfa2` |
+| PortfolioCoordinator | `0xAB010c9Bfdc5513ecADC95f66AEc0C6070bF15F6` |
+
+Pools: RXUSD/RXETH 500/10 `0x838a2568…a0b4` and 3000/60 `0xb0af7d10…7581`. RXUSD and RXETH are
+**testnet MockERC20s**, not official assets; the deployer held no USDC/WETH. The end-to-end run is
+recorded in [docs/deployment.md](docs/deployment.md) §12.5 (portfolio
+`0x2434baa5…61a0`, vault `0xdC4faDDf…65DC`), a complete rehearsal on a second portfolio with different
+keepers is §12.7 (round 12), and the PRD §31 checklist is
+[docs/v2-acceptance.md](docs/v2-acceptance.md).
+
+### V2 commands
+
+```bash
+# deploy against the official Base Sepolia v4 stack (preflight + postflight in the script)
+cd backend/contracts && BASE_SEPOLIA_RPC_URL=... DEPLOYER_PRIVATE_KEY=... \
+  forge script script/DeployPortfolioV2.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+
+# the recorded E2E is phased: open + propose, wait out the proposal window, then select/execute/exit
+forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "run()" --rpc-url ... --broadcast
+
+npm run keeper:portfolio                       # three portfolio agents, one wallet each
+npm run api                                    # /api/portfolios/**
+npm run self-test --workspace backend/keepers  # strategy + budget self-tests
+npm run sdk-check --workspace backend/keepers  # ABI, calldata and plan-hash checks
+```
+
+The external keeper interface, including registration, stake and an operator checklist, is
+[docs/keeper-sdk.md](docs/keeper-sdk.md).
 
 ## Hook permissions and callback behavior
 
@@ -195,7 +280,7 @@ the enable flag is set, and both the request host and the RPC are loopback.
 ## Test commands
 
 ```bash
-npm run contracts:test        # 221 Foundry tests (hook, vault, factory, registries, coordinator, security, invariants)
+npm run contracts:test        # 496 Foundry tests, 21 suites (V1 + V2, security, three invariant campaigns)
 npm run contracts:test:ir     # same suite through the via-IR profile
 npm run contracts:fmt         # formatting check for contracts
 npm run verify:abis           # ABI drift check (102 signatures used, 0 missing)
@@ -332,10 +417,22 @@ directly through its deployed contracts and pinned open-source packages
   bounded penalty.
 - Scoring is deterministic and integer-based, not an optimization or forecasting model.
 - The three keeper agents are demo strategies in one process, not production operators.
-- Local demo tokens are solmate-derived `MockERC20` (AGPL-3.0); see
+- Local demo tokens are solmate-derived `MockERC20` (AGPL-3.0); the Base Sepolia V2 run also uses two
+testnet-only `MockERC20`s (RXUSD/RXETH), not official assets. See
   [docs/code-provenance.md](docs/code-provenance.md).
-- No fork test against Base Sepolia; the local v4 stack remains the test evidence base.
-- The Base Sepolia deployment is live but unseeded: no LP position, mandate, escrow funding or keeper registration yet, because the deployer holds no testnet USDC.
+- No fork test; the local v4 stack plus the recorded Base Sepolia V2 run are the evidence base.
+- V2 manages at most 4 positions per portfolio and only pools sharing one token pair; it is not a
+general-purpose manager and does not support arbitrary pools, token pairs, cross-pair swaps or
+cross-chain positions.
+- The V1 Base Sepolia deployment (§ above) is live but unseeded; the V2 deployment is seeded only with
+testnet mock tokens and two demo keepers.
+- Blockscout source verification covers six of the ten V2 contracts (see
+  [docs/deployment.md](docs/deployment.md) §12.3). `KeeperRegistry`, `PortfolioCoordinator`, RXUSD and
+  RXETH were resubmitted with matching compiler settings and constructor arguments and rejected with
+  `Fail - Unable to verify`; their bytecode, links and behaviour are verified on chain, their explorer
+  source is not uploaded.
+- The browser write paths (wallet-signed submit/execute) were not exercised against the live V2
+deployment; frontend evidence is logic/component level.
 
 ## Documentation
 
@@ -346,15 +443,17 @@ directly through its deployed contracts and pinned open-source packages
 | [docs/keeper-system.md](docs/keeper-system.md) | registry economics, agent loop, evidence |
 | [docs/scoring.md](docs/scoring.md) | formula, weights, tie-breakers, worked examples |
 | [docs/security.md](docs/security.md) | authority matrix, adversarial cases, residual risk |
-| [docs/testing.md](docs/testing.md) | 440-test breakdown, invariants, integrated run |
+| [docs/testing.md](docs/testing.md) | 496-test breakdown, invariants, integrated runs |
 | [docs/portfolio-allocation.md](docs/portfolio-allocation.md) | portfolio allocation and risk math: capital bounds, budgets, weights, conservation, worked examples |
 | [docs/portfolio-scoring.md](docs/portfolio-scoring.md) | portfolio proposal score: components, scales, aggregation consequences, tie-breakers, worked example |
-| [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | V2 round lifecycle, scoring wiring, execution rechecks, escrow, size measurements |
+| [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | V2 round lifecycle, scoring wiring, execution rechecks, execution module, escrow, size measurements |
+| [docs/keeper-sdk.md](docs/keeper-sdk.md) | external keeper SDK, plan validation/hash, operator onboarding and checklist |
+| [docs/v2-acceptance.md](docs/v2-acceptance.md) | V2 acceptance checklist mapped to PRD §31, with evidence and non-claims |
 | [docs/deployment.md](docs/deployment.md) | runbook, env, local record, testnet plan |
 | [docs/code-provenance.md](docs/code-provenance.md) | authorship, vendored code, licenses |
 | [docs/v1-implementation-audit.md](docs/v1-implementation-audit.md) | verified V1 state, gaps, tooling review |
 | [docs/v2-implementation-plan.md](docs/v2-implementation-plan.md) | V2 gap matrix, dependency order, compatibility list |
-| [docs/portfolio-design.md](docs/portfolio-design.md) | V2 portfolio data model, interfaces, R1 authorization evidence, Phase 1 status |
+| [docs/portfolio-design.md](docs/portfolio-design.md) | V2 portfolio data model, interfaces, R1 authorization evidence, implementation status |
 | [docs/adr-0001-portfolio-architecture.md](docs/adr-0001-portfolio-architecture.md) | V2 architecture, feasibility evidence, authority boundaries, unresolved risks |
 | [docs/local-demo.md](docs/local-demo.md) | step-by-step local demo |
 | [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) · [keeper-sdk.md](docs/keeper-sdk.md) | design rationale per module |

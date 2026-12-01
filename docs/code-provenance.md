@@ -7,14 +7,18 @@ license. Everything below was verified against the working tree, not from memory
 
 | Area | Files | Notes |
 | --- | --- | --- |
-| Protocol contracts | `backend/contracts/src/*.sol` (7 contracts + `interfaces/`, `libraries/`) | written for this project |
+| V1 protocol contracts | `backend/contracts/src/*.sol` (7 contracts + `interfaces/`, `libraries/`) | written for this project |
+| V2 protocol contracts | `backend/contracts/src/Portfolio*.sol`, `PositionVaultFactory.sol`, `src/portfolio/**` (types, storage, scoring, execution lib), `src/interfaces/IPortfolio*.sol` | written for this project; the V2 system is additive and leaves the V1 contracts unchanged |
 | Deployment scripts | `backend/contracts/script/DeployLocal.s.sol`, `MovePrice.s.sol` | local-chain deployment, seeding, price movement |
-| Contract tests | `backend/contracts/test/**` (10 suites, 221 tests, incl. two invariant campaigns) | written for this project; use forge-std and the pinned v4 stack as dependencies |
+| V2 deployment and E2E scripts | `backend/contracts/script/DeployPortfolioV2.s.sol`, `E2EPortfolioV2.s.sol` | preflight/postflight checks, manifest write, phased testnet run |
+| Contract tests | `backend/contracts/test/**` (17 suites plus three invariant campaigns) | written for this project; use forge-std and the pinned v4 stack as dependencies |
 | Indexer | `backend/indexer/src/index.ts` + `backend/shared/src/{apply,store,client,env,types,abis}.ts` | event decoding, derived state, health file |
 | Read API | `backend/api/src/index.ts`, `config.ts` | HTTP views over the indexer snapshot |
 | Keeper agents | `backend/keepers/src/**` | discovery, strategies, submission, execution |
-| Frontend | `frontend/app/**`, `frontend/components/**`, `frontend/hooks/**`, `frontend/lib/**` | Next.js App Router, wagmi/viem; dev-only signer route in `app/api/local-wallet` |
-| Tooling | `scripts/local-env.mjs`, `run.mjs`, root `package.json` workspaces | env generation from the deployment manifest, Foundry launcher |
+| V2 keeper SDK and portfolio agents | `backend/keepers/src/portfolio/**` | external operator interface, strategies, tick math, plan hash, portfolio agent loop |
+| Frontend | `frontend/app/**`, `frontend/components/**`, `frontend/hooks/**`, `frontend/lib/**` | Next.js App Router, wagmi/viem; dev-only signer route in `app/api/local-wallet`; V2 portfolio screens and plan helpers |
+| Tooling | `scripts/local-env.mjs`, `run.mjs`, `check-abis.mjs`, `deploy-base-sepolia.mjs`, root `package.json` workspaces | env generation from the deployment manifest, ABI drift check, Foundry launcher |
+| Documentation | `README.md`, `docs/**` | written for this project; PRD and hackathon source material are quoted, not copied into code |
 
 The frontend's visual tokens were reimplemented in `frontend/app/globals.css` from
 `frontend/design/template.html`, a third-party UI reference kept unchanged as a design source. No
@@ -59,6 +63,7 @@ Permit2 already deployed on that network.
 | `backend/contracts/out/**`, `cache/**` | `forge build` | no (gitignored) |
 | `backend/contracts/broadcast/**` | `forge script --broadcast` | no (gitignored) |
 | `backend/contracts/deployments/local.json` | `DeployLocal.s.sol` | no; regenerated per local deployment |
+| `backend/contracts/deployments/base-sepolia-v2.json`, `base-sepolia-v2-e2e.json` | `DeployPortfolioV2.s.sol` / `E2EPortfolioV2.s.sol` | yes; public-run evidence referenced by `deployment.md` §12 |
 | `.env` | `scripts/local-env.mjs` (from the manifest) | no; `.env.example` is committed |
 | `.data/**` (indexer state, keeper transcript, logs) | runtime | no |
 | `frontend/.next/**` | `next build` | no |
@@ -83,6 +88,13 @@ direction: contract design decisions, review, testing strategy and release verif
 performed by the author. No third-party code was copied into RebalanceX sources; upstream packages
 are consumed as pinned dependencies, and Uniswap patterns (hook permission mining, `getHookPermissions`,
 PoolManager-only guard) follow the public v4 documentation and the Uniswap Foundation template.
+
+The V2 portfolio pass (contracts, coordinator, SDK, indexer fold, docs) was produced the same way in
+November 2026. AI assistance does not change authorship or licensing: files listed in §1 remain the
+project's own work, vendored trees in §2 keep their upstream licenses, and no generated text or code
+is attributed to Uniswap, the Hookathon organisers or any other party. External sources used for
+verification (Uniswap v4 deployment addresses, v4 documentation, Blockscout) are cited in the
+document that relies on them rather than reproduced.
 
 ## 7. License of this repository
 

@@ -737,3 +737,39 @@ forge test --root backend/contracts --match-contract PortfolioCoordinatorTest -v
 | `test_CancelByOwnerAndAdmin` | owner/admin cancellation, stranger rejection, double cancel rejection, selected proposal cancelled too |
 | `test_EscrowPaysOnlyTheCoordinatorOncePerRound` | foreign payer rejected, one payout per round id, mandate cap enforced |
 | `test_EscrowRefundRequiresClosedMandate` | refund only after closure, and the full balance returns to the LP |
+
+## 17. Indexer V2 event tests (3 tests)
+
+`backend/indexer/test/portfolio-events.test.ts` closes the gap left by the contract suites: the V2
+fold in `backend/indexer/src/index.ts` was previously untested. The tests build real log objects with
+viem (`encodeEventTopics` / `encodeAbiParameters`), decode them through the same `portfolioEventGroups`
+the indexer uses, and fold them with `applyPortfolioLog`, so the ABI selection, decoding and derived
+state are exercised together.
+
+```bash
+cd backend/indexer && npm test
+```
+
+| Test | Proves |
+| --- | --- |
+| creation and lifecycle | portfolio registration, vault creation, position add/update, allocation and risk-budget events, round open, rejected/submitted/selected proposals, execution, escrow funding/payout, pause and exit all fold into the expected snapshot |
+| ordering and idempotency | the same logs delivered shuffled and duplicated produce the same snapshot, and every `txHash:logIndex` is applied once |
+| unknown/foreign logs | logs from unrelated contracts or unknown topics are ignored without corrupting state |
+
+This is a decode/fold test with encoded fixtures, not a live-RPC or reorg test; that limitation is
+recorded in [security.md](security.md) §5.
+
+## 18. Base Sepolia V2 run
+
+The full LP/keeper portfolio flow was executed on a public network, against the official Uniswap v4
+deployment, with two independent keeper wallets:
+
+- deployment and every onchain assertion: [deployment.md](deployment.md) §12;
+- addresses, transaction hashes and the observed value table: §12.3–§12.5;
+- the PRD §31 mapping of those results: [v2-acceptance.md](v2-acceptance.md).
+
+The run covers: two positions in two pools sharing one pair, two competing valid plans plus one
+deliberately invalid plan, deterministic selection, multi-position execution with hook authorization on
+every leg, reward and reputation updates only after success, and LP pause + exit. It does **not** prove
+audit status, production safety, profitability or support for arbitrary pools; those are explicitly out
+of scope in the acceptance document.

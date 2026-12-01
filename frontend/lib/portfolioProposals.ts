@@ -192,6 +192,85 @@ export function currentRisk(positions: readonly CurrentPosition[]): {amount0: bi
 }
 
 /**
+ * Worst-case token split the mandate will demand for a leg: the larger of the position's current
+ * liquidity and the plan's target liquidity over the planned range. The 1 % + 1 wei pad covers the
+ * difference between this JS approximation and the contract's integer bound, so a keeper does not
+ * get `UNDER_DECLARED_AMOUNT` for floating-point rounding.
+ */
+export function planLegAmountBounds(
+  currentLiquidity: bigint,
+  targetLiquidity: bigint,
+  tickLower: number,
+  tickUpper: number,
+): {amount0: bigint; amount1: bigint} {
+  const effective = targetLiquidity > currentLiquidity ? targetLiquidity : currentLiquidity;
+  const bounds = positionAmountBounds(effective, tickLower, tickUpper);
+  return {
+    amount0: bounds.amount0 + bounds.amount0 / 100n + 1n,
+    amount1: bounds.amount1 + bounds.amount1 / 100n + 1n,
+  };
+}
+
+/** Fields a keeper must supply for one leg, before the plan is hashed. */
+export interface PlanLegDraft {
+  slot: number;
+  tickLower: number;
+  tickUpper: number;
+  referenceTick: number;
+  targetLiquidity: bigint;
+  targetWeightBps: number;
+  amount0: bigint;
+  amount1: bigint;
+}
+
+/**
+ * The checks `validatePlan` performs per leg, mirrored so the keeper gets a readable error before a
+ * wallet prompt. This is not a second source of truth: the contract still validates the signed plan.
+ */
+export function planLegIssues(input: {
+  draft: PlanLegDraft;
+  currentLiquidity: bigint;
+  mandateTargetBps?: number;
+  maxWeightDeviationBps?: number;
+  maxTickDrift: number;
+  perPositionCap0?: bigint;
+  perPositionCap1?: bigint;
+}): string[] {
+  const {draft} = input;
+  const issues: string[] = [];
+  const width = draft.tickUpper - draft.tickLower;
+  if (draft.tickLower >= draft.tickUpper) issues.push(`Slot ${draft.slot}: tick lower must be below tick upper.`);
+  if (draft.referenceTick < draft.tickLower || draft.referenceTick > draft.tickUpper) {
+    issues.push(`Slot ${draft.slot}: reference tick ${draft.referenceTick} must sit inside the range.`);
+  }
+  if (input.maxTickDrift > width) {
+    issues.push(`Slot ${draft.slot}: max tick drift ${input.maxTickDrift} exceeds the range width ${width}.`);
+  }
+  if (draft.targetLiquidity <= 0n) issues.push(`Slot ${draft.slot}: target liquidity must be positive.`);
+  const bound = planLegAmountBounds(input.currentLiquidity, draft.targetLiquidity, draft.tickLower, draft.tickUpper);
+  if (draft.amount0 < bound.amount0 || draft.amount1 < bound.amount1) {
+    issues.push(
+      `Slot ${draft.slot}: declared ${draft.amount0}/${draft.amount1} is below the worst-case bound ${bound.amount0}/${bound.amount1} for this range and liquidity.`,
+    );
+  }
+  if (input.perPositionCap0 !== undefined && draft.amount0 > input.perPositionCap0) {
+    issues.push(`Slot ${draft.slot}: declared amount0 is above the per-position cap.`);
+  }
+  if (input.perPositionCap1 !== undefined && draft.amount1 > input.perPositionCap1) {
+    issues.push(`Slot ${draft.slot}: declared amount1 is above the per-position cap.`);
+  }
+  if (input.mandateTargetBps !== undefined) {
+    const deviation = Math.abs(draft.targetWeightBps - input.mandateTargetBps);
+    if (input.maxWeightDeviationBps !== undefined && deviation > input.maxWeightDeviationBps) {
+      issues.push(
+        `Slot ${draft.slot}: weight ${draft.targetWeightBps} bps is ${deviation} bps from the mandate target ${input.mandateTargetBps} (limit ±${input.maxWeightDeviationBps}).`,
+      );
+    }
+  }
+  return issues;
+}
+
+/**
  * Build one comparable row per proposal. Eligibility is the union of the stored status, the version
  * bindings the plan was scored against, keeper registry eligibility and the declared capital caps.
  */
@@ -333,9 +412,10 @@ export function describeExecution(input: {
   txConfirmed: boolean;
   roundStatus: number;
   planLegs: readonly ChainPlanLeg[];
-  positionsAfter: readonly {slot: number; tickLower: number; tickUpper: number}[];
+  positionsBefore: readonly {slot: number; poolId: string}[];
+  positionsAfter: readonly {slot: number; poolId: string; tickLower: number; tickUpper: number; liquidity: bigint}[];
 }): ExecutionSummary {
-  const {txConfirmed, roundStatus, planLegs, positionsAfter} = input;
+  const {txConfirmed, roundStatus, planLegs, positionsBefore, positionsAfter} = input;
   const pending = (detail: string): ExecutionSummary => ({
     executed: false,
     note: detail,
@@ -378,6 +458,7 @@ export function describeExecution(input: {
 
   const legs = planLegs.map<ExecutionLegResult>((leg) => {
     const position = positionsAfter.find((entry) => entry.slot === leg.slot);
+    const expectedPool = leg.poolId ?? positionsBefore.find((entry) => entry.slot === leg.slot)?.poolId;
     if (!position) {
       return {
         slot: leg.slot,
@@ -385,6 +466,15 @@ export function describeExecution(input: {
         tickUpper: leg.tickUpper,
         state: "unverified",
         detail: "No position at this slot in the fresh read.",
+      };
+    }
+    if (expectedPool && position.poolId.toLowerCase() !== expectedPool.toLowerCase()) {
+      return {
+        slot: leg.slot,
+        tickLower: leg.tickLower,
+        tickUpper: leg.tickUpper,
+        state: "unverified",
+        detail: `Slot now reads in pool ${position.poolId}, not the planned pool ${expectedPool}.`,
       };
     }
     if (position.tickLower !== leg.tickLower || position.tickUpper !== leg.tickUpper) {
@@ -396,12 +486,30 @@ export function describeExecution(input: {
         detail: `Chain shows ${position.tickLower}…${position.tickUpper}, plan asked for ${leg.tickLower}…${leg.tickUpper}.`,
       };
     }
+    if (position.liquidity <= 0n) {
+      return {
+        slot: leg.slot,
+        tickLower: leg.tickLower,
+        tickUpper: leg.tickUpper,
+        state: "unverified",
+        detail: "Slot has no liquidity in the fresh read.",
+      };
+    }
+    if (leg.targetLiquidity > 0n && position.liquidity !== leg.targetLiquidity) {
+      return {
+        slot: leg.slot,
+        tickLower: leg.tickLower,
+        tickUpper: leg.tickUpper,
+        state: "unverified",
+        detail: `Slot liquidity ${position.liquidity} does not match the planned ${leg.targetLiquidity}.`,
+      };
+    }
     return {
       slot: leg.slot,
       tickLower: leg.tickLower,
       tickUpper: leg.tickUpper,
       state: "confirmed",
-      detail: "Range matches the confirmed plan.",
+      detail: `Pool, range and liquidity match the confirmed plan (${position.liquidity}).`,
     };
   });
 
@@ -410,7 +518,7 @@ export function describeExecution(input: {
     executed,
     legs,
     note: executed
-      ? "Every slot was read back at its planned range after the transaction confirmed. The portfolio is executed."
+      ? "Every slot was read back in its planned pool at its planned range and liquidity after the transaction confirmed. The portfolio is executed."
       : "The round is Executed but at least one slot does not match the plan in the fresh read. Treat the portfolio as not verified.",
   };
 }

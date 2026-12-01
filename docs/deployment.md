@@ -277,3 +277,401 @@ runs separate by script name (`DeployLocal.s.sol/84532` vs `DeployBaseSepolia.s.
 chain id. To deploy, follow §8 and note two differences from local:
 Permit2 is already deployed (skip the `anvil_setCode` step) and the demo `MockERC20` tokens should be
 replaced with neutral test tokens (see `code-provenance.md` §2 for the AGPL note).
+
+## 12. V2 portfolio deployment on Base Sepolia (2026-11-30)
+
+This section is the reproducible record of the first public-network deployment of the V2 portfolio
+system and the end-to-end run against it. Everything below is verifiable on Base Sepolia
+(chain id `84532`) through Blockscout; nothing was faked with `anvil_setCode` or a local fork.
+
+### 12.1 Dependencies re-checked before deployment
+
+Base Sepolia's official Uniswap v4 deployment was re-read from
+`developers.uniswap.org/docs/protocols/v4/deployments`, then each address was confirmed on chain
+(code present, and the contract's own getter agrees with the address we pass on):
+
+| Dependency | Address | Onchain check |
+| --- | --- | --- |
+| PoolManager | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` | code; accepted by every `initialize` call |
+| PositionManager | `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80` | code; `poolManager()` = PoolManager above |
+| StateView | `0x571291b572ed32ce6751a2Cb2486EbEe8DEfB9B4` | code; `poolManager()` = PoolManager above |
+| Permit2 (canonical) | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | code |
+
+The pinned `v4-core`/`v4-periphery` pair (`backend/contracts/foundry.lock`) is the one the contracts
+are compiled and tested against; the deployment script imports `StateView` and `HookMiner` from that
+pinned periphery, so the lens address is only used as an external call target, never as linked code.
+No Anvil address is used anywhere in the Base Sepolia script.
+
+### 12.2 Token pair (testnet-only)
+
+The deployer holds no Circle USDC and no WETH on Base Sepolia, and both currencies are required to
+mint a position. The script therefore deploys two 18-decimal `MockERC20`s and uses them as the shared
+pair. **These are not official assets**; they exist only so the V2 flow can be exercised end to end.
+
+| Role | Address | Symbol |
+| --- | --- | --- |
+| token0 | `0x1C29B911f64f835daeE95f0bC4b59c190f4B6F58` | RXUSD |
+| token1 | `0xD855c77Be3bF94f8267b2182d4FD4bd0eE1cBe4A` | RXETH |
+
+### 12.3 Deployed contracts
+
+Manifest: `backend/contracts/deployments/base-sepolia-v2.json` (written by the script itself).
+Explorer links are `https://base-sepolia.blockscout.com/address/<address>`.
+
+| Contract | Address | Blockscout verification |
+| --- | --- | --- |
+| PortfolioAuthorizationRegistry | `0x39590C1F8fC9e9B956795D98B686f3a78B1F6689` | verified |
+| PositionVaultFactory | `0x2098088CAbD2A85eA8d3d3390366Ef44050b9a34` | verified |
+| PortfolioFactory | `0xDBd072957b04Affe64e1Cd60D0Ffe6DE1E788df1` | verified |
+| RebalanceXHook (CREATE2, mined) | `0x60dCB92eD6080Ab469b3BCc439550345026D8a00` | verified |
+| PortfolioMandateRegistry | `0x402634a002405f8aCbA024fCF9bFBb33C92abDBb` | verified |
+| PortfolioRewardEscrow | `0x9bB992099C7c5b89Ef8593326A45120Aa49C2C83` | verified (`is_verified: true`, `is_partially_verified: true`) |
+| KeeperRegistry | `0xB0eeBD8004Fe3870E9C8846E4e989255399Cdfa2` | not verified — `Fail - Unable to verify` |
+| PortfolioCoordinator | `0xAB010c9Bfdc5513ecADC95f66AEc0C6070bF15F6` | not verified — `Fail - Unable to verify` |
+| RXUSD / RXETH (MockERC20) | see §12.2 | not verified — `Fail - Unable to verify` |
+
+Five contracts verified cleanly. A sixth, `PortfolioRewardEscrow`, was verified on a later retry
+(`is_verified: true`, `is_partially_verified: true`). The remaining four were resubmitted after the
+first rate-limit window, one at a time with 60–90 s spacing and no `--watch` polling, built with the
+settings the deployed bytecode came from (`--via-ir --optimizer-runs 44444444 --evm-version cancun
+--compiler-version 0.8.26 --compilation-profile default`) and their exact constructor arguments.
+Blockscout answered `Fail - Unable to verify` for each of them, and
+`GET /api/v2/smart-contracts/<address>` still returns no `is_verified` field for those addresses, so
+their source is not published.
+
+The cause is not proven. `backend/contracts/out` is shared by two Foundry profiles (`default`: via-ir,
+44 444 444 runs; `posm`: optimizer 500, no via-ir), and `forge test` rewrites the artefacts between
+attempts. A retry pinned to `--optimizer-runs 500` was rejected as well, so the mismatch is not
+simply the run count; it may be the via-ir metadata or a Blockscout-side limit on this bytecode.
+Nothing about those four is unverified *on chain*: their code sizes, constructor links and behaviour
+were checked by the deploy script's postflight and by the E2E assertions in §12.5 and §12.7. The
+explorer source upload remains outstanding.
+
+Hook address permission bits: `0x60dCB92e…8a00 & 0x3fff == 0xa00` (`BEFORE_ADD_LIQUIDITY_FLAG |
+BEFORE_REMOVE_LIQUIDITY_FLAG`), mined against the canonical CREATE2 deployer `0x4e59…4956C` so Forge's
+salted deployment lands on the mined address.
+
+Pools (same pair, both with the hook):
+
+| Pool | Fee / spacing | Pool id |
+| --- | --- | --- |
+| RXUSD/RXETH narrow | 500 / 10 | `0x838a256854cb095ae7c400a5739592e49432a0db7d17db43e575f624d4c8a0b4` |
+| RXUSD/RXETH wide | 3000 / 60 | `0xb0af7d109558a7dddcbd10b53c27786a32759056b05c27e448d063377fc77581` |
+
+Both were initialised at `sqrtPriceX96 = 79228162514264337593543950336` (1:1) and registered in the
+authorization registry; the script's postflight re-reads `StateView.getSlot0` and requires a
+non-zero price for each.
+
+### 12.4 Deployment transactions
+
+Script: `backend/contracts/script/DeployPortfolioV2.s.sol`, run with
+
+```bash
+cd backend/contracts
+BASE_SEPOLIA_RPC_URL=... DEPLOYER_PRIVATE_KEY=... \
+  forge script script/DeployPortfolioV2.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+```
+
+| Step | Transaction |
+| --- | --- |
+| LiquidityMathLib | `0x8fd2cbfe80ecd7a533d95f3c0c56cdbe4090906c4b21b8567a637212b1f6be3e` |
+| PortfolioScoringLib | `0x5e07b3716c3ea14bef963ccdcda968c8e1f3c761f9215e643f3648e3948f65f3` |
+| PortfolioExecutionLib | `0xf02bfddcdde72ecbe2fa3b699ba21db0133b0d9e4a1f528aa725874d71be9069` |
+| RXUSD deployment | `0x26207a8f5180696212ef1456048c65a8eaea0a7467bcdf59f853c9e3bb4ebe5d` |
+| RXETH deployment | `0x424384b5a8d5addb35a239ca621f1708e132ccc48d97ae7eaec3f95113b082e7` |
+| token mints (x2) | `0xce1a97eb…0841e`, `0x20553a63…b5d6d` |
+| PortfolioAuthorizationRegistry | `0xeaa96a15df2a2d65a7c493011526679704273cdecbf08c10931f2dc108b48993` |
+| PositionVaultFactory | `0xa50fdf38c6c56cf8eea18085436af6776f67f166674484ce9c9a0e374b9a1af6` |
+| PortfolioFactory | `0x9c1e544c40e33f905d85447117de23c44d070735007fa5a8e7b7009d98bef6dd` |
+| `authorization.setFactory` | `0xe90e0b22043b618e184d99ca418b1c6dfe577d2e166457f417d58f61b8ac4fed` |
+| RebalanceXHook (CREATE2) | `0xa42c886c8b4be2324c8f495ec580122d96834632322cd036860ec3e22ef65733` |
+| `authorization.setHook` | `0xd18114e9073e80a8853d45bff079892fb2008566e14c6e26353930a913349f3c` |
+| pool 500 `initialize` | `0x1377231a93754beb7ca9bec9e34bbc8c813134665fdedae8e833cb305586d815` |
+| pool 3000 `initialize` | `0x635be319b58dbb809bcb905950c9166fa8b1cf96ac8e906e6c5f9be68ddc6e59` |
+| `registerPool` (x2) | `0x9b26265a…503eb`, `0xbc80b344…ab1eb` |
+| PortfolioMandateRegistry | `0x18d3cb984725f824e5b0635e3dfc9db0a1912ceef48d3a2999efcbe1c0074e20` |
+| PortfolioRewardEscrow | `0x77a593e93ff470c314af6ec35ac206e9331e4d8f2618888286a8fc6aff8fd031` |
+| KeeperRegistry | `0x8f85f070cedecb69121502b0fad1a14280513ec37afc6d32bdececdace67f0f4` |
+| PortfolioCoordinator | `0x6059f09147acbf6b6b2ea3e4267908fad517eb0a6a06a19592562eb81f259497` |
+| `keepers.setOperator(coordinator)` | `0x386c6dc55a1d1636aa45e48471df3a1b173b7545aa57885549d098e06c30285a` |
+
+The script refuses to broadcast unless chain id is 84532, all four official addresses have code,
+PositionManager and StateView report the same PoolManager, and (after deployment) every new
+contract has code, the hook permission bits are exact, both pools are enabled and initialised, and
+the registry's `factory()`, `hook()` and `positionManager()` links match.
+
+### 12.5 End-to-end run
+
+Driver: `backend/contracts/script/E2EPortfolioV2.s.sol`, split into phases because Forge's broadcast
+pre-simulation replays each segment without waiting, so a single run cannot both submit proposals and
+wait out the onchain proposal window. State (portfolio, vault, round, proposal ids) is passed between
+phases through `backend/contracts/deployments/base-sepolia-v2-e2e.json`.
+
+```bash
+cd backend/contracts
+export BASE_SEPOLIA_RPC_URL=... DEPLOYER_PRIVATE_KEY=... KEEPER_ALPHA_PRIVATE_KEY=... KEEPER_BETA_PRIVATE_KEY=...
+for phase in "run()" "propose()"; do
+  forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "$phase" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+  [ "$phase" = "propose()" ] && sleep 330
+done
+for phase in "select()" "execute()" "exit()"; do
+  forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "$phase" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+done
+```
+
+Actors: LP/deployer `0x28FB61Dc27a37091f53C0c37b5026AdBbF5E1F46`, keeper Alpha
+`0x1ddD3B4B0CAa2fD0A436B976aac8a7DFb719E4d4`, keeper Beta `0x36Dc780DA078Ab4b8C5923bEd34eF4546DCb8ce6`.
+Portfolio `0x2434baa5f6ca920698babd8285cae6ecee8a27082b3cd377cf8a0237ce8e61a0`, vault
+`0xdC4faDDfE8d14a0b9B1Cd9deF1Cad59373d965DC` (owned by the LP).
+
+| Step | Transaction | Result |
+| --- | --- | --- |
+| fund keepers + create portfolio | `0xf3d2e7577474a069cd21049eb2fec622c62a3eec3695a816c60d36df61a14d6e` | vault + portfolio id |
+| deposit RXUSD / RXETH | `0xa161e02f…2b6fe`, `0x1716c1c4…d02f1` | 100e18 each |
+| `addPositions` (2 pools) | `0x3403ec03d39066c9435a9926bc5e2103e056480e937ccd47ff241030a5a80a25` | 2 positions, 1e18 liquidity each |
+| `createMandate` | `0xc09b49103c911800d520ed5e983db55dda29dc0bde767bf298112b730ab3f126` | v1 mandate |
+| escrow deposit (1e18) | `0xa3db965b2c6e4f2817acf82dc6cdf530547821d2fa31ed696344d7995bb7151f` | reward budget |
+| keeper registrations | `0xe17f2716…e4cf0d`, `0x989c822a…50b1476` | Alpha, Beta eligible |
+| round 3 plans | `0x053148f0…`, `0x155248c6…`, `0x61e17010…` | invalid plan rejected, valid plans accepted |
+| round 3 expiry | `0x41258cb1c8ef64e57b09687656dc5af7fbb484e4a223c6e0496bc059f96306a1` | execution window missed, `expireRound` |
+| round 4 mandate refresh | `0x0a175bff8853845eea3920245e3b5f40fc536eb842b1097844fb9c8f1718b09a` | fresh windows |
+| round 4 open | `0x1593ab3f454a376a7f3249703a89fa905db4f2598d1a5cf4ef7b4d5501231210` | round 4 |
+| invalid plan (wrong portfolio id) | `0x7cd159d8bc1fb1d71a96c56f4e49fd8ed85ffbef3cd453888a9b910f0c6b0790` | rejected with `PORTFOLIO_ID_MISMATCH` (`0xa257c8ef`); proposal id 10 stored as `Rejected` |
+| keeper B valid (wide range, 2x reward) | `0xda316293b0442788c5e061083f7907f615f1e0e41e6ef1f155842d0aca7834c6` | proposal 11 |
+| keeper A valid (narrow range, 1x reward) | `0xfddcfedeee960944e1683ec43f72143b7843668197306e3b6d0b3c4e16e22561` | proposal 12 |
+| `finalizeRound(4)` | `0xded9920eab1cb7a70a27252ec24174978b6dca74a82477c9fb62c12545cec594` | selects proposal 12 (keeper A) |
+| `executeRound(4)` by keeper A | `0xc67be30909e74b4487dcc1e8c583062524a05edc23db7be55ae68faebb9fba55` | both positions rebalanced to `[-600, 600]` |
+| `pauseManagement` | `0x93913f0269e89af3aa8082a899cc72b9e9908b46fdfbf77635ab08d31c10345c` | status `Paused` → `Exiting` |
+| `exitAll` | `0xc41e3758d6d17a426f601b2e165c3de4e7fbb334fb91e16a92e58f29ee6cc8fc` | positions burned, status `Closed` |
+
+Onchain assertions after `execute()` (`_assertExecution` in the script, re-checked independently
+after the run):
+
+| Check | Observed value |
+| --- | --- |
+| round 4 status | `Executed` (3) |
+| selected proposal | 12 (keeper A), keeper B's proposal 11 left `Submitted` |
+| vault positions | 2, slots 0/1 on pool 500 / pool 3000 (unchanged pool identity) |
+| position ranges after execution | `tickLower -600`, `tickUpper 600`, liquidity `1e18` on both |
+| vault `activeRoundId` | 0 (lock released) |
+| keeper A | `successfulExecutions = 1`, `totalRewardsEarned = 1e17`, `expiredCommitments = 1` (round 3) |
+| keeper B | `successfulExecutions = 0`, `totalRewardsEarned = 0` |
+| escrow remaining | `0.9e18` (1e18 funded − 0.1e18 paid, exactly once) |
+| hook `LiquidityModificationAuthorized` in execute tx | 4 events: add on pool 500 + pool 3000, remove on pool 500 + pool 3000 |
+| hook events in exit tx | 2 remove events (one per pool) |
+| LP pause + exit | `pauseManagement` succeeded from `Active`; `exitAll` burned both positions and closed the portfolio |
+
+The reward and reputation update only on the successful execution: both keepers submitted plans in
+round 4, only the selected keeper's counts moved, and only after `executeRound` completed. Round 3's
+expiry is reflected as `expiredCommitments = 1` for keeper A without any reward or execution credit.
+
+### 12.6 Known limitations of this run
+
+- Rewards and stake use RXUSD (a mock), not WETH; the mechanics are real, the asset is not.
+- Positions were minted out of range deliberately so the plan is required to move them; that is a
+  test fixture, not a claim that in-range positions behave differently.
+- Rounds 1–3 of the first E2E were consumed by debugging stale proposal deadlines (Forge replays
+  broadcasts without honouring `vm.sleep`); only round 4 carries that run's result, and round 3 is the
+  explicitly expired round used to assert the expiry path. Rounds 5–11 were consumed by the same class
+  of bug and by an interrupted run; round 12 is the complete rehearsal recorded in §12.7.
+- The four unverified contracts in §12.3 still need a Blockscout source upload (see the retry recipe in
+  §13.6); their on-chain behaviour is verified, their explorer source is not.
+
+### 12.7 Full rehearsal on the same deployment (2026-12-01)
+
+A second complete run against the deployment above, with nothing redeployed: new portfolio, fresh
+keeper wallets, same contracts and pools. Every phase exited 0.
+
+| Role | Address / id |
+| --- | --- |
+| LP (deployer) | `0x28FB61Dc27a37091f53C0c37b5026AdBbF5E1F46` |
+| keeper Alpha (fresh) | `0x2832C4cc4d7D09D92cad52fb986eF777A9aCE72C` |
+| keeper Beta (fresh) | `0x54E8B0812DaD1E8ee967D9Dfb6F0d9bB59a4b8c3` |
+| portfolio | `0xde7be17bf31df71faf848f7c30024302509ff63bdec0ee6248eda5caa5d5b016` |
+| vault (LP-owned) | `0xf9934df049c3d6DBBdE21b613d9D02D20BEECD66` |
+| round / winner | round 12, proposal 24 (keeper Alpha) against 22 (rejected) and 23 (keeper Beta) |
+
+| Step | Transaction | Result |
+| --- | --- | --- |
+| `run()`: create portfolio | `0xa771d17fab36d2332b104e921548b89fa85093774f08fab0dee8cf99f44ffad6` | vault `0xf9934df0…CD66` |
+| `run()`: deposits + `addPositions` | `0x924cd121…1038`, `0x8af46791…5294`, `0xb0614604…345f` | 2 positions, 1e18 each, ticks `[1200, 2400]` |
+| `run()`: `createMandate`, escrow `deposit` | `0xbc069c08…c556`, `0x77b3ae29…cf2` | 1e18 reward budget |
+| `run()`: `openRound`, 2 × `register` | `0x89c5390e…b0f4`, `0x68840b2e…a259d`, `0xf36ac9cf…87c6` | round 10, both keepers eligible |
+| `propose()`: `cancelRound(11)`, `updateMandate`, `openRound` | `0x7bf8ff14…ef3a`, `0xb20c57e1…cf59`, `0xfbef2d55…8aaf` | round 11 (left open by the interrupted earlier attempt) cancelled; round 12 opened with fresh 300 s / 1800 s windows |
+| `propose()`: invalid plan | `0xbe49a186204da3b49b4cb0edfb31b7ad7ffc098c119e0015ed5610e2c1caad65` | proposal 22 rejected (`PORTFOLIO_ID_MISMATCH`) |
+| `propose()`: keeper Beta / Alpha | `0x8e184e4c…19e3`, `0x3069ccaf…192f` | proposals 23 (wide, 2x reward) and 24 (narrow, 1x) |
+| `select()`: `finalizeRound(12)` | `0xc6d2521c7c6e80aaf91b8de0fa6c4c9c7cc3d511768115e6ff16f61927f1ec2d` | selects 24 (keeper Alpha) |
+| `execute()`: `executeRound(12)` | `0x29aa99766f28a70bf5bcf1c549e6e8b3a9406db1bf58ee36c81cf8b605a7f25a` | both positions to `[-600, 600]`, 1e17 paid |
+| `exit()`: `pauseManagement`, `exitAll` | `0xd04b44b5…b2da2`, `0x6b74df16…609e` | vault `Closed` |
+
+Values re-read from the contracts after the run (not only from the script's own assertions):
+
+| Check | Observed |
+| --- | --- |
+| `getRound(12)` | status `3` (`Executed`), `selectedProposalId` 24, `proposalCount` 3 |
+| round 12 proposals | `[22, 23, 24]`; 22 stored as rejected, 23 left `Submitted` |
+| vault `status()` | `4` (`Closed`) |
+| keeper Alpha | `successfulExecutions` 1, `totalRewardsEarned` 1e17, `expiredCommitments` 0 |
+| keeper Beta | `successfulExecutions` 0, `totalRewardsEarned` 0 |
+| `escrowOf(portfolio)` | `0.9e18` (1e18 funded − 0.1e18 paid, once) |
+| round lock / positions at execute | `activeRoundId()` 0; 2 positions on pool 500 / pool 3000, liquidity 1e18, ticks `[-600, 600]` (asserted in `execute()`) |
+
+What this run adds over §12.5: the same flow repeated on a *second* portfolio with *different* keepers
+and no redeployment, which is the path an operator takes to demo again (§13.5). It does not replace
+the first run's numbers or addresses.
+
+The rehearsal also exposed one operational trap worth keeping in the runbook: round 11 was left `Open`
+by an interrupted run, and even though `finalizeRound` will still select such a round, `executeRound`
+reverts `ExecutionWindowClosed` because plan deadlines are absolute. `propose()` handles this itself —
+it cancels the active round and opens a fresh one — so a resumed demo must start from `propose()`.
+
+## 13. Testnet demo runbook (repeatable)
+
+This is the operator sequence behind §12. It works from a clean checkout, takes roughly 15 minutes of
+wall-clock time (most of it waiting for the proposal window), and costs a few cents of Base Sepolia
+ETH. Nothing here depends on a previously recorded run.
+
+### 13.1 Preconditions
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| right chain | `cast chain-id --rpc-url $BASE_SEPOLIA_RPC_URL` | `84532` |
+| official dependencies have code | `cast code 0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408 --rpc-url $BASE_SEPOLIA_RPC_URL \| wc -c` | non-zero, and the same for PositionManager `0x4B2C…ca80`, StateView `0x5712…B9B4`, Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3` |
+| deployer funded | `cast balance $DEPLOYER --rpc-url $BASE_SEPOLIA_RPC_URL` | ≥ 0.01 ETH (a full deploy + run used ≈ 0.0012 ETH) |
+| keeper wallets distinct | derive each address from its key | two different EOAs, neither the deployer nor the LP |
+| pinned dependencies | `npm run contracts:setup` | exits 0 without re-cloning |
+| clean build | `npm run contracts:build` | compiles; no size errors |
+
+The deploy script itself repeats the chain id, code and constructor-link checks and refuses to
+broadcast if any of them fail, so a mistake here fails before spending gas.
+
+### 13.2 Deploy (skip if reusing an existing deployment)
+
+```bash
+cd backend/contracts
+BASE_SEPOLIA_RPC_URL=... DEPLOYER_PRIVATE_KEY=... \
+  forge script script/DeployPortfolioV2.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+```
+
+The script deploys the three libraries, two testnet `MockERC20`s, the authorization registry, the
+child-vault factory, the portfolio factory, the CREATE2 hook, both pools, the mandate registry, the
+escrow, the keeper registry and the coordinator, then writes
+`deployments/base-sepolia-v2.json`. Postflight fails the run unless every contract has code, the hook
+permission bits are exactly `0xa00`, both pools are enabled and initialised, and the registry's
+`factory()`, `hook()` and `positionManager()` links match.
+
+### 13.3 Full run
+
+```bash
+cd backend/contracts
+export BASE_SEPOLIA_RPC_URL=...
+export DEPLOYER_PRIVATE_KEY=...
+export KEEPER_ALPHA_PRIVATE_KEY=...
+export KEEPER_BETA_PRIVATE_KEY=...
+
+forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "run()" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "propose()" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+sleep 330
+forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "select()" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "execute()" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "exit()" --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+```
+
+`run()` prints the portfolio id, the round id and `setup complete; run propose()`; `propose()` prints
+`invalidProposalId`, `proposalB`, `proposalA` (the stored ids, including the rejected one); `select()`
+prints `selectedProposalId`; `execute()` prints the vault `executionId`; `exit()` prints the vault
+address and `E2E COMPLETE`. Each phase writes `deployments/base-sepolia-v2-e2e.json`, so a later phase
+can be resumed after a failed step — but see the next paragraph for the one case where it cannot.
+
+The phases are separate on purpose: Forge replays a broadcast's pre-simulation without honouring
+`vm.sleep`, so one run cannot both submit plans and wait out a real proposal window. Plan deadlines are
+derived from the round's absolute `proposalDeadline` / `executionDeadline`, never from
+the script clock: Forge pre-simulates a broadcast and then sends it over the next seconds, so a
+`block.timestamp + offset` deadline can already be stale when it is mined — that is what produced
+`DEADLINE_INVALID` in the first attempts and during the 2026-11-30 re-run. The proposal window is
+300 s, so wait at least 320 s (330 s in the snippet above) between `propose()` and `select()`.
+
+A round that stays `Open` past its plan deadlines cannot be rescued: `finalizeRound` will select it,
+but `executeRound` then reverts `ExecutionWindowClosed`, because the deadline is absolute and already
+in the past. Resuming such a demo means running `propose()` again, which cancels the active round and
+opens a fresh one with new windows; the portfolio, vault and keeper registrations are reused.
+
+### 13.4 Independent checks after the run
+
+```bash
+cast call $COORDINATOR 'getRound(uint256)(...)' $ROUND_ID --rpc-url $BASE_SEPOLIA_RPC_URL
+cast call $VAULT 'portfolioView()(...)' --rpc-url $BASE_SEPOLIA_RPC_URL
+cast call $KEEPER_REGISTRY 'getKeeper(address)(...)' $KEEPER --rpc-url $BASE_SEPOLIA_RPC_URL
+cast call $ESCROW 'escrowOf(bytes32)(uint256)' $PORTFOLIO_ID --rpc-url $BASE_SEPOLIA_RPC_URL
+cast receipt $EXECUTE_TX --rpc-url $BASE_SEPOLIA_RPC_URL
+```
+
+Expected: round status `3` (`Executed`), proposal status `3` for the winner and `1` or `4` for the
+other plans, vault status `4` (`Closed`) after exit, escrow reduced by exactly the winning reward,
+`successfulExecutions` 1 for the winner and 0 for the loser, and one `LiquidityModificationAuthorized`
+event per leg plus the hook remove events. The value table in §12.5 is the observed result of the
+recorded run.
+
+### 13.5 Rehearsal against an existing deployment
+
+To repeat the demo without redeploying, run the same phases with **fresh** keeper wallets (the keeper
+registry rejects a second `register` from an already-registered address) and a backed-up state file:
+
+```bash
+cp deployments/base-sepolia-v2-e2e.json /tmp/e2e-previous.json
+KEEPER_ALPHA_PRIVATE_KEY=<new key> KEEPER_BETA_PRIVATE_KEY=<new key> \
+  forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "run()" --rpc-url ... --broadcast
+# propose(), wait, select(), execute(), exit() as in §13.3
+mv /tmp/e2e-previous.json deployments/base-sepolia-v2-e2e.json   # restore the recorded evidence
+```
+
+This creates a second portfolio on the same contracts and exercises the same code path; it does not
+replace the addresses in §12.
+
+Rehearsed on 2026-12-01 against this deployment: keepers `0x2832C4cc…E72C` / `0x54E8B081…b8c3`, new
+portfolio `0xde7be17b…b016` with vault `0xf9934df0…CD66`, round 12, all five phases exit 0. The phase
+by phase record is §12.7. Two notes from doing it:
+
+- The state file (`deployments/base-sepolia-v2-e2e.json`) currently points at that rehearsal run
+  (portfolio `0xde7be17b…b016`, round 12, proposal 24), because it is what a resumed phase reads. §12.5
+  keeps the first run as the primary record; restoring `/tmp/e2e-previous.json` points the file back at
+  round 4.
+- Do not try to finish an interrupted run by jumping to `select()`: if the round sat open past its plan
+  deadlines, execution is already impossible. Start again from `propose()`, which cancels the stale
+  round and opens a fresh one. This is what happened to round 11 in the rehearsal.
+
+### 13.6 Blockscout verification, retried with spacing
+
+The public Blockscout instance rate-limits bursts. Verify one contract at a time, with a pause between
+attempts, and treat `Already verified` as success:
+
+```bash
+cd backend/contracts
+URL=https://base-sepolia.blockscout.com/api
+forge verify-contract 0x9bB992099C7c5b89Ef8593326A45120Aa49C2C83 \
+  src/PortfolioRewardEscrow.sol:PortfolioRewardEscrow --chain 84532 --verifier blockscout \
+  --verifier-url $URL --constructor-args $(cast abi-encode 'f(address,address,address)' \
+  0x1C29B911f64f835daeE95f0bC4b59c190f4B6F58 0x39590C1F8fC9e9B956795D98B686f3a78B1F6689 \
+  0x402634a002405f8aCbA024fCF9bFBb33C92abDBb) --watch
+```
+
+Drop `--watch`: it polls the status endpoint in a loop and is what turns a submission into a 429. Submit
+with `--skip-is-verified-check` (which avoids an ABI prefetch GET) and check the result once by hand.
+Use the compiler settings the deployment was built with (`--via-ir --optimizer-runs 44444444
+--evm-version cancun --compiler-version 0.8.26 --compilation-profile default`), not whatever profile
+last wrote `out/`. Repeat for the keeper registry, coordinator and the two `MockERC20`s (§12.3 lists the
+constructor arguments). Wait 60–90 seconds between attempts; the v2 API and `forge` share the same
+limit. §12.3 records the final status for each address: escrow verified, the other four rejected with
+`Fail - Unable to verify`.
+
+### 13.7 Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `DEADLINE_INVALID` (`0x9ae32c7d`) | plan deadline computed from the script clock and stale by the time it was mined | the script now derives deadlines from the round's absolute windows; re-run `propose()` on a fresh round |
+| `PORTFOLIO_ID_MISMATCH` (`0xa257c8ef`) | the deliberately invalid plan used a different portfolio id | expected; the run asserts it is rejected |
+| `RoundNotOpen` / proposal rejected on re-run | a previous round on that portfolio is still open | use a fresh portfolio (`run()`), or `cancelRound`/`expireRound` first |
+| `AlreadyRegistered` | keeper wallet already registered | use a fresh keeper key |
+| `429 Too Many Requests` from Blockscout | public verifier rate limit | wait 60–90 s, verify one contract at a time |
+| `insufficient funds` | deployer/keeper spent | fund the wallet; keepers need gas and stake-token balance |
+| empty API / indexer after redeploy | stale `.data/indexer-state.json` points past the new deployment | delete the snapshot and replay from the new deployment block |

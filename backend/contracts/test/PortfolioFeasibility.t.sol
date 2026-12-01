@@ -82,16 +82,8 @@ contract PortfolioFeasibilityTest is Test {
     // ---------------------------------------------------------------- helpers
 
     function _mintParams(PoolKey memory key, uint256 liquidity, address owner) private pure returns (bytes memory) {
-        return abi.encode(
-            key,
-            TICK_LOWER,
-            TICK_UPPER,
-            liquidity,
-            type(uint128).max,
-            type(uint128).max,
-            owner,
-            bytes("")
-        );
+        return
+            abi.encode(key, TICK_LOWER, TICK_UPPER, liquidity, type(uint128).max, type(uint128).max, owner, bytes(""));
     }
 
     function _modify(bytes memory actions, bytes[] memory params) private {

@@ -31,6 +31,19 @@ compilation_restrictions = [
 [profile.ci]
 via_ir = true
 
+# Same sources, legacy codegen: used to compare gas and contract sizes against the via-ir default.
+[profile.noir]
+via_ir = false
+
+[fuzz]
+runs = 1024
+
+[invariant]
+# Above the Foundry baseline (256 runs / 500 depth); kept modest so the whole suite still runs in CI.
+runs = 300
+depth = 512
+fail_on_revert = false
+
 [rpc_endpoints]
 base_sepolia = "${BASE_SEPOLIA_RPC_URL}"
 unichain_sepolia = "${UNICHAIN_SEPOLIA_RPC_URL}"

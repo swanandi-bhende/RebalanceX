@@ -296,5 +296,15 @@ Integration checks for the release:
 | Pool | pool id recomputed from the pool key equals the deployed id |
 | Tests | 221 Foundry tests pass; `tsc --noEmit` and `next build` clean |
 
-Testnet status: official Base Sepolia v4 addresses verified, RebalanceX contracts **not** deployed
-there (no funded deployer key for this submission); the local run is the evidence base.
+Testnet status: the official Base Sepolia v4 addresses were re-verified on chain, and RebalanceX is
+deployed there twice — the V1 stack on 2026-11-22 (`deployments/base-sepolia.json`) and the V2
+portfolio stack on 2026-11-30 (`deployments/base-sepolia-v2.json`, with a full LP/keeper run recorded
+in [deployment.md](deployment.md) §12). The V1 testnet deployment is unseeded; the V2 one is seeded
+with two testnet MockERC20s and two demo keepers. The local run remains the primary evidence base.
+
+V2 adds a parallel component set (`PortfolioFactory`, `PortfolioVault`, `PortfolioMandateRegistry`,
+`PortfolioCoordinator`, `PortfolioRewardEscrow`, `PortfolioAuthorizationRegistry`,
+`PortfolioExecutionModule`) next to the V1 contracts rather than modifying them. Its data flow is
+documented in [portfolio-design.md](portfolio-design.md), the round/execution path in
+[portfolio-coordinator.md](portfolio-coordinator.md), and the requirement mapping in
+[v2-acceptance.md](v2-acceptance.md).

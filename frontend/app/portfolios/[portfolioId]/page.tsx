@@ -22,6 +22,7 @@ import {usePools} from "@/hooks/useRebalanceXData";
 import {configured, useTokenBalance, useTokenMeta} from "@/hooks/useVaultData";
 import {erc20Abi, stateViewAbi} from "@/lib/abis";
 import {api} from "@/lib/api";
+import {runAddPosition, scaleTargetsForNewSlot} from "@/lib/portfolioAdd";
 import {publicClient} from "@/lib/client";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {countdown, explorerTxUrl, formatTokenAmount, shortAddress, weightToPct} from "@/lib/format";
@@ -735,17 +736,8 @@ export default function PortfolioDashboardPage() {
   // before/after vector is shown next to the form, and this function is what the transaction uses.
   const proposedWeights = useMemo(() => {
     const count = positions.length;
-    if (count === 0) return [10_000];
-    const requested = Math.max(0, Math.min(10_000, Math.round(num(addForm.weightBps))));
     const base = targetWeights.length === count ? targetWeights : equalWeights(count);
-    const baseSum = base.reduce((sum, weight) => sum + weight, 0);
-    const remaining = 10_000 - requested;
-    const scaled = base.map((weight) =>
-      baseSum === 0 ? Math.floor(remaining / count) : Math.floor((weight * remaining) / baseSum),
-    );
-    const drift = remaining - scaled.reduce((sum, weight) => sum + weight, 0);
-    if (scaled.length) scaled[scaled.length - 1] += drift;
-    return [...scaled, requested];
+    return scaleTargetsForNewSlot(base, num(addForm.weightBps));
   }, [positions.length, targetWeights, addForm.weightBps]);
 
   const addPosition = () =>
@@ -775,14 +767,11 @@ export default function PortfolioDashboardPage() {
         amount0Max: [addNeeded0],
         amount1Max: [addNeeded1],
       };
-      let budgetRaised = false;
-      let mandateRaised = false;
-      let minted = false;
-
-      try {
-        // The risk budget has to admit the new slot first, so that widening is the one write that may
-        // precede the mint. Everything else waits for the mint to be simulated and confirmed.
-        if (Number(liveBudget.maxPositions) < newCount) {
+      await runAddPosition({
+        budgetAllowsSlot: Number(liveBudget.maxPositions) >= newCount,
+        mandateAllowsSlot:
+          liveMandate.maxActivePositions >= newCount && liveMandate.targetWeightBps.length === newCount,
+        raiseBudget: async () => {
           await guardIdle();
           await tx.sendAsync({
             address: vault!,
@@ -790,20 +779,17 @@ export default function PortfolioDashboardPage() {
             functionName: "setRiskBudget",
             args: [{...liveBudget, maxPositions: newCount}],
           });
-          budgetRaised = true;
-        }
-
-        // Simulate before the mandate moves. A plan that cannot mint must never leave the rulebook
-        // widened, even for the block between two transactions.
-        await publicClient.simulateContract({
-          address: vault!,
-          abi: portfolioVaultAbi,
-          functionName: "addPositions",
-          args: [mintRequest, deadline()],
-          account: address!,
-        });
-
-        if (liveMandate.maxActivePositions < newCount || liveMandate.targetWeightBps.length !== newCount) {
+        },
+        simulateMint: async () => {
+          await publicClient.simulateContract({
+            address: vault!,
+            abi: portfolioVaultAbi,
+            functionName: "addPositions",
+            args: [mintRequest, deadline()],
+            account: address!,
+          });
+        },
+        raiseMandate: async () => {
           await guardIdle();
           await tx.sendAsync({
             address: v2.mandate!,
@@ -811,56 +797,42 @@ export default function PortfolioDashboardPage() {
             functionName: "updateMandate",
             args: [portfolioId!, raiseMandate(liveMandate, newCount, weights)],
           });
-          mandateRaised = true;
-        }
-
-        await guardIdle();
-        await tx.sendAsync({
-          address: vault!,
-          abi: portfolioVaultAbi,
-          functionName: "addPositions",
-          args: [mintRequest, deadline()],
-        });
-        minted = true;
-
-        // Targets move only after the slot exists; if this fails the old targets stay meaningful and
-        // the raised limits match the minted slot instead of being rolled back underneath it.
-        await guardIdle();
-        await tx.sendAsync({address: vault!, abi: portfolioVaultAbi, functionName: "setAllocation", args: [weights, liveMandate.maxWeightDeviationBps]});
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Position add failed.";
-        const unrestored: string[] = [];
-        if (!minted && mandateRaised) {
-          try {
-            await guardIdle();
-            await tx.sendAsync({
-              address: v2.mandate!,
-              abi: portfolioMandateAbi,
-              functionName: "updateMandate",
-              args: [
-                portfolioId!,
-                raiseMandate(liveMandate, liveMandate.maxActivePositions, [...liveMandate.targetWeightBps].map(Number)),
-              ],
-            });
-          } catch {
-            unrestored.push("mandate");
-          }
-        }
-        if (!minted && budgetRaised) {
-          try {
-            await guardIdle();
-            await tx.sendAsync({address: vault!, abi: portfolioVaultAbi, functionName: "setRiskBudget", args: [liveBudget]});
-          } catch {
-            unrestored.push("risk budget");
-          }
-        }
-        if (unrestored.length) {
-          throw new Error(
-            `${message} The ${unrestored.join(" and ")} could not be restored and remains raised; set it back before opening a round.`,
-          );
-        }
-        throw error;
-      }
+        },
+        mint: async () => {
+          await guardIdle();
+          await tx.sendAsync({
+            address: vault!,
+            abi: portfolioVaultAbi,
+            functionName: "addPositions",
+            args: [mintRequest, deadline()],
+          });
+        },
+        retarget: async () => {
+          await guardIdle();
+          await tx.sendAsync({
+            address: vault!,
+            abi: portfolioVaultAbi,
+            functionName: "setAllocation",
+            args: [weights, liveMandate.maxWeightDeviationBps],
+          });
+        },
+        restoreMandate: async () => {
+          await guardIdle();
+          await tx.sendAsync({
+            address: v2.mandate!,
+            abi: portfolioMandateAbi,
+            functionName: "updateMandate",
+            args: [
+              portfolioId!,
+              raiseMandate(liveMandate, liveMandate.maxActivePositions, [...liveMandate.targetWeightBps].map(Number)),
+            ],
+          });
+        },
+        restoreBudget: async () => {
+          await guardIdle();
+          await tx.sendAsync({address: vault!, abi: portfolioVaultAbi, functionName: "setRiskBudget", args: [liveBudget]});
+        },
+      });
     });
 
   const busyNow = busy !== null || tx.isBusy;
