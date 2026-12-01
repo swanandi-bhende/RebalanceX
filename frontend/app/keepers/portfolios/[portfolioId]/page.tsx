@@ -8,6 +8,7 @@ import type {Address, Hex} from "viem";
 import {parseUnits, zeroHash} from "viem";
 import {useAccount, useReadContract, useReadContracts} from "wagmi";
 
+import {PageGuide} from "@/components/help/Guide";
 import {ExecutionProgress, ProposalComparison, type KeeperReputation} from "@/components/portfolio/ProposalComparison";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
@@ -594,6 +595,13 @@ export default function KeeperPortfolioRoundPage() {
           </div>
         }
       />
+
+      <PageGuide terms={["proposal", "scoring", "weight", "budget"]}>
+        <p>
+          Build one leg for every slot. An invalid plan is rejected and stored. Finalize, then execute only from the
+          selected keeper. If the batch reverts, every position stays put and the keeper is not paid.
+        </p>
+      </PageGuide>
 
       {notice && (
         <p className="rounded-xl border border-line bg-surface-variant/40 px-4 py-3 text-[12px] leading-relaxed text-ink">{notice}</p>

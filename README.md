@@ -251,7 +251,7 @@ The application runs against the existing Base Sepolia deployment (chain id 8453
 Anvil and do not run a local deploy. `npm run web`, `npm run api`, `npm run indexer` and
 `npm run keepers` overlay the addresses in `backend/contracts/deployments/base-sepolia.json` and
 `base-sepolia-v2.json` onto the process. They do not write `.env`. Keepers start in dry-run and send
-no transactions. The full browser walkthrough is `docs/frontend-testing-guide.md`.
+no transactions. Judges should follow `docs/demo-runbook.md`. Operators use `docs/developer-operations.md` and `docs/frontend-testing-guide.md`.
 
 ```bash
 npm run indexer    # terminal 1, resumes .data/base-sepolia-v2-indexer-state.json
@@ -308,7 +308,7 @@ npm run build:web             # next build
 | `npm run deploy:base-sepolia` | redeploys. Do not run it for ordinary testing |
 
 Start the four processes from the Setup section, then open `http://localhost:3000`. The browser
-walkthrough is `docs/frontend-testing-guide.md`.
+public walkthrough is `docs/demo-runbook.md`. Operator commands are in `docs/developer-operations.md`.
 
 ```bash
 npm run indexer

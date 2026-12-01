@@ -6,6 +6,7 @@ import {useQuery} from "@tanstack/react-query";
 import {parseUnits} from "viem";
 import {useAccount, useReadContracts} from "wagmi";
 
+import {PageGuide} from "@/components/help/Guide";
 import {useContractWrite} from "@/hooks/useContractWrite";
 import {useKeeperProfile} from "@/hooks/useMarket";
 import {useMounted} from "@/hooks/useMounted";
@@ -119,6 +120,13 @@ export default function KeeperPortfoliosPage() {
           </ButtonLink>
         }
       />
+
+      <PageGuide terms={["portfolio", "keeper", "stake", "proposal"]}>
+        <p>
+          A plan must include every position. Stake at least 0.01 RXUSD on this registry before submitting.
+          The list comes from the indexer, so a portfolio you just created can be missing until the indexer reaches that block. The portfolio URL still works.
+        </p>
+      </PageGuide>
 
       {!coordinator && (
         <Panel className="border-amber-500/30 bg-amber-500/10 p-5 text-[12px] leading-relaxed text-amber-900">

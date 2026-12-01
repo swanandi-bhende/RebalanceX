@@ -7,6 +7,7 @@ import {useCallback, useEffect, useMemo, useState} from "react";
 import {formatUnits, parseUnits, type Address, type Hex} from "viem";
 import {useAccount, useReadContract, useReadContracts} from "wagmi";
 
+import {PageGuide} from "@/components/help/Guide";
 import {TxStatus} from "@/components/tx/TxStatus";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
@@ -856,7 +857,7 @@ export default function PortfolioDashboardPage() {
       <PageHeader
         eyebrow="Portfolio dashboard"
         title={valid ? `Portfolio ${shortAddress(raw, 6)}` : "Portfolio"}
-        description="Every position under one custody vault. Chain state decides what is true; the index only adds round and execution history."
+        description="One vault holds every position NFT. Only the owner can change settings, pause, resume, exit, or withdraw. Exit stays available while the portfolio is active or paused, including during an open round. A failed execution pays nothing and leaves the positions where they were."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={statusCode === 1 ? "positive" : statusCode === 2 ? "warning" : "neutral"}>{status}</Badge>
@@ -869,6 +870,14 @@ export default function PortfolioDashboardPage() {
           </div>
         }
       />
+
+      <PageGuide terms={["portfolio", "vault", "weight", "budget", "round", "hook"]}>
+        <p>
+          Weights and caps on this page are token units and basis points. They are not dollar values.
+          A view-only wallet can read the portfolio and cannot exit it. Closed portfolios from earlier demos
+          stay closed; create a new one to run another competition.
+        </p>
+      </PageGuide>
 
       {!valid && (
         <Panel className="p-6 text-[13px] text-on-error-container">

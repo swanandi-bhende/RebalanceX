@@ -8,6 +8,7 @@ import {VaultPanel} from "@/components/lp/VaultPanel";
 import {StatusBadge} from "@/components/ui/Badge";
 import {ButtonLink} from "@/components/ui/Button";
 import {Card} from "@/components/ui/Card";
+import {PageGuide} from "@/components/help/Guide";
 import {EmptyState} from "@/components/ui/EmptyState";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {SectionLabel} from "@/components/ui/SectionLabel";
@@ -70,7 +71,7 @@ export default function DashboardPage() {
       <PageHeader
         eyebrow="LP dashboard"
         title="Your vaults, positions and rounds"
-        description="Positions live in a vault you own; the vault holds the PositionManager NFT and keepers compete to move the range inside the rules you set."
+        description="This is the LP view. A vault you own holds one Uniswap v4 position. Keepers can propose a new range inside your mandate. They cannot withdraw your tokens."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <ButtonLink href="/mandates/new" size="sm">
@@ -83,13 +84,23 @@ export default function DashboardPage() {
         }
       />
 
+      <PageGuide
+        steps={[
+          {title: "Connect the LP wallet", body: "The list is the vaults this address owns. A keeper wallet will look empty here."},
+          {title: "Create a mandate", body: "That deploys a vault, deposits both tokens, and mints the first position into the vault."},
+          {title: "Fund the reward escrow", body: "Keepers are paid from escrow, not from your principal. A round cannot open until the cap is covered."},
+          {title: "Watch rounds here", body: "Open the vault to see the range, pause or exit, and follow proposals. Exit stays available to the owner during an open round."},
+        ]}
+        terms={["lp", "vault", "mandate", "nft", "keeper", "escrow"]}
+      />
+
       {!mounted ? (
         <div className="h-40 animate-pulse rounded-2xl border border-line bg-panel/60" aria-hidden />
       ) : !isConnected ? (
         <EmptyState
           icon="account_balance_wallet"
           title="Connect a wallet to see your mandates"
-          description="The dashboard is wallet-scoped: the factory is asked for the vaults owned by the connected address. Nothing is shown until a wallet is connected, and no sample position is ever presented as yours."
+          description="Connect the wallet that will own the vault. Until then this page cannot ask the factory which vaults are yours, and it will not show a sample position as if it were."
         />
       ) : (
         <>
@@ -115,8 +126,8 @@ export default function DashboardPage() {
             ) : addresses.length === 0 ? (
               <EmptyState
                 icon="add_circle"
-                title="No vault for this wallet"
-                description="Create a mandate to deploy a vault, deposit both tokens and mint the first v4 position. The vault will hold the PositionManager NFT for the whole mandate."
+                title="No vault for this wallet yet"
+                description="A vault appears after you create a mandate: the factory deploys it, you deposit both pool tokens, and the vault mints the position NFT. For several positions in one pair, use New portfolio instead. Closed demo portfolios from earlier tests will not show as active work."
                 action={
                   <ButtonLink href="/mandates/new" size="sm">
                     Create your first mandate

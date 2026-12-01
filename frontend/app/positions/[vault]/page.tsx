@@ -3,6 +3,7 @@
 import {useParams} from "next/navigation";
 import type {Address} from "viem";
 
+import {PageGuide} from "@/components/help/Guide";
 import {VaultPanel} from "@/components/lp/VaultPanel";
 import {ButtonLink} from "@/components/ui/Button";
 import {PageHeader} from "@/components/ui/PageHeader";
@@ -34,6 +35,13 @@ export default function PositionPage() {
           </div>
         }
       />
+
+      <PageGuide terms={["vault", "nft", "mandate", "position", "lp"]}>
+        <p>
+          Pause and exit are owner-only. A keeper looking at this page cannot move the tokens out. The current range
+          here is the position now; History is the record of earlier rounds.
+        </p>
+      </PageGuide>
 
       {valid && vault ? (
         <VaultPanel vault={vault} />

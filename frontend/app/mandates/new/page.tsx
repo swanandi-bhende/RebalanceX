@@ -7,6 +7,7 @@ import {encodeAbiParameters, keccak256, parseUnits, type Address, type Hex} from
 import {useAccount} from "wagmi";
 
 import {TxStatus} from "@/components/tx/TxStatus";
+import {PageGuide} from "@/components/help/Guide";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
@@ -386,6 +387,16 @@ export default function CreateMandatePage() {
         }
       />
 
+      <PageGuide
+        steps={[
+          {title: "Choose the pool and deposit", body: "V1 on this deployment is the registered USDC/WETH pool. Both tokens move into the vault. RXUSD and RXETH are for portfolios, not this form."},
+          {title: "Set the mandate", body: "These numbers are what keepers must satisfy. Raising a limit gives them more room. Lowering it rejects more proposals."},
+          {title: "Confirm each transaction", body: "Create the vault, approve the tokens, mint the position, then fund escrow. Wait for each receipt. A pending transaction is not done."},
+          {title: "Open the vault", body: "The dashboard lists it. Keepers act later, from their own wallets, only when a round is open."},
+        ]}
+        terms={["mandate", "vault", "range", "tick", "drift", "cooldown", "rewardCap", "escrow", "scoring"]}
+      />
+
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="flex flex-col gap-6 lg:col-span-7">
           <Card className="p-6">
@@ -396,7 +407,7 @@ export default function CreateMandatePage() {
               hint={
                 poolOptions.length > 0
                   ? `${pool?.origin} · only pools the factory has registered can be managed.`
-                  : "No supported pool is configured. Start the local stack and reload."
+                  : "No supported pool was returned. Confirm the API is running on Base Sepolia, then reload."
               }
             >
               <Select
@@ -449,28 +460,28 @@ export default function CreateMandatePage() {
           <Card className="p-6">
             <SectionLabel>2 · Range rules</SectionLabel>
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field label="Target range width" hint="Ticks. The initial range is centred on the live pool tick.">
+              <Field label="Target range width" hint="Width in ticks, centred on the live tick. Keepers are scored against this width. A larger target asks for a wider resting range.">
                 <TextInput value={form.targetWidth} onChange={set("targetWidth")} inputMode="numeric" />
               </Field>
-              <Field label="Minimum range width" hint="Narrower keeper proposals are rejected onchain.">
+              <Field label="Minimum range width" hint="A keeper range narrower than this is rejected. Raising it stops very tight ranges.">
                 <TextInput value={form.minWidth} onChange={set("minWidth")} inputMode="numeric" />
               </Field>
-              <Field label="Maximum range width" hint="Wider keeper proposals are rejected onchain.">
+              <Field label="Maximum range width" hint="A keeper range wider than this is rejected. Lowering it stops very wide ranges.">
                 <TextInput value={form.maxWidth} onChange={set("maxWidth")} inputMode="numeric" />
               </Field>
-              <Field label="Maximum centre deviation" hint="Ticks a proposal's centre may sit from the round tick.">
+              <Field label="Maximum centre deviation" hint="How far the middle of a proposal may sit from the round's reference tick. A smaller number keeps ranges closer to the current price.">
                 <TextInput value={form.maxCenterDeviation} onChange={set("maxCenterDeviation")} inputMode="numeric" />
               </Field>
-              <Field label="Trigger buffer" hint="Ticks from either edge that make the position count as triggered.">
+              <Field label="Trigger buffer" hint="How close the price must get to either edge before a round may open. A larger buffer opens rounds sooner.">
                 <TextInput value={form.triggerBufferTicks} onChange={set("triggerBufferTicks")} inputMode="numeric" />
               </Field>
-              <Field label="Maximum tick drift" hint="Largest allowed move between round reference and execution.">
+              <Field label="Maximum tick drift" hint="If the pool moves more than this between the round and execution, the proposal is stale and cannot execute.">
                 <TextInput value={form.maxTickDrift} onChange={set("maxTickDrift")} inputMode="numeric" />
               </Field>
-              <Field label="Slippage protection (bps)" hint="Minimum amounts out are derived from this cap.">
+              <Field label="Slippage protection (bps)" hint="100 bps is 1%. The vault will not accept a migration that returns less than this bound allows.">
                 <TextInput value={form.maxSlippageBps} onChange={set("maxSlippageBps")} inputMode="numeric" />
               </Field>
-              <Field label="Tick containment" hint="Require the live tick to sit inside every proposal.">
+              <Field label="Tick containment" hint="When required, the live pool tick must sit inside the proposed range. Otherwise a range can sit entirely beside the price.">
                 <Select value={form.requireTickContainment} onChange={set("requireTickContainment")}>
                   <option value="false">Not required</option>
                   <option value="true">Required</option>
@@ -488,7 +499,7 @@ export default function CreateMandatePage() {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <Field
                 label="Maximum keeper reward"
-                hint={`${rewardToken.symbol ?? "reward token"} per execution. The escrow must cover this before a round can open.`}
+                hint={`${rewardToken.symbol ?? "Reward token"} paid from escrow, not from your position. A higher cap lets keepers ask for more and scores a large request more harshly.`}
               >
                 <TextInput value={form.maxKeeperReward} onChange={set("maxKeeperReward")} inputMode="decimal" />
               </Field>
@@ -498,23 +509,23 @@ export default function CreateMandatePage() {
               >
                 <TextInput value={form.escrowAmount} onChange={set("escrowAmount")} inputMode="decimal" />
               </Field>
-              <Field label="Cooldown (seconds)" hint="Enforced onchain after a successful execution.">
+              <Field label="Cooldown (seconds)" hint="After a successful execution, the next round must wait this long. A longer cooldown means fewer moves.">
                 <TextInput value={form.cooldownSeconds} onChange={set("cooldownSeconds")} inputMode="numeric" />
               </Field>
-              <Field label="Proposal window (seconds)" hint="How long keepers may submit once a round opens.">
+              <Field label="Proposal window (seconds)" hint="How long keepers may submit after a round opens. After it ends, the coordinator can select a winner.">
                 <TextInput value={form.proposalWindowSeconds} onChange={set("proposalWindowSeconds")} inputMode="numeric" />
               </Field>
             </div>
 
             <div className="my-6 h-px bg-line" />
             <div className="grid grid-cols-3 gap-4">
-              <Field label="Width weight" hint="ppm">
+              <Field label="Width weight" hint="Parts per million. A higher weight makes a range far from the target width score worse.">
                 <TextInput value={form.widthWeight} onChange={set("widthWeight")} inputMode="numeric" />
               </Field>
-              <Field label="Centre weight" hint="ppm">
+              <Field label="Centre weight" hint="Parts per million. A higher weight penalises a centre far from the reference tick.">
                 <TextInput value={form.centerWeight} onChange={set("centerWeight")} inputMode="numeric" />
               </Field>
-              <Field label="Reward weight" hint="ppm">
+              <Field label="Reward weight" hint="Parts per million. A higher weight prefers the keeper who asks for less. The three weights must sum to 1,000,000.">
                 <TextInput value={form.rewardWeight} onChange={set("rewardWeight")} inputMode="numeric" />
               </Field>
             </div>

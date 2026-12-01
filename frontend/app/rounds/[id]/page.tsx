@@ -6,6 +6,7 @@ import {useParams} from "next/navigation";
 import {useMemo, useState} from "react";
 import {useAccount} from "wagmi";
 
+import {PageGuide} from "@/components/help/Guide";
 import {TxStatus} from "@/components/tx/TxStatus";
 import {Badge, StatusBadge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
@@ -229,6 +230,13 @@ export default function RoundPage() {
           </div>
         }
       />
+
+      <PageGuide terms={["round", "proposal", "scoring", "keeper"]}>
+        <p>
+          Compare the stored score with the breakdown on this page. The selected keeper is the only wallet that
+          should confirm execution. Anyone else should see a revert. The LP still owns the vault after a successful move.
+        </p>
+      </PageGuide>
 
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <Panel className="p-6 lg:col-span-4">

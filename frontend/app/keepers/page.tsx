@@ -5,6 +5,7 @@ import {useState} from "react";
 import {parseUnits} from "viem";
 import {useAccount} from "wagmi";
 
+import {PageGuide} from "@/components/help/Guide";
 import {TxStatus} from "@/components/tx/TxStatus";
 import {Badge, StatusBadge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
@@ -344,7 +345,7 @@ export default function KeepersPage() {
       <PageHeader
         eyebrow="Keeper dashboard"
         title="Compete for the range"
-        description="Register a wallet, bond stake, read a mandate's rules and submit a range. The coordinator filters, scores and picks the winner without trusting anything a keeper claims."
+        description="This is the single-position keeper market. Stake the V1 reward token here, then propose a range. Portfolio keepers use a different registry and stake RXUSD under Keepers → portfolio rounds."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="warning">demo identities</Badge>
@@ -357,13 +358,23 @@ export default function KeepersPage() {
         {DEMO_KEEPER_NOTE}
       </p>
 
+      <PageGuide
+        steps={[
+          {title: "Use a keeper wallet", body: "Do not use the LP wallet. This wallet stakes, proposes, and executes. It never receives the position NFT."},
+          {title: "Register and stake", body: "The V1 registry stake token is the mandate reward token. On this deployment that is USDC. The portfolio registry is separate and uses RXUSD."},
+          {title: "Find an open round", body: "A round exists only after the mandate trigger is met. This page lists those rounds. It does not open one for you."},
+          {title: "Submit, then execute only if selected", body: "A rejected proposal stays rejected. Only the selected keeper can execute, and only before the deadline. The reward is paid from escrow."},
+        ]}
+        terms={["keeper", "stake", "round", "proposal", "scoring", "escrow"]}
+      />
+
       {!mounted ? (
         <div className="h-40 animate-pulse rounded-2xl border border-line bg-panel/60" aria-hidden />
       ) : !isConnected ? (
         <EmptyState
           icon="key"
           title="Connect a keeper wallet"
-          description="Registration, stake and proposals are all signed by your wallet. Nothing is shown as yours until a wallet is connected."
+          description="Connect the keeper wallet, not the LP wallet. Registration and proposals are wallet signatures. Nothing on this page is shown as yours until that wallet is connected and on Base Sepolia."
         />
       ) : (
         <>

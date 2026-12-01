@@ -7,6 +7,7 @@ import {encodeAbiParameters, formatUnits, keccak256, parseUnits, zeroAddress, ty
 import {useAccount, useReadContract, useReadContracts} from "wagmi";
 
 import {TxStatus} from "@/components/tx/TxStatus";
+import {PageGuide} from "@/components/help/Guide";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
@@ -608,13 +609,23 @@ export default function NewPortfolioPage() {
         }
       />
 
+      <PageGuide
+        steps={[
+          {title: "Pick two to four pools", body: "They must share RXUSD and RXETH. Different fees are allowed. A different token pair is not."},
+          {title: "Set a range and a weight per position", body: "Weights are basis points and must sum to 10,000. They are shares of this portfolio, not dollar values."},
+          {title: "Set token-unit budgets", body: "Caps limit how much of each token a position, a pool, or the whole portfolio may use. There is no USD price."},
+          {title: "Confirm, then fund escrow", body: "The vault mints every position NFT. One later plan updates them together. If any leg reverts, nothing is paid and no earlier leg remains."},
+        ]}
+        terms={["portfolio", "pair", "weight", "budget", "vault", "nft", "escrow"]}
+      />
+
       {!v2Ready && (
         <Panel className="border-error/25 bg-error-container/40 p-6 text-on-error-container">
           <p className="text-[13px] font-semibold">This deployment has no V2 portfolio contracts, so no transaction can be built.</p>
           <p className="mt-2 text-[12px] leading-relaxed">
-            Missing: <span className="font-mono">{missingConfig.join(", ")}</span>. Add them from{" "}
-            <span className="font-mono">deployments/local.json</span> to the shared <span className="font-mono">.env</span>, then
-            reload. The form below is a preview of the flow and stays disabled until then.
+            Missing: <span className="font-mono">{missingConfig.join(", ")}</span>. Start the app with{" "}
+            <span className="font-mono">npm run web</span> so the Base Sepolia portfolio addresses are loaded. The form
+            stays disabled until then.
           </p>
         </Panel>
       )}
@@ -631,7 +642,7 @@ export default function NewPortfolioPage() {
             <div className="flex flex-col gap-2">
               {poolOptions.length === 0 && (
                 <p className="rounded-xl border border-line bg-panel/60 px-4 py-3 text-[12px] text-ink-muted">
-                  No supported hooked pool is configured. Start the local stack (or set the pool list) and reload.
+                  No supported hooked pool was returned. Confirm the API is on Base Sepolia, then reload.
                 </p>
               )}
               {poolOptions.map((pool) => {
@@ -804,10 +815,10 @@ export default function NewPortfolioPage() {
 
             <div className="my-6 h-px bg-line" />
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-              <Field label="Max weight deviation" hint="Basis points, enforced per slot.">
+              <Field label="Max weight deviation" hint="How far a plan may move a position from its target share, in basis points. A smaller number keeps the mix closer to the targets.">
                 <TextInput value={form.maxWeightDeviationBps} inputMode="numeric" onChange={set("maxWeightDeviationBps")} />
               </Field>
-              <Field label="Max turnover (bps)" hint="How much of the portfolio one plan may move.">
+              <Field label="Max turnover (bps)" hint="The largest share of the portfolio one plan may reshuffle. 10,000 bps would allow a full reshuffle.">
                 <TextInput value={form.maxTurnoverBps} inputMode="numeric" onChange={set("maxTurnoverBps")} />
               </Field>
               <Field label="Max positions" hint={`Set by the form (${form.legs.length}); registry limit ${maxPositions}.`}>
@@ -818,16 +829,16 @@ export default function NewPortfolioPage() {
             <div className="my-6 h-px bg-line" />
             <p className="mb-4 text-[11px] uppercase tracking-widest text-ink-muted">Scoring preferences</p>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <Field label="Target width" hint="ticks">
+              <Field label="Target width" hint="The width keepers are scored toward, in ticks. Wider than the penalty threshold scores worse.">
                 <TextInput value={form.targetWidthTicks} inputMode="numeric" onChange={set("targetWidthTicks")} />
               </Field>
-              <Field label="Width penalty at" hint="ticks">
+              <Field label="Width penalty at" hint="Ranges wider than this many ticks are penalised in the score. It does not by itself reject them.">
                 <TextInput value={form.maxWidthForPenalty} inputMode="numeric" onChange={set("maxWidthForPenalty")} />
               </Field>
-              <Field label="Centre deviation" hint="ticks">
+              <Field label="Centre deviation" hint="How far a leg's centre may sit from the reference tick before the plan is invalid.">
                 <TextInput value={form.maxCenterDeviationTicks} inputMode="numeric" onChange={set("maxCenterDeviationTicks")} />
               </Field>
-              <Field label="Cooldown" hint="seconds">
+              <Field label="Cooldown" hint="Seconds after a successful execution before another portfolio round can complete.">
                 <TextInput value={form.cooldownSeconds} inputMode="numeric" onChange={set("cooldownSeconds")} />
               </Field>
             </div>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {useState} from "react";
 
+import {PageGuide} from "@/components/help/Guide";
 import {StatusBadge} from "@/components/ui/Badge";
 import {ButtonLink} from "@/components/ui/Button";
 import {DataTable, type Column} from "@/components/ui/DataTable";
@@ -132,13 +133,24 @@ export default function HistoryPage() {
       <PageHeader
         eyebrow="Rebalance history"
         title="Every round that resolved"
-        description="Opened, selected, executed — plus the ones that expired or failed — with the position NFT each rebalance replaced and the range it moved to. Derived from contract events, so it can always be rebuilt from the chain."
+        description="Past rounds from the indexer. The vault page is the current position. History can lag while the indexer catches up, and an empty list is not the same as an empty vault."
         actions={
           <ButtonLink href="/dashboard" size="sm" variant="outline">
             LP dashboard
           </ButtonLink>
         }
       />
+
+      <PageGuide
+        terms={["round", "proposal", "scoring", "rebalance"]}
+      >
+        <p>
+          Open means keepers can still submit. Selected means one proposal won and is waiting for that keeper to execute.
+          Executed means the vault moved the range and the reward was paid. Expired means the execution window passed with no execution.
+          Failed means execution did not complete. Rejected is a proposal the mandate refused; the transaction can still confirm.
+          A closed portfolio or vault is current state, not a round status.
+        </p>
+      </PageGuide>
 
       <section className="grid grid-cols-3 gap-4">
         {[
@@ -176,7 +188,7 @@ export default function HistoryPage() {
           <EmptyState
             icon="cloud_off"
             title="History unavailable"
-            description="The read API could not be reached, so no rounds are shown. History is never fabricated from fixtures."
+            description="The read API could not be reached, so no rounds are shown. This page does not invent history. Start the API and indexer, then reload. A vault can still exist on the dashboard while this list is empty."
           />
         ) : (
           <DataTable columns={columns} rows={rows} getRowKey={(row) => row.roundId} empty="No rounds match this filter yet." />

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import {useState} from "react";
 
+import {FeatureStrip} from "@/components/home/FeatureStrip";
+import {PageGuide} from "@/components/help/Guide";
 import {Badge, StatusBadge} from "@/components/ui/Badge";
 import {ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
@@ -12,13 +14,13 @@ import {Tabs} from "@/components/ui/Tabs";
 import {useKeepers, useMandates, usePools} from "@/hooks/useRebalanceXData";
 import {formatAmount, formatTickPrice, shortAddress} from "@/lib/format";
 
-const marqueeItems = [
-  {icon: "gavel", label: "Deterministic scoring"},
-  {icon: "shield", label: "Hook-enforced execution"},
-  {icon: "bolt", label: "Permissionless rounds"},
-  {icon: "toll", label: "Bonded keepers"},
-  {icon: "lock", label: "LP keeps custody"},
-  {icon: "history", label: "Onchain audit trail"},
+const howItWorks = [
+  {title: "The LP writes the rules", body: "Width, centre, drift, reward cap, and cooldown become the mandate. Keepers cannot step outside them."},
+  {title: "A vault holds the position", body: "Your wallet owns the vault. The vault holds the Uniswap v4 position NFT. A keeper never takes custody."},
+  {title: "Keepers compete", body: "Separate wallets stake, then submit a range and a requested reward while a round is open."},
+  {title: "The coordinator picks one", body: "A published integer score ranks proposals. Lower is better. Only the selected keeper may execute."},
+  {title: "The hook allows that move", body: "The vault asks PositionManager to migrate the range. The hook permits it only for that execution."},
+  {title: "You can pause or leave", body: "The owner can pause, resume, or exit. Nothing here promises fees, profit, or a successful rebalance."},
 ];
 
 export default function LandingPage() {
@@ -52,9 +54,9 @@ export default function LandingPage() {
           </div>
           <div className="flex justify-end lg:col-span-4 lg:col-start-9">
             <p className="max-w-sm pt-4 text-body-lg text-ink-muted">
-              Write the rules once — width, centre, drift, reward cap, cooldown. Independent keepers bid
-              for every rebalance, and the winning range is executed through the vault under hook
-              enforcement. No discretionary custody.
+              An LP writes the rules once. Independent keepers compete to move the range, and the winner
+              executes through a vault the LP still owns. This demo is on Base Sepolia. RXUSD and RXETH
+              are test tokens, not USDC or WETH.
             </p>
           </div>
         </div>
@@ -75,7 +77,7 @@ export default function LandingPage() {
             />
             <div className="flex items-center gap-2 rounded-full border border-line bg-surface-container-low px-4 py-2">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="text-sm font-medium">{source === "live" ? "Live deployment" : "Sample layout"}</span>
+              <span className="text-sm font-medium">{source === "live" ? "Live deployment" : "Example numbers — API unreachable"}</span>
             </div>
           </div>
 
@@ -163,22 +165,17 @@ export default function LandingPage() {
           Rules enforced by contracts, not by promises
         </h3>
       </section>
-      <section className="mb-32 mt-4 w-full overflow-hidden py-4">
-        <div className="group flex overflow-hidden whitespace-nowrap">
-          {[0, 1].map((copy) => (
-            <div key={copy} className="animate-marquee pause-marquee items-center gap-20 pr-20" aria-hidden={copy === 1}>
-              {marqueeItems.map((item) => (
-                <div
-                  key={`${copy}-${item.label}`}
-                  className="flex items-center gap-2 text-xl font-bold uppercase italic tracking-tighter text-ink-muted/25"
-                >
-                  <span className="material-symbols-outlined text-3xl">{item.icon}</span>
-                  {item.label}
-                </div>
-              ))}
-            </div>
-          ))}
+      <FeatureStrip />
+
+      <section id="how-it-works" className="mx-auto mb-36 w-full max-w-page px-5 sm:px-8">
+        <div className="mx-auto mb-8 max-w-3xl text-center">
+          <h2 className="mb-4 text-h2 text-ink">How it works</h2>
+          <p className="text-body-lg text-ink-muted">
+            LPs own the position. Keepers compete to manage it inside the mandate. The contracts, not a
+            promise, decide what is allowed.
+          </p>
         </div>
+        <PageGuide steps={howItWorks} terms={["lp", "keeper", "mandate", "vault", "coordinator", "hook"]} />
       </section>
 
       {/* OVERVIEW */}

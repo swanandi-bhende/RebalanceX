@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {useParams} from "next/navigation";
 
+import {PageGuide} from "@/components/help/Guide";
 import {TxStatus} from "@/components/tx/TxStatus";
 import {Badge, StatusBadge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
@@ -104,6 +105,13 @@ export default function MandatePage() {
           </div>
         }
       />
+
+      <PageGuide terms={["mandate", "vault", "cooldown", "drift"]}>
+        <p>
+          Pause stops new keeper work. Resume continues it. Changing the mandate bumps its version, so an older
+          proposal cannot execute. Only the connected owner can send those transactions.
+        </p>
+      </PageGuide>
 
       <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
 
