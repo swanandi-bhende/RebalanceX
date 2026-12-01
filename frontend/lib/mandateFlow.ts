@@ -125,7 +125,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "vault",
       label: "Create vault",
-      detail: "Factory deploys the custody contract that will own the PositionManager NFT.",
+      detail: "Your wallet creates a vault it owns. The vault, not a keeper, will hold the liquidity position.",
       complete: async (deps) => (await vaultAddress(deps)) !== null,
       run: async (deps) => {
         await deps.write({
@@ -147,7 +147,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "approve0",
       label: "Approve token 0",
-      detail: "Allow the vault to pull the first token for the deposit.",
+      detail: "Your wallet is asked for permission, not a payment. This lets the vault pull only the first token, and only up to the amount you entered.",
       complete: async (deps) => {
         const vault = await vaultAddress(deps);
         if (!vault) return false;
@@ -167,7 +167,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "approve1",
       label: "Approve token 1",
-      detail: "Allow the vault to pull the second token for the deposit.",
+      detail: "A second confirmation, for the other token. Tokens do not move until the deposit step is confirmed.",
       complete: async (deps) => {
         const vault = await vaultAddress(deps);
         if (!vault) return false;
@@ -187,7 +187,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "deposit",
       label: "Deposit tokens",
-      detail: "Tokens move into vault custody, not to an operator.",
+      detail: "This is when the tokens actually move, into the vault you own. A submitted transaction is not enough; wait for the confirmed receipt.",
       // Tokens only reach the vault through `deposit`, so a non-zero balance is proof it happened —
       // including after the mint has consumed most of them.
       complete: async (deps) => {
@@ -220,7 +220,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "mandate",
       label: "Create mandate",
-      detail: "Store the rules the coordinator must enforce for this vault.",
+      detail: "Saves the rules you entered. Keepers can only propose ranges that fit those rules.",
       complete: async (deps) => {
         const vault = await vaultAddress(deps);
         if (!vault) return false;
@@ -243,7 +243,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "escrowApprove",
       label: "Approve reward token",
-      detail: "Allow the escrow contract to pull the keeper reward budget.",
+      detail: "Permission for the escrow to pull the reward budget. This is separate from the deposit approvals.",
       enabled: (deps) => Boolean(deps.config.addresses.escrow && deps.config.addresses.rewardToken && deps.config.escrowAmount > 0n),
       complete: async (deps) =>
         (await allowance(deps, deps.config.addresses.rewardToken as Address, deps.config.addresses.escrow as Address)) >=
@@ -260,7 +260,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "escrow",
       label: "Fund reward escrow",
-      detail: "Rewards are paid from escrow only after a successful rebalance.",
+      detail: "Moves the reward budget into escrow. A keeper is paid from it only after a move succeeds. Unused funds stay in escrow.",
       enabled: (deps) => Boolean(deps.config.addresses.escrow && deps.config.escrowAmount > 0n),
       complete: async (deps) => {
         const balance = await deps.read<bigint>({
@@ -283,7 +283,7 @@ export function createMandateSteps(): MandateFlowStep[] {
     {
       key: "position",
       label: "Mint initial position",
-      detail: "The vault mints the v4 position and keeps the NFT itself.",
+      detail: "The vault creates the liquidity position and keeps the receipt. You do not hold that receipt in your wallet.",
       complete: async (deps) => {
         const vault = await vaultAddress(deps);
         if (!vault) return false;

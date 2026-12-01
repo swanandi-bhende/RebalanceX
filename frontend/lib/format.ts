@@ -15,15 +15,25 @@ export function explorerTxUrl(hash?: string | null): string | null {
   return `${publicEnv.explorerUrl}/tx/${hash}`;
 }
 
-/** Raw base units to a decimal string with up to `fractionDigits`, trimmed. */
+/**
+ * Raw base units to a decimal string. Zero stays zero. A non-zero amount is never collapsed to
+ * "<0.0001" or to "0"; extra decimals are shown until the first significant digit.
+ */
 export function formatTokenAmount(raw: bigint | null | undefined, decimals = 18, fractionDigits = 4): string {
-  if (raw === null || raw === undefined) return "0";
-  const divisor = 10 ** decimals;
-  const value = Number(raw) / divisor;
-  if (!Number.isFinite(value)) return "0";
-  if (value === 0) return "0";
-  if (Math.abs(value) < 0.0001) return "<0.0001";
-  return value.toLocaleString("en-US", {maximumFractionDigits: fractionDigits});
+  if (raw === null || raw === undefined || raw === 0n) return "0";
+  const negative = raw < 0n;
+  const abs = negative ? -raw : raw;
+  const scale = 10n ** BigInt(decimals);
+  const whole = abs / scale;
+  const frac = (abs % scale).toString().padStart(decimals, "0");
+  let digits = Math.min(Math.max(fractionDigits, 0), decimals);
+  if (whole === 0n) {
+    const first = frac.search(/[1-9]/);
+    if (first >= 0) digits = Math.min(decimals, Math.max(digits, first + 1));
+  }
+  const fracOut = frac.slice(0, digits).replace(/0+$/, "");
+  const body = fracOut.length > 0 ? `${whole.toString()}.${fracOut}` : whole.toString();
+  return negative ? `-${body}` : body;
 }
 
 /** Raw 18-decimal base units from an API string, formatted like `formatTokenAmount`. */

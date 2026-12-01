@@ -6,12 +6,14 @@ import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {encodeAbiParameters, formatUnits, keccak256, parseUnits, zeroAddress, type Address, type Hex} from "viem";
 import {useAccount, useReadContract, useReadContracts} from "wagmi";
 
+import {GetTestTokens} from "@/components/onboarding/GetTestTokens";
 import {TxStatus} from "@/components/tx/TxStatus";
 import {PageGuide} from "@/components/help/Guide";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
 import {Field, TextInput} from "@/components/ui/Field";
+import {TransactionSteps} from "@/components/ui/TransactionSteps";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {SectionLabel} from "@/components/ui/SectionLabel";
 import {Stat} from "@/components/ui/Stat";
@@ -22,8 +24,11 @@ import {usePools} from "@/hooks/useRebalanceXData";
 import {configured, useTokenBalance, useTokenMeta} from "@/hooks/useVaultData";
 import {stateViewAbi} from "@/lib/abis";
 import {publicClient} from "@/lib/client";
+import {PORTFOLIO_SCENARIO} from "@/lib/demoScenarios";
 import {envPool, hasAddress, publicEnv} from "@/lib/env";
 import {explorerTxUrl, formatTokenAmount, shortAddress, weightToPct} from "@/lib/format";
+import {TEST_TOKENS, V2_DEMO_POOLS, V2_HOOK} from "@/lib/testTokens";
+import {bpsToPercentString, percentToBps, percentToPpm, ppmToPercentString, ppmWeightsTotalPercent} from "@/lib/units";
 import {
   clearPortfolioDraft,
   emptyLeg,
@@ -144,31 +149,42 @@ export default function NewPortfolioPage() {
   // Live pools only. The sample fixtures are never used to build a transaction.
   const poolOptions = useMemo<PoolOption[]>(() => {
     const live = poolsQuery.source === "live" ? poolsQuery.data.filter((pool) => pool.supported) : [];
-    if (live.length > 0) {
-      return live.map((pool) => ({
-        id: pool.poolId,
-        currency0: pool.currency0 as Address,
-        currency1: pool.currency1 as Address,
-        fee: pool.fee,
-        tickSpacing: pool.tickSpacing,
-        hooks: pool.hooks as Address,
-        origin: "Live pool list",
-      }));
-    }
-    if (envPool) {
-      return [
-        {
-          id: poolIdOf(envPool),
-          currency0: envPool.currency0,
-          currency1: envPool.currency1,
-          fee: envPool.fee,
-          tickSpacing: envPool.tickSpacing,
-          hooks: envPool.hooks,
-          origin: "Configured deployment",
-        },
-      ];
-    }
-    return [];
+    const listed: PoolOption[] =
+      live.length > 0
+        ? live.map((pool) => ({
+            id: pool.poolId,
+            currency0: pool.currency0 as Address,
+            currency1: pool.currency1 as Address,
+            fee: pool.fee,
+            tickSpacing: pool.tickSpacing,
+            hooks: pool.hooks as Address,
+            origin: "Live pool list",
+          }))
+        : envPool
+          ? [
+              {
+                id: poolIdOf(envPool),
+                currency0: envPool.currency0,
+                currency1: envPool.currency1,
+                fee: envPool.fee,
+                tickSpacing: envPool.tickSpacing,
+                hooks: envPool.hooks,
+                origin: "Configured deployment",
+              },
+            ]
+          : [];
+    if (publicEnv.chainId !== 84532) return listed;
+    const seen = new Set(listed.map((pool) => pool.id.toLowerCase()));
+    const demo: PoolOption[] = V2_DEMO_POOLS.filter((pool) => !seen.has(pool.id.toLowerCase())).map((pool) => ({
+      id: pool.id as Hex,
+      currency0: TEST_TOKENS.rxusd.address,
+      currency1: TEST_TOKENS.rxeth.address,
+      fee: pool.fee,
+      tickSpacing: pool.tickSpacing,
+      hooks: V2_HOOK,
+      origin: "Base Sepolia RXUSD/RXETH pool",
+    }));
+    return [...listed, ...demo];
   }, [poolsQuery.source, poolsQuery.data]);
 
   const registryMax = useReadContract({
@@ -180,6 +196,7 @@ export default function NewPortfolioPage() {
   const maxPositions = Number((registryMax.data as number | undefined) ?? 4);
 
   const [form, setForm] = useState<PortfolioForm>(initialPortfolioForm);
+  const [loadedExample, setLoadedExample] = useState<string | null>(null);
   const [mandateId, setMandateId] = useState<Hex | null>(null);
   const [portfolioId, setPortfolioId] = useState<Hex>();
   const [vault, setVault] = useState<Address>();
@@ -375,6 +392,50 @@ export default function NewPortfolioPage() {
   type TextField = Exclude<keyof PortfolioForm, "manualCaps" | "legs">;
   const set = (key: TextField) => (event: React.ChangeEvent<HTMLInputElement>) =>
     setForm((current) => ({...current, [key]: event.target.value}));
+  const setValue = (key: TextField, value: string) => setForm((current) => ({...current, [key]: value}));
+
+  const loadPortfolioExample = () => {
+    const dirty = form.legs.length > 0 || form.maxKeeperReward !== initialPortfolioForm.maxKeeperReward;
+    if ((dirty || loadedExample) && !window.confirm("Replace the values in this form? Nothing has been sent.")) return;
+    const scenario = PORTFOLIO_SCENARIO;
+    const legs = scenario.legs.map((preset) => {
+      const pool = poolOptions.find((option) => option.fee === preset.fee && option.tickSpacing === preset.tickSpacing);
+      if (!pool) return null;
+      return {
+        poolId: pool.id,
+        width: preset.width,
+        amount0: preset.amount0,
+        amount1: preset.amount1,
+        weightBps: preset.weightBps,
+      };
+    });
+    if (legs.some((leg) => leg === null)) {
+      setError("The two RXUSD/RXETH pools are not available, so this example was not loaded.");
+      return;
+    }
+    setForm({
+      ...initialPortfolioForm,
+      legs: legs.filter((leg): leg is NonNullable<typeof leg> => leg !== null),
+      maxTurnoverBps: scenario.maxTurnoverBps,
+      maxWeightDeviationBps: scenario.maxWeightDeviationBps,
+      targetWidthTicks: scenario.targetWidthTicks,
+      maxWidthForPenalty: scenario.maxWidthForPenalty,
+      maxCenterDeviationTicks: scenario.maxCenterDeviationTicks,
+      allocationWeight: scenario.allocationWeight,
+      widthWeight: scenario.widthWeight,
+      centerWeight: scenario.centerWeight,
+      rewardWeight: scenario.rewardWeight,
+      budgetWeight: scenario.budgetWeight,
+      proposalWindowSeconds: scenario.proposalWindowSeconds,
+      executionWindowSeconds: scenario.executionWindowSeconds,
+      cooldownSeconds: scenario.cooldownSeconds,
+      maxKeeperReward: scenario.maxKeeperReward,
+      escrowAmount: scenario.escrowAmount,
+      manualCaps: false,
+    });
+    setLoadedExample(scenario.title);
+    setError(null);
+  };
 
   const togglePool = (pool: PoolOption) => {
     setForm((current) => {
@@ -612,12 +673,27 @@ export default function NewPortfolioPage() {
       <PageGuide
         steps={[
           {title: "Pick two to four pools", body: "They must share RXUSD and RXETH. Different fees are allowed. A different token pair is not."},
-          {title: "Set a range and a weight per position", body: "Weights are basis points and must sum to 10,000. They are shares of this portfolio, not dollar values."},
+          {title: "Set a range and a share per position", body: "Each share is a percent of this portfolio. The shares must add up to 100."},
           {title: "Set token-unit budgets", body: "Caps limit how much of each token a position, a pool, or the whole portfolio may use. There is no USD price."},
           {title: "Confirm, then fund escrow", body: "The vault mints every position NFT. One later plan updates them together. If any leg reverts, nothing is paid and no earlier leg remains."},
         ]}
         terms={["portfolio", "pair", "weight", "budget", "vault", "nft", "escrow"]}
       />
+
+      <GetTestTokens />
+
+      <Card className="p-6">
+        <SectionLabel>Use the portfolio example</SectionLabel>
+        <p className="mb-3 text-sm leading-relaxed text-ink-muted">{PORTFOLIO_SCENARIO.summary}</p>
+        <Button type="button" variant="outline" onClick={loadPortfolioExample}>
+          Load example 5
+        </Button>
+        {loadedExample && (
+          <p className="mt-3 text-[12px] text-ink">
+            Loaded {loadedExample}. Review every number. Loading an example does not sign or send a transaction.
+          </p>
+        )}
+      </Card>
 
       {!v2Ready && (
         <Panel className="border-error/25 bg-error-container/40 p-6 text-on-error-container">
@@ -630,10 +706,10 @@ export default function NewPortfolioPage() {
         </Panel>
       )}
 
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="flex flex-col gap-6 lg:col-span-7">
+      <section className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+        <div className="flex flex-col gap-8 lg:col-span-8">
           <Card className="p-6">
-            <SectionLabel>1 · Pools & positions</SectionLabel>
+            <SectionLabel>Choose pools and deposits</SectionLabel>
             <p className="mb-4 text-[12px] leading-relaxed text-ink-muted">
               Every portfolio holds one token pair, and each selected pool becomes one position (up to {maxPositions}).
               The hook and fee tier come from the pool itself — nothing here is typed in by hand.
@@ -714,18 +790,18 @@ export default function NewPortfolioPage() {
                             onChange={(event) => updateLeg(leg.index, {amount1: event.target.value})}
                           />
                         </Field>
-                        <Field label="Range width (ticks)" hint={leg.pool ? `Aligned to spacing ${leg.pool.tickSpacing}` : undefined}>
+                        <Field label="Band width (pool steps)" hint={leg.pool ? `This pool moves in steps of ${leg.pool.tickSpacing}. Example: 600. A larger width covers more prices.` : undefined}>
                           <TextInput
                             value={leg.leg.width}
                             inputMode="numeric"
                             onChange={(event) => updateLeg(leg.index, {width: event.target.value})}
                           />
                         </Field>
-                        <Field label="Allocation target (bps)" hint={`${weightToPct(projectedWeight(leg.index))} of the portfolio`}>
+                        <Field label="Share of the portfolio (%)" hint={`${weightToPct(projectedWeight(leg.index))} of the mix. All shares must add to 100. Raising one means you should lower another.`}>
                           <TextInput
-                            value={leg.leg.weightBps}
-                            inputMode="numeric"
-                            onChange={(event) => updateLeg(leg.index, {weightBps: event.target.value})}
+                            value={bpsToPercentString(leg.leg.weightBps)}
+                            inputMode="decimal"
+                            onChange={(event) => updateLeg(leg.index, {weightBps: percentToBps(event.target.value)})}
                           />
                         </Field>
                       </div>
@@ -748,7 +824,7 @@ export default function NewPortfolioPage() {
                 </div>
                 {!weightsOk && (
                   <p className="mt-3 text-[12px] text-error">
-                    Targets total {weightSum.toLocaleString()} bps; they must sum to exactly 10,000.
+                    Shares total {weightSum / 100}%. They must add up to exactly 100%.
                   </p>
                 )}
               </>
@@ -756,13 +832,14 @@ export default function NewPortfolioPage() {
           </Card>
 
           <Card className="p-6">
-            <SectionLabel>2 · Risk budget & enforceable limits</SectionLabel>
+            <SectionLabel>Risk limits</SectionLabel>
             <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-line bg-panel/60 px-4 py-3">
               <div>
                 <p className="text-[12px] font-medium text-ink">Derive caps from these positions</p>
                 <p className="text-[11px] text-ink-muted">
-                  Worst-case token split over each range — the same bound the mandate enforces. Turn this off to type
-                  your own limits.
+                  On: the contract limit is the most of each token a position could need if the price moves across its
+                  whole band. Off: you type the limits. A per-position limit cannot be higher than the portfolio limit,
+                  and neither can be zero.
                 </p>
               </div>
               <input
@@ -804,45 +881,50 @@ export default function NewPortfolioPage() {
                   <TextInput value={form.maxPortfolioAmount1} inputMode="decimal" onChange={set("maxPortfolioAmount1")} />
                 </Field>
               </div>
+            ) : form.legs.length === 0 ? (
+              <p className="text-sm text-ink-muted">
+                Add positions above. Token limits are calculated from those positions. An empty form is not a limit of zero.
+              </p>
             ) : (
               <div className="grid grid-cols-2 gap-4">
-                <Stat label={`Per-position cap · ${token0.symbol ?? "token 0"}`} value={formatTokenAmount(perPosition0, decimals0, 2)} />
-                <Stat label={`Per-position cap · ${token1.symbol ?? "token 1"}`} value={formatTokenAmount(perPosition1, decimals1, 2)} />
-                <Stat label={`Portfolio cap · ${token0.symbol ?? "token 0"}`} value={formatTokenAmount(portfolio0, decimals0, 2)} />
-                <Stat label={`Portfolio cap · ${token1.symbol ?? "token 1"}`} value={formatTokenAmount(portfolio1, decimals1, 2)} />
+                <Stat label={`Most one position may use · ${token0.symbol ?? "token 0"}`} value={`${formatTokenAmount(perPosition0, decimals0, 4)} ${token0.symbol ?? ""}`} />
+                <Stat label={`Most one position may use · ${token1.symbol ?? "token 1"}`} value={`${formatTokenAmount(perPosition1, decimals1, 4)} ${token1.symbol ?? ""}`} />
+                <Stat label={`Most the portfolio may use · ${token0.symbol ?? "token 0"}`} value={`${formatTokenAmount(portfolio0, decimals0, 4)} ${token0.symbol ?? ""}`} />
+                <Stat label={`Most the portfolio may use · ${token1.symbol ?? "token 1"}`} value={`${formatTokenAmount(portfolio1, decimals1, 4)} ${token1.symbol ?? ""}`} />
               </div>
             )}
 
             <div className="my-6 h-px bg-line" />
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-              <Field label="Max weight deviation" hint="How far a plan may move a position from its target share, in basis points. A smaller number keeps the mix closer to the targets.">
-                <TextInput value={form.maxWeightDeviationBps} inputMode="numeric" onChange={set("maxWeightDeviationBps")} />
+              <Field label="How far a plan may change the mix (%)" hint="Example: 5 means a position targeted at 60% may be proposed between 55% and 65%. Raising it allows a bigger reshuffle of the mix. Lowering it keeps plans closer to your shares. 100% is the whole portfolio.">
+                <TextInput value={bpsToPercentString(form.maxWeightDeviationBps)} inputMode="decimal" onChange={(event) => setValue("maxWeightDeviationBps", percentToBps(event.target.value))} />
               </Field>
-              <Field label="Max turnover (bps)" hint="The largest share of the portfolio one plan may reshuffle. 10,000 bps would allow a full reshuffle.">
-                <TextInput value={form.maxTurnoverBps} inputMode="numeric" onChange={set("maxTurnoverBps")} />
+              <Field label="Largest reshuffle in one plan (%)" hint="Example: 50 means one plan may move half of the portfolio. Raising it allows a bigger change. Lowering it rejects large rearrangements. 100% would allow a full reshuffle.">
+                <TextInput value={bpsToPercentString(form.maxTurnoverBps)} inputMode="decimal" onChange={(event) => setValue("maxTurnoverBps", percentToBps(event.target.value))} />
               </Field>
-              <Field label="Max positions" hint={`Set by the form (${form.legs.length}); registry limit ${maxPositions}.`}>
-                <TextInput value={String(form.legs.length)} readOnly />
+              <Field label="Positions in this portfolio" hint={`You add positions by selecting pools. This form has ${form.legs.length}. The contract allows at most ${maxPositions}, and zero is not a valid portfolio.`}>
+                <TextInput value={form.legs.length === 0 ? "None yet" : String(form.legs.length)} readOnly />
               </Field>
             </div>
 
             <div className="my-6 h-px bg-line" />
-            <p className="mb-4 text-[11px] uppercase tracking-widest text-ink-muted">Scoring preferences</p>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <Field label="Target width" hint="The width keepers are scored toward, in ticks. Wider than the penalty threshold scores worse.">
+            <h3 className="mb-5 mt-2 text-lg font-semibold text-ink">Range comparison</h3>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <Field label="Preferred band width" hint="In pool steps. Example: 600. Keepers are compared against this width. A larger number prefers a wider band. It does not reject a proposal by itself.">
                 <TextInput value={form.targetWidthTicks} inputMode="numeric" onChange={set("targetWidthTicks")} />
               </Field>
-              <Field label="Width penalty at" hint="Ranges wider than this many ticks are penalised in the score. It does not by itself reject them.">
+              <Field label="Band width that scores worse" hint="In pool steps. Example: 2,400. A band wider than this scores worse. Raising it is more forgiving. It does not by itself reject the plan.">
                 <TextInput value={form.maxWidthForPenalty} inputMode="numeric" onChange={set("maxWidthForPenalty")} />
               </Field>
-              <Field label="Centre deviation" hint="How far a leg's centre may sit from the reference tick before the plan is invalid.">
+              <Field label="How far a band may sit from the price" hint="In pool steps. Example: 600. A plan whose middle sits further than this is rejected. Raising it allows bands further from the current price.">
                 <TextInput value={form.maxCenterDeviationTicks} inputMode="numeric" onChange={set("maxCenterDeviationTicks")} />
               </Field>
-              <Field label="Cooldown" hint="Seconds after a successful execution before another portfolio round can complete.">
+              <Field label="Wait after a successful plan (seconds)" hint="Example: 300 is five minutes. Raising it means fewer plans. Lowering it lets another plan finish sooner.">
                 <TextInput value={form.cooldownSeconds} inputMode="numeric" onChange={set("cooldownSeconds")} />
               </Field>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
+            <h3 className="mb-5 mt-8 text-lg font-semibold text-ink">How proposals are compared</h3>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
               {(
                 [
                   ["allocationWeight", "Allocation"],
@@ -852,18 +934,18 @@ export default function NewPortfolioPage() {
                   ["budgetWeight", "Budget"],
                 ] as const
               ).map(([key, label]) => (
-                <Field key={key} label={label} hint="ppm">
-                  <TextInput value={form[key]} inputMode="numeric" onChange={set(key)} />
+                <Field key={key} label={`${label} importance (%)`} hint="Share of the comparison. All five must add to 100. None may be above 50.">
+                  <TextInput value={ppmToPercentString(form[key])} inputMode="decimal" onChange={(event) => setValue(key, percentToPpm(event.target.value))} />
                 </Field>
               ))}
             </div>
             <p className={`mt-3 text-[12px] ${scoringOk ? "text-ink-muted" : "text-error"}`}>
-              Weights total {scoringSum.toLocaleString()} / 1,000,000, each at most 500,000.
+              These add up to {ppmWeightsTotalPercent([form.allocationWeight, form.widthWeight, form.centerWeight, form.rewardWeight, form.budgetWeight])}%. They must add up to exactly 100%, and none may be above 50%.
             </p>
           </Card>
 
           <Card className="p-6">
-            <SectionLabel>3 · Mandate timing & keeper reward</SectionLabel>
+            <SectionLabel>Rewards and timing</SectionLabel>
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <Field label="Proposal window (seconds)" hint="How long keepers may submit for a round.">
                 <TextInput value={form.proposalWindowSeconds} inputMode="numeric" onChange={set("proposalWindowSeconds")} />
@@ -897,7 +979,7 @@ export default function NewPortfolioPage() {
           </Card>
 
           <Card className="p-6">
-            <SectionLabel>4 · Custody & emergency exit</SectionLabel>
+            <SectionLabel>Who holds the positions</SectionLabel>
             <dl className="grid grid-cols-1 gap-4 text-[12px] leading-relaxed text-ink-muted sm:grid-cols-2">
               <div>
                 <dt className="font-medium text-ink">Who holds the position</dt>
@@ -932,7 +1014,7 @@ export default function NewPortfolioPage() {
           </Card>
         </div>
 
-        <aside className="flex flex-col gap-6 lg:col-span-5">
+        <aside className="flex flex-col gap-6 lg:sticky lg:top-28 lg:col-span-4 lg:self-start">
           <Panel className="p-6">
             <div className="mb-5 flex items-center justify-between">
               <p className="text-label-caps uppercase text-ink-muted">Preview</p>
@@ -1011,8 +1093,8 @@ export default function NewPortfolioPage() {
                 <li>
                   portfolio cap {formatTokenAmount(portfolio0, decimals0, 2)} / {formatTokenAmount(portfolio1, decimals1, 2)}
                 </li>
-                <li>weight band ±{num(form.maxWeightDeviationBps)} bps per slot</li>
-                <li>max turnover {num(form.maxTurnoverBps)} bps per plan</li>
+                <li>mix may move ±{bpsToPercentString(form.maxWeightDeviationBps)}% per position</li>
+                <li>one plan may reshuffle up to {bpsToPercentString(form.maxTurnoverBps)}%</li>
                 <li>
                   reward cap {form.maxKeeperReward || "0"} {rewardToken.symbol ?? ""}, escrow {form.escrowAmount || "0"}
                 </li>
@@ -1040,44 +1122,11 @@ export default function NewPortfolioPage() {
 
           <Card className="p-6">
             <div className="mb-4 flex items-center justify-between">
-              <p className="text-label-caps uppercase text-ink-muted">Ordered steps</p>
+              <p className="text-base font-semibold text-ink">Review and confirm</p>
               {restored && phase !== "done" && <Badge tone="warning">resume</Badge>}
             </div>
 
-            <ol className="mb-5 space-y-2.5">
-              {steps.map((step, index) => {
-                const status = progress[step.key]?.status ?? "pending";
-                const tone =
-                  status === "done"
-                    ? "text-emerald-700"
-                    : status === "running"
-                      ? "text-ink"
-                      : status === "failed"
-                        ? "text-error"
-                        : status === "skipped"
-                          ? "text-ink-muted/70"
-                          : "text-ink-muted";
-                const marker =
-                  status === "done" ? "✓" : status === "skipped" ? "–" : status === "failed" ? "✕" : String(index + 1);
-                return (
-                  <li key={step.key} className="flex items-start gap-3">
-                    <span className={`mt-0.5 w-4 font-mono text-[11px] ${tone}`}>{marker}</span>
-                    <span className="flex flex-col">
-                      <span className={`text-[13px] font-medium ${tone}`}>
-                        {step.label}
-                        {status === "running" && " · confirming…"}
-                      </span>
-                      <span className="text-[11px] leading-snug text-ink-muted/80">
-                        {status === "skipped" ? "not needed" : step.detail}
-                      </span>
-                      {progress[step.key]?.error && (
-                        <span className="mt-0.5 text-[11px] text-error">{progress[step.key]?.error}</span>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
+            <TransactionSteps steps={steps} progress={progress} />
 
             <div className="flex flex-col gap-3">
               <Button onClick={run} disabled={!canSubmit}>

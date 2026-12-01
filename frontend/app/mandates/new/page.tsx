@@ -6,12 +6,14 @@ import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {encodeAbiParameters, keccak256, parseUnits, type Address, type Hex} from "viem";
 import {useAccount} from "wagmi";
 
+import {GetTestTokens} from "@/components/onboarding/GetTestTokens";
 import {TxStatus} from "@/components/tx/TxStatus";
 import {PageGuide} from "@/components/help/Guide";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
 import {Field, Select, TextInput} from "@/components/ui/Field";
+import {TransactionSteps} from "@/components/ui/TransactionSteps";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {SectionLabel} from "@/components/ui/SectionLabel";
 import {Stat} from "@/components/ui/Stat";
@@ -22,6 +24,7 @@ import {usePools} from "@/hooks/useRebalanceXData";
 import {configured, usePoolSlot0, useTokenBalance, useTokenMeta} from "@/hooks/useVaultData";
 import {vaultAbi} from "@/lib/abis";
 import {publicClient} from "@/lib/client";
+import {MANDATE_SCENARIOS, type MandateScenario} from "@/lib/demoScenarios";
 import {envPool, publicEnv} from "@/lib/env";
 import {explorerTxUrl, formatTokenAmount, shortAddress} from "@/lib/format";
 import {
@@ -31,6 +34,7 @@ import {
   writeMandateDraft,
   type CreateMandateForm,
 } from "@/lib/mandateDraft";
+import {bpsToPercentString, percentToBps, percentToPpm, ppmToPercentString, ppmWeightsTotalPercent} from "@/lib/units";
 import {
   createMandateSteps,
   inspectMandateSteps,
@@ -120,6 +124,7 @@ export default function CreateMandatePage() {
   const [amount0, setAmount0] = useState("10");
   const [amount1, setAmount1] = useState("10");
   const [form, setForm] = useState<CreateMandateForm>(initialMandateForm);
+  const [loadedExample, setLoadedExample] = useState<string | null>(null);
   const [mandateId, setMandateId] = useState<Hex | null>(null);
   const [vault, setVault] = useState<Address | undefined>();
   const [draftReady, setDraftReady] = useState(false);
@@ -134,6 +139,8 @@ export default function CreateMandatePage() {
 
   const set = (key: keyof CreateMandateForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((current) => ({...current, [key]: event.target.value}));
+  const setValue = (key: keyof CreateMandateForm, value: string) =>
+    setForm((current) => ({...current, [key]: value}));
 
   const weightSum = num(form.widthWeight) + num(form.centerWeight) + num(form.rewardWeight);
   const rawAmount0 = useMemo(() => safeAmount(amount0, decimals0), [amount0, decimals0]);
@@ -353,6 +360,17 @@ export default function CreateMandatePage() {
     void rewardBalance.refetch();
   };
 
+  const loadMandate = (scenario: MandateScenario) => {
+    const dirty =
+      amount0 !== "10" || amount1 !== "10" || JSON.stringify(form) !== JSON.stringify(initialMandateForm);
+    if ((dirty || loadedExample) && !window.confirm("Replace the values in this form? Nothing has been sent.")) return;
+    setForm(scenario.form);
+    setAmount0(scenario.amount0);
+    setAmount1(scenario.amount1);
+    setLoadedExample(scenario.title);
+    setError(null);
+  };
+
   const startOver = () => {
     if (!address) return;
     clearMandateDraft(address, publicEnv.chainId);
@@ -367,6 +385,7 @@ export default function CreateMandatePage() {
     setError(null);
     setResult(null);
     setRestored(false);
+    setLoadedExample(null);
     inspected.current = "";
   };
 
@@ -397,10 +416,38 @@ export default function CreateMandatePage() {
         terms={["mandate", "vault", "range", "tick", "drift", "cooldown", "rewardCap", "escrow", "scoring"]}
       />
 
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="flex flex-col gap-6 lg:col-span-7">
+      <GetTestTokens />
+
+      <Card className="p-6">
+        <SectionLabel>Use a filled-in example</SectionLabel>
+        <p className="mb-4 text-sm leading-relaxed text-ink-muted">
+          These four examples are for this single-position form and the pool you select. Loading one fills the
+          boxes. It does not ask your wallet to sign. Review the numbers, then confirm yourself.
+        </p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {MANDATE_SCENARIOS.map((scenario) => (
+            <button
+              key={scenario.id}
+              type="button"
+              className="rounded-2xl border border-line px-4 py-3 text-left"
+              onClick={() => loadMandate(scenario)}
+            >
+              <span className="block text-sm font-semibold text-ink">{scenario.title}</span>
+              <span className="mt-1 block text-[12px] leading-relaxed text-ink-muted">{scenario.summary}</span>
+            </button>
+          ))}
+        </div>
+        {loadedExample && (
+          <p className="mt-3 text-[12px] text-ink">
+            Loaded {loadedExample}. The highlighted values are examples. Change anything you want before you sign.
+          </p>
+        )}
+      </Card>
+
+      <section className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+        <div className="flex flex-col gap-8 lg:col-span-8">
           <Card className="p-6">
-            <SectionLabel>1 · Pool & liquidity</SectionLabel>
+            <SectionLabel>Choose the pool and deposit</SectionLabel>
 
             <Field
               label="Supported Uniswap v4 pool"
@@ -438,13 +485,13 @@ export default function CreateMandatePage() {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <Field
                 label={`Initial ${token0.symbol ?? "token 0"}`}
-                hint={`Wallet balance ${formatTokenAmount(balance0.balance, decimals0, 2)}`}
+                hint={`You deposit this. It moves into a vault your wallet owns. Wallet balance ${formatTokenAmount(balance0.balance, decimals0, 2)} ${token0.symbol ?? ""}${balance0.balance === 0n ? ". Balance is zero — see Get test tokens." : ""}`}
               >
                 <TextInput value={amount0} onChange={(event) => setAmount0(event.target.value)} inputMode="decimal" />
               </Field>
               <Field
                 label={`Initial ${token1.symbol ?? "token 1"}`}
-                hint={`Wallet balance ${formatTokenAmount(balance1.balance, decimals1, 2)}`}
+                hint={`Same vault, second token. Unused tokens stay in the vault. Wallet balance ${formatTokenAmount(balance1.balance, decimals1, 2)} ${token1.symbol ?? ""}${balance1.balance === 0n ? ". Balance is zero — see Get test tokens." : ""}`}
               >
                 <TextInput value={amount1} onChange={(event) => setAmount1(event.target.value)} inputMode="decimal" />
               </Field>
@@ -458,30 +505,33 @@ export default function CreateMandatePage() {
           </Card>
 
           <Card className="p-6">
-            <SectionLabel>2 · Range rules</SectionLabel>
+            <SectionLabel>Set your liquidity range</SectionLabel>
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field label="Target range width" hint="Width in ticks, centred on the live tick. Keepers are scored against this width. A larger target asks for a wider resting range.">
+              <Field label="Target range width" hint="How wide the first price band is, in pool steps. This pool's step size is shown above. Example: 1,200. A larger number spreads the deposit across more prices. A smaller number concentrates it, so keepers must stay closer.">
                 <TextInput value={form.targetWidth} onChange={set("targetWidth")} inputMode="numeric" />
               </Field>
-              <Field label="Minimum range width" hint="A keeper range narrower than this is rejected. Raising it stops very tight ranges.">
+              <Field label="Minimum range width" hint="The narrowest band a keeper may propose, in the same steps. Example: 600. Raising it rejects tight ranges. Lowering it allows them. It must stay at or below the target.">
                 <TextInput value={form.minWidth} onChange={set("minWidth")} inputMode="numeric" />
               </Field>
-              <Field label="Maximum range width" hint="A keeper range wider than this is rejected. Lowering it stops very wide ranges.">
+              <Field label="Maximum range width" hint="The widest band a keeper may propose. Example: 2,400. Raising it gives keepers more room. Lowering it rejects wide ranges. It must stay at or above the target.">
                 <TextInput value={form.maxWidth} onChange={set("maxWidth")} inputMode="numeric" />
               </Field>
-              <Field label="Maximum centre deviation" hint="How far the middle of a proposal may sit from the round's reference tick. A smaller number keeps ranges closer to the current price.">
+            </div>
+            <h3 className="mb-5 mt-8 text-lg font-semibold text-ink">Movement and safety limits</h3>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <Field label="How far the band may sit from the price" hint="Measured in pool steps. Example: 300. Raising it lets a keeper place the band further from the current price. Lowering it rejects those proposals.">
                 <TextInput value={form.maxCenterDeviation} onChange={set("maxCenterDeviation")} inputMode="numeric" />
               </Field>
-              <Field label="Trigger buffer" hint="How close the price must get to either edge before a round may open. A larger buffer opens rounds sooner.">
+              <Field label="How close to the edge before a round can open" hint="In pool steps. Example: 120. A larger number opens a round sooner, while the price is still inside the band. A smaller number waits until the price is nearer the edge.">
                 <TextInput value={form.triggerBufferTicks} onChange={set("triggerBufferTicks")} inputMode="numeric" />
               </Field>
-              <Field label="Maximum tick drift" hint="If the pool moves more than this between the round and execution, the proposal is stale and cannot execute.">
+              <Field label="Maximum price movement before execution" hint="In pool steps. Example: 60, one step on the USDC/WETH pool. If the price moves further after a keeper submits, that proposal cannot be executed and a new one is needed.">
                 <TextInput value={form.maxTickDrift} onChange={set("maxTickDrift")} inputMode="numeric" />
               </Field>
-              <Field label="Slippage protection (bps)" hint="100 bps is 1%. The vault will not accept a migration that returns less than this bound allows.">
-                <TextInput value={form.maxSlippageBps} onChange={set("maxSlippageBps")} inputMode="numeric" />
+              <Field label="Price-move protection (%)" hint="How much value the vault may lose while moving the position. 1% is a tight bound. Raising it lets a move go through in a jumpier market. Lowering it rejects moves that return less. The contract stores this as basis points: 1% is 100.">
+                <TextInput value={bpsToPercentString(form.maxSlippageBps)} onChange={(event) => setValue("maxSlippageBps", percentToBps(event.target.value))} inputMode="decimal" />
               </Field>
-              <Field label="Tick containment" hint="When required, the live pool tick must sit inside the proposed range. Otherwise a range can sit entirely beside the price.">
+              <Field label="Price must sit inside the range" hint="When required, the current price has to be inside the keeper's band or the proposal is rejected. When not required, a band can sit entirely to one side of the price.">
                 <Select value={form.requireTickContainment} onChange={set("requireTickContainment")}>
                   <option value="false">Not required</option>
                   <option value="true">Required</option>
@@ -495,43 +545,42 @@ export default function CreateMandatePage() {
           </Card>
 
           <Card className="p-6">
-            <SectionLabel>3 · Rewards, timing & scoring</SectionLabel>
+            <SectionLabel>Keeper rewards and timing</SectionLabel>
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <Field
                 label="Maximum keeper reward"
-                hint={`${rewardToken.symbol ?? "Reward token"} paid from escrow, not from your position. A higher cap lets keepers ask for more and scores a large request more harshly.`}
+                hint={`${rewardToken.symbol ?? "The reward token"} is the most a keeper can be paid for one successful move. It comes from escrow, not from the position. Raising it lets keepers ask for more. Lowering it caps the payment. Example: 1.`}
               >
                 <TextInput value={form.maxKeeperReward} onChange={set("maxKeeperReward")} inputMode="decimal" />
               </Field>
               <Field
                 label="Reward escrow amount"
-                hint={`Wallet balance ${formatTokenAmount(rewardBalance.balance, rewardDecimals, 2)} ${rewardToken.symbol ?? ""}`}
+                hint={`You deposit this into escrow. A round cannot open unless escrow covers the reward cap. Unused escrow stays there. Wallet ${formatTokenAmount(rewardBalance.balance, rewardDecimals, 2)} ${rewardToken.symbol ?? ""}.`}
               >
                 <TextInput value={form.escrowAmount} onChange={set("escrowAmount")} inputMode="decimal" />
               </Field>
-              <Field label="Cooldown (seconds)" hint="After a successful execution, the next round must wait this long. A longer cooldown means fewer moves.">
+              <Field label="Wait after a successful move (seconds)" hint="Example: 3600 is one hour. Raising it means fewer moves. Lowering it lets another round finish sooner. It does not promise more fees.">
                 <TextInput value={form.cooldownSeconds} onChange={set("cooldownSeconds")} inputMode="numeric" />
               </Field>
-              <Field label="Proposal window (seconds)" hint="How long keepers may submit after a round opens. After it ends, the coordinator can select a winner.">
+              <Field label="Time keepers have to submit (seconds)" hint="Example: 1800 is 30 minutes. After it ends, the coordinator can pick a winner. A longer window collects more proposals. A shorter one closes sooner.">
                 <TextInput value={form.proposalWindowSeconds} onChange={set("proposalWindowSeconds")} inputMode="numeric" />
               </Field>
             </div>
 
-            <div className="my-6 h-px bg-line" />
-            <div className="grid grid-cols-3 gap-4">
-              <Field label="Width weight" hint="Parts per million. A higher weight makes a range far from the target width score worse.">
-                <TextInput value={form.widthWeight} onChange={set("widthWeight")} inputMode="numeric" />
+            <h3 className="mb-5 mt-8 text-lg font-semibold text-ink">How proposals are compared</h3>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+              <Field label="Range-width importance (%)" hint="How much the comparison cares that the band matches your target width. Example: 25. Raising it makes a poor width lose. The three percentages must add to 100. None may be above 80.">
+                <TextInput value={ppmToPercentString(form.widthWeight)} onChange={(event) => setValue("widthWeight", percentToPpm(event.target.value))} inputMode="decimal" />
               </Field>
-              <Field label="Centre weight" hint="Parts per million. A higher weight penalises a centre far from the reference tick.">
-                <TextInput value={form.centerWeight} onChange={set("centerWeight")} inputMode="numeric" />
+              <Field label="Price-centre importance (%)" hint="How much the comparison cares that the band sits near the current price. Example: 25. Raising it punishes a band that sits far away.">
+                <TextInput value={ppmToPercentString(form.centerWeight)} onChange={(event) => setValue("centerWeight", percentToPpm(event.target.value))} inputMode="decimal" />
               </Field>
-              <Field label="Reward weight" hint="Parts per million. A higher weight prefers the keeper who asks for less. The three weights must sum to 1,000,000.">
-                <TextInput value={form.rewardWeight} onChange={set("rewardWeight")} inputMode="numeric" />
+              <Field label="Cheaper-keeper importance (%)" hint="How much the comparison prefers a keeper who asks for a smaller reward. Example: 50. Raising it makes an expensive proposal lose to a suitable cheaper one.">
+                <TextInput value={ppmToPercentString(form.rewardWeight)} onChange={(event) => setValue("rewardWeight", percentToPpm(event.target.value))} inputMode="decimal" />
               </Field>
             </div>
             <p className={`mt-3 text-[12px] ${weightsOk ? "text-ink-muted" : "text-error"}`}>
-              Weights total {weightSum.toLocaleString()} / 1,000,000 — each weight must be ≤ 800,000 and the
-              three must sum to exactly 1,000,000.
+              These add up to {ppmWeightsTotalPercent([form.widthWeight, form.centerWeight, form.rewardWeight])}%. They must add up to exactly 100%, and none may be above 80%.
             </p>
             {!escrowCoversCap && rewardCapRaw > 0n && (
               <p className="mt-2 text-[12px] text-error">
@@ -542,7 +591,7 @@ export default function CreateMandatePage() {
           </Card>
         </div>
 
-        <aside className="flex flex-col gap-6 lg:col-span-5">
+        <aside className="flex flex-col gap-6 lg:sticky lg:top-28 lg:col-span-4 lg:self-start">
           <Panel className="p-6">
             <div className="mb-5 flex items-center justify-between">
               <p className="text-label-caps uppercase text-ink-muted">Preview</p>
@@ -596,44 +645,11 @@ export default function CreateMandatePage() {
 
           <Card className="p-6">
             <div className="mb-4 flex items-center justify-between">
-              <p className="text-label-caps uppercase text-ink-muted">Ordered steps</p>
+              <p className="text-base font-semibold text-ink">Review and confirm</p>
               {restored && phase !== "done" && <Badge tone="warning">resume</Badge>}
             </div>
 
-            <ol className="mb-5 space-y-2.5">
-              {steps.map((step, index) => {
-                const status = progress[step.key]?.status ?? "pending";
-                const tone =
-                  status === "done"
-                    ? "text-emerald-700"
-                    : status === "running"
-                      ? "text-ink"
-                      : status === "failed"
-                        ? "text-error"
-                        : status === "skipped"
-                          ? "text-ink-muted/70"
-                          : "text-ink-muted";
-                const marker =
-                  status === "done" ? "✓" : status === "skipped" ? "–" : status === "failed" ? "✕" : String(index + 1);
-                return (
-                  <li key={step.key} className="flex items-start gap-3">
-                    <span className={`mt-0.5 w-4 font-mono text-[11px] ${tone}`}>{marker}</span>
-                    <span className="flex flex-col">
-                      <span className={`text-[13px] font-medium ${tone}`}>
-                        {step.label}
-                        {status === "running" && " · confirming…"}
-                      </span>
-                      <span className="text-[11px] leading-snug text-ink-muted/80">
-                        {status === "skipped" ? "not needed" : step.detail}
-                      </span>
-                      {progress[step.key]?.error && (
-                        <span className="mt-0.5 text-[11px] text-error">{progress[step.key]?.error}</span>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
+            <TransactionSteps steps={steps} progress={progress} />
 
             <div className="flex flex-col gap-3">
               <Button onClick={run} disabled={!canSubmit}>

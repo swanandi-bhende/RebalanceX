@@ -34,8 +34,8 @@ export function SiteNav() {
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`text-sm font-medium tracking-tight transition-colors ${
-                    active ? "text-ink" : "text-ink-muted hover:text-ink"
+                  className={`border-b-2 pb-1 text-[15px] font-medium tracking-tight transition-colors ${
+                    active ? "border-ink text-ink" : "border-transparent text-ink-muted hover:text-ink"
                   }`}
                 >
                   {link.label}
@@ -46,7 +46,7 @@ export function SiteNav() {
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden items-center gap-2 rounded-full border border-line bg-surface-container-low px-3 py-2 text-[11px] font-medium text-ink-muted lg:flex">
+          <span className="hidden items-center gap-2 rounded-full border border-line bg-surface-container-low px-3 py-2 text-sm font-medium text-ink-muted lg:flex">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             {publicEnv.chainName} · {publicEnv.chainId}
           </span>

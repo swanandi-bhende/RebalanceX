@@ -85,7 +85,7 @@ export const GLOSSARY = {
   },
   weight: {
     label: "Allocation weight",
-    body: "Each portfolio position's target share, in basis points that sum to 10,000. This is a share of the portfolio, not a dollar value.",
+    body: "Each portfolio position's target share of the mix. The shares add up to 100%. This is not a dollar value.",
   },
   budget: {
     label: "Risk budget",

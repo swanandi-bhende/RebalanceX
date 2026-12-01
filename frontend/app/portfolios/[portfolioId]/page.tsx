@@ -28,6 +28,7 @@ import {canEmergencyExit} from "@/lib/portfolioExit";
 import {publicClient} from "@/lib/client";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {countdown, explorerTxUrl, formatTokenAmount, shortAddress, weightToPct} from "@/lib/format";
+import {bpsToPercentString, percentToBps, percentToPpm, ppmToPercentString} from "@/lib/units";
 import {
   portfolioEscrowAbi,
   portfolioMandateAbi,
@@ -1047,23 +1048,22 @@ export default function PortfolioDashboardPage() {
             <div className="my-6 h-px bg-line" />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {weightsInput.map((weight, index) => (
-                <Field key={index} label={`Slot ${index} target (bps)`} hint={`${weightToPct(num(weight))} of the portfolio`}>
+                <Field key={index} label={`Position ${index + 1} share (%)`} hint={`${weightToPct(num(weight))} of the portfolio. All shares must add to 100.`}>
                   <TextInput
-                    value={weight}
-                    inputMode="numeric"
+                    value={bpsToPercentString(weight)}
+                    inputMode="decimal"
                     onChange={(event) =>
-                      setWeightsInput((current) => current.map((entry, position) => (position === index ? event.target.value : entry)))
+                      setWeightsInput((current) => current.map((entry, position) => (position === index ? percentToBps(event.target.value) : entry)))
                     }
                   />
                 </Field>
               ))}
-              <Field label="Weight band (bps)" hint="Enforced per slot by the mandate.">
-                <TextInput value={deviationInput} inputMode="numeric" onChange={(event) => setDeviationInput(event.target.value)} />
+              <Field label="How far a plan may change one share (%)" hint="Example: 5 lets a 60% position be proposed between 55% and 65%.">
+                <TextInput value={bpsToPercentString(deviationInput)} inputMode="decimal" onChange={(event) => setDeviationInput(percentToBps(event.target.value))} />
               </Field>
             </div>
             <p className="mt-3 text-[11px] text-ink-muted">
-              Targets total {weightsInput.reduce((sum, weight) => sum + num(weight), 0).toLocaleString()} bps; they must
-              sum to exactly 10,000. Saving a target vector replaces the previous one and bumps the vault version.
+              Shares total {weightsInput.reduce((sum, weight) => sum + num(weight), 0) / 100}%. They must add to exactly 100%. Saving replaces the previous shares.
             </p>
             <Button className="mt-4" size="sm" onClick={saveAllocation} disabled={!canManage || busyNow || positions.length === 0}>
               Save allocation targets
@@ -1364,7 +1364,7 @@ export default function PortfolioDashboardPage() {
               <>
                 <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
                   <Stat label="Allowed slots" value={chainMandate.maxActivePositions} />
-                  <Stat label="Weight deviation" value={`±${chainMandate.maxWeightDeviationBps} bps`} />
+                  <Stat label="Mix change allowed" value={`±${Number(chainMandate.maxWeightDeviationBps) / 100}%`} />
                   <Stat label="Proposal window" value={`${chainMandate.proposalWindowSeconds}s`} />
                   <Stat label="Execution window" value={`${chainMandate.executionWindowSeconds}s`} />
                   <Stat label="Cooldown" value={`${chainMandate.cooldownSeconds}s`} />
@@ -1373,32 +1373,32 @@ export default function PortfolioDashboardPage() {
                   <Stat label="Portfolio cap" value={`${formatTokenAmount(chainMandate.maxPortfolioAmount0, decimals0, 2)} / ${formatTokenAmount(chainMandate.maxPortfolioAmount1, decimals1, 2)}`} />
                 </div>
                 <p className="mt-3 text-[11px] text-ink-muted">
-                  Scoring weights: allocation {chainMandate.scoring.allocationWeight}, width {chainMandate.scoring.widthWeight},
-                  centre {chainMandate.scoring.centerWeight}, reward {chainMandate.scoring.rewardWeight}, budget{" "}
-                  {chainMandate.scoring.budgetWeight} (ppm). Permitted pools:{" "}
+                  Comparison shares: mix {Number(chainMandate.scoring.allocationWeight) / 10000}%, width {Number(chainMandate.scoring.widthWeight) / 10000}%,
+                  centre {Number(chainMandate.scoring.centerWeight) / 10000}%, reward {Number(chainMandate.scoring.rewardWeight) / 10000}%, budget{" "}
+                  {Number(chainMandate.scoring.budgetWeight) / 10000}%. They add to 100%. Pools:{" "}
                   {chainMandate.poolLimits.map((limit) => shortAddress(limit.poolId, 3)).join(", ") || "—"}.
                 </p>
 
                 <details className="mt-5 rounded-xl border border-line bg-panel/50 p-4">
                   <summary className="cursor-pointer text-[12px] font-medium text-ink">Edit mandate</summary>
                   <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                    <Field label="Per-position cap · 0"><TextInput value={mandateForm.cap0} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, cap0: event.target.value}))} /></Field>
-                    <Field label="Per-position cap · 1"><TextInput value={mandateForm.cap1} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, cap1: event.target.value}))} /></Field>
-                    <Field label="Portfolio cap · 0"><TextInput value={mandateForm.portfolio0} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, portfolio0: event.target.value}))} /></Field>
-                    <Field label="Portfolio cap · 1"><TextInput value={mandateForm.portfolio1} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, portfolio1: event.target.value}))} /></Field>
-                    <Field label="Weight deviation (bps)"><TextInput value={mandateForm.deviation} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, deviation: event.target.value}))} /></Field>
+                    <Field label={`Most one position may use · ${token0.symbol ?? "token 0"}`} hint="Token units. Must be greater than zero and no higher than the portfolio limit."><TextInput value={mandateForm.cap0} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, cap0: event.target.value}))} /></Field>
+                    <Field label={`Most one position may use · ${token1.symbol ?? "token 1"}`} hint="Raising it lets one position hold more of this token. Lowering it rejects larger positions."><TextInput value={mandateForm.cap1} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, cap1: event.target.value}))} /></Field>
+                    <Field label={`Most the portfolio may use · ${token0.symbol ?? "token 0"}`}><TextInput value={mandateForm.portfolio0} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, portfolio0: event.target.value}))} /></Field>
+                    <Field label={`Most the portfolio may use · ${token1.symbol ?? "token 1"}`}><TextInput value={mandateForm.portfolio1} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, portfolio1: event.target.value}))} /></Field>
+                    <Field label="How far a plan may change the mix (%)" hint="5 means five percentage points. The saved value is still checked as a share of 100."><TextInput value={bpsToPercentString(mandateForm.deviation)} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, deviation: percentToBps(event.target.value)}))} /></Field>
                     <Field label="Proposal window (s)"><TextInput value={mandateForm.proposal} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, proposal: event.target.value}))} /></Field>
                     <Field label="Execution window (s)"><TextInput value={mandateForm.execution} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, execution: event.target.value}))} /></Field>
                     <Field label="Cooldown (s)"><TextInput value={mandateForm.cooldown} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, cooldown: event.target.value}))} /></Field>
                     <Field label="Max keeper reward"><TextInput value={mandateForm.reward} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, reward: event.target.value}))} /></Field>
-                    <Field label="Target width (ticks)"><TextInput value={mandateForm.targetWidth} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, targetWidth: event.target.value}))} /></Field>
-                    <Field label="Width penalty at (ticks)"><TextInput value={mandateForm.maxWidth} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, maxWidth: event.target.value}))} /></Field>
-                    <Field label="Centre deviation (ticks)"><TextInput value={mandateForm.centerDeviation} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, centerDeviation: event.target.value}))} /></Field>
-                    <Field label="Allocation weight (ppm)"><TextInput value={mandateForm.allocationWeight} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, allocationWeight: event.target.value}))} /></Field>
-                    <Field label="Width weight (ppm)"><TextInput value={mandateForm.widthWeight} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, widthWeight: event.target.value}))} /></Field>
-                    <Field label="Centre weight (ppm)"><TextInput value={mandateForm.centerWeight} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, centerWeight: event.target.value}))} /></Field>
-                    <Field label="Reward weight (ppm)"><TextInput value={mandateForm.rewardWeight} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, rewardWeight: event.target.value}))} /></Field>
-                    <Field label="Budget weight (ppm)"><TextInput value={mandateForm.budgetWeight} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, budgetWeight: event.target.value}))} /></Field>
+                    <Field label="Preferred band width (pool steps)" hint="Keepers are compared against this width. Example: 600."><TextInput value={mandateForm.targetWidth} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, targetWidth: event.target.value}))} /></Field>
+                    <Field label="Band width that scores worse" hint="Wider than this scores worse. It does not by itself reject the plan."><TextInput value={mandateForm.maxWidth} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, maxWidth: event.target.value}))} /></Field>
+                    <Field label="How far a band may sit from the price" hint="In pool steps. A plan further than this is rejected."><TextInput value={mandateForm.centerDeviation} inputMode="numeric" onChange={(event) => setMandateForm((c) => ({...c, centerDeviation: event.target.value}))} /></Field>
+                    <Field label="Mix importance (%)" hint="All five must add to 100. None may be above 50."><TextInput value={ppmToPercentString(mandateForm.allocationWeight)} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, allocationWeight: percentToPpm(event.target.value)}))} /></Field>
+                    <Field label="Width importance (%)"><TextInput value={ppmToPercentString(mandateForm.widthWeight)} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, widthWeight: percentToPpm(event.target.value)}))} /></Field>
+                    <Field label="Centre importance (%)"><TextInput value={ppmToPercentString(mandateForm.centerWeight)} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, centerWeight: percentToPpm(event.target.value)}))} /></Field>
+                    <Field label="Cheaper-keeper importance (%)"><TextInput value={ppmToPercentString(mandateForm.rewardWeight)} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, rewardWeight: percentToPpm(event.target.value)}))} /></Field>
+                    <Field label="Budget importance (%)"><TextInput value={ppmToPercentString(mandateForm.budgetWeight)} inputMode="decimal" onChange={(event) => setMandateForm((c) => ({...c, budgetWeight: percentToPpm(event.target.value)}))} /></Field>
                   </div>
                   <p className="mt-3 text-[11px] text-ink-muted">
                     Caps, windows, cooldown and scoring are rewritten together. Targets and the permitted-pool caps are

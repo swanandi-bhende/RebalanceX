@@ -9,6 +9,7 @@ import {StatusBadge} from "@/components/ui/Badge";
 import {ButtonLink} from "@/components/ui/Button";
 import {Card} from "@/components/ui/Card";
 import {PageGuide} from "@/components/help/Guide";
+import {GetTestTokens} from "@/components/onboarding/GetTestTokens";
 import {EmptyState} from "@/components/ui/EmptyState";
 import {PageHeader} from "@/components/ui/PageHeader";
 import {SectionLabel} from "@/components/ui/SectionLabel";
@@ -93,6 +94,8 @@ export default function DashboardPage() {
         ]}
         terms={["lp", "vault", "mandate", "nft", "keeper", "escrow"]}
       />
+
+      <GetTestTokens />
 
       {!mounted ? (
         <div className="h-40 animate-pulse rounded-2xl border border-line bg-panel/60" aria-hidden />

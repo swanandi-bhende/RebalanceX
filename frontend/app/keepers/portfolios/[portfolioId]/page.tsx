@@ -25,6 +25,7 @@ import {configured, useTokenMeta} from "@/hooks/useVaultData";
 import {api} from "@/lib/api";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
+import {bpsToPercentString, percentToBps} from "@/lib/units";
 import {keeperRegistryAbi} from "@/lib/abis";
 import {
   portfolioCoordinatorAbi,
@@ -445,7 +446,7 @@ export default function KeeperPortfolioRoundPage() {
         };
       });
       const weightSum = planLegs.reduce((sum, leg) => sum + leg.targetWeightBps, 0);
-      if (weightSum !== 10_000) throw new Error(`Plan weights sum to ${weightSum} bps; they must be exactly 10,000.`);
+      if (weightSum !== 10_000) throw new Error(`Plan shares add up to ${weightSum / 100}%. They must add up to exactly 100%.`);
       const issues = planLegs.flatMap((leg, slot) =>
         planLegIssues({
           draft: {
@@ -679,14 +680,14 @@ export default function KeeperPortfolioRoundPage() {
                     <div key={position.positionId} className="rounded-xl border border-line p-4">
                       <p className="text-[11px] font-semibold">Slot {slot}</p>
                       <div className="mt-2 grid grid-cols-2 gap-2">
-                        <Field label="Tick lower">
+                        <Field label="Lower price step" hint="The bottom of this position's price band, in the pool's steps.">
                           <TextInput value={draft.lower} inputMode="numeric" onChange={(event) => setLegs((current) => ({...current, [slot]: {...draft, lower: event.target.value}}))} />
                         </Field>
-                        <Field label="Tick upper">
+                        <Field label="Upper price step" hint="The top of the band. It must be above the lower step and land on the pool's step size.">
                           <TextInput value={draft.upper} inputMode="numeric" onChange={(event) => setLegs((current) => ({...current, [slot]: {...draft, upper: event.target.value}}))} />
                         </Field>
-                        <Field label="Weight bps">
-                          <TextInput value={draft.weight} inputMode="numeric" onChange={(event) => setLegs((current) => ({...current, [slot]: {...draft, weight: event.target.value}}))} />
+                        <Field label="Share of the portfolio (%)" hint="All positions must add to 100.">
+                          <TextInput value={bpsToPercentString(draft.weight)} inputMode="decimal" onChange={(event) => setLegs((current) => ({...current, [slot]: {...draft, weight: percentToBps(event.target.value)}}))} />
                         </Field>
                         <Field label="Liquidity">
                           <TextInput value={draft.liquidity} inputMode="numeric" onChange={(event) => setLegs((current) => ({...current, [slot]: {...draft, liquidity: event.target.value}}))} />
@@ -714,7 +715,7 @@ export default function KeeperPortfolioRoundPage() {
               </div>
               <p className="mt-2 text-[10px] leading-snug text-ink-muted">
                 The plan is hashed through the mandate registry and validated before the wallet opens, so a rejected plan
-                costs no gas. Weights must sum to exactly 10,000 bps and every slot must be included.
+                costs no gas. Shares must add to exactly 100% and every position must be included.
               </p>
             </>
           )}

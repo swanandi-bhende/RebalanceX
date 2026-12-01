@@ -175,7 +175,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "portfolio",
       label: "Create portfolio",
-      detail: "The factory deploys the custody vault, registers it, and records your mandate id.",
+      detail: "Creates one vault that your wallet owns. Every position in this portfolio will live there.",
       complete: async (deps) => (await resolvePortfolio(deps)) !== null,
       run: async (deps) => {
         await deps.write({
@@ -192,7 +192,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "mandate",
       label: "Create mandate",
-      detail: "Stores the position count, weight targets, caps, windows and scoring weights.",
+      detail: "Saves how many positions you chose, the mix, the token limits, and how proposals are compared.",
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);
         if (!resolved) return false;
@@ -220,7 +220,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "coordinator",
       label: "Set coordinator",
-      detail: "Names the only contract that may open rounds and execute accepted plans. Write-once.",
+      detail: "Names the coordinator as the only contract that may run an accepted plan. This can be set once.",
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);
         if (!resolved) return false;
@@ -247,7 +247,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "budget",
       label: "Set risk budget",
-      detail: "Per-position and portfolio token caps, turnover and weight-deviation limits.",
+      detail: "Records the largest amount each position and the whole portfolio may use, and how much one plan may reshuffle.",
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);
         if (!resolved) return false;
@@ -288,7 +288,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     ...[0, 1].map((index): PortfolioFlowStep => ({
       key: `approve${index}`,
       label: `Approve ${index === 0 ? "token 0" : "token 1"}`,
-      detail: "Lets the vault pull exactly this deposit; the allowance is scoped to the vault.",
+      detail: "Asks your wallet for permission to pull this token into the vault. The tokens do not move yet.",
       enabled: (deps) => Boolean(deps.config.deposits[index] && deps.config.deposits[index]!.amount > 0n),
       complete: async (deps) => {
         const deposit = deps.config.deposits[index];
@@ -311,7 +311,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "deposit",
       label: "Deposit tokens",
-      detail: "Moves both currencies into vault custody. Only the vault can spend them, and only into v4.",
+      detail: "This confirmed transaction is when both tokens move into the vault. Wait for the receipt before treating it as done.",
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);
         if (!resolved) return false;
@@ -343,7 +343,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "positions",
       label: "Add positions",
-      detail: "One `modifyLiquidities` batch mints every position and the vault keeps each NFT.",
+      detail: "Creates every position in one transaction. If any part fails, the whole batch is undone and no position is left half-created.",
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);
         if (!resolved) return false;
@@ -376,7 +376,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "allocation",
       label: "Set allocation targets",
-      detail: "The per-slot weights the mandate and coordinator measure compliance against.",
+      detail: "Saves the share of the mix each position should hold. A later plan is checked against these shares.",
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);
         if (!resolved) return false;
@@ -407,7 +407,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "escrowApprove",
       label: "Approve reward token",
-      detail: "Lets the V2 escrow pull the keeper reward budget.",
+      detail: "Permission for the portfolio escrow to pull the reward budget from your wallet.",
       enabled: (deps) =>
         Boolean(deps.config.addresses.escrow && deps.config.addresses.rewardToken && deps.config.escrowAmount > 0n),
       complete: async (deps) => {
@@ -432,7 +432,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
     {
       key: "escrow",
       label: "Fund reward escrow",
-      detail: "A round can only open while the escrow covers the mandate's maximum keeper reward.",
+      detail: "Moves the reward budget into escrow. A round cannot open until this covers the maximum keeper payment.",
       enabled: (deps) => Boolean(deps.config.addresses.escrow && deps.config.escrowAmount > 0n),
       complete: async (deps) => {
         const resolved = await resolvePortfolio(deps);

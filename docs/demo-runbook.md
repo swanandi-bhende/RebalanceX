@@ -1,188 +1,217 @@
-# Try RebalanceX
+# RebalanceX judge handbook
 
-This is the walkthrough for a first visit. It does not include terminal setup. If you are running
-the app yourself, the local address is **http://localhost:3000**. There is no public deployment yet.
-Operators use `docs/developer-operations.md`.
+Base Sepolia only. Chain id 84532. Open the app at `http://localhost:3000` after `npm run web`.
 
-The demo is on **Base Sepolia** (chain id 84532). You need a browser wallet, Base Sepolia ETH for
-gas, and the tokens named below. RebalanceX does not promise fees, profit, or that a rebalance will
-succeed.
+Test tokens have no monetary value. Nothing here is a promise of fees, a profit, or an audit. A keeper is not guaranteed to submit. The automated keepers on this machine watch only; they do not send transactions unless an operator turns that on separately.
 
-## A. Start here
+Token steps: [getting-test-tokens.md](getting-test-tokens.md).
 
-Concentrated liquidity earns trading fees only while the pool price sits inside a price range.
-Someone has to move that range when the price leaves it.
+## Part 1 — Getting ready
 
-RebalanceX lets a liquidity provider (LP) write the rules, then lets independent keepers compete to
-move the range inside those rules.
+RebalanceX lets a liquidity provider write rules, then lets keepers compete to move a Uniswap v4 position inside those rules.
 
-- **You, as an LP,** own a vault. The vault holds the Uniswap v4 position. You deposit the tokens and you can pause or exit.
-- **A keeper** is a different wallet. It stakes, proposes a new range, and may execute if it wins. It never holds your position.
-- **A mandate** is the rulebook: how wide a range may be, how far it may sit from the price, how much drift is allowed, how much a keeper may be paid, and how long to wait between moves.
-- **A coordinator** scores proposals. Lower score wins. Ties break on a smaller reward, then an earlier submission, then the keeper address.
-- **A hook** allows the liquidity change only for that vault's open execution.
+- An **LP** deposits tokens and writes the rules.
+- A **keeper** proposes a new range. The keeper does not hold the LP's tokens.
+- A **mandate** is the saved rule set.
+- A **vault** is the contract the LP owns. It holds the tokens and the position receipt.
+- A **portfolio** is one vault with up to four positions in the same token pair.
 
-A **portfolio** is the same idea for up to four positions that share one token pair. One plan updates all of them in one transaction. If any part fails, nothing is paid and no position changes.
+Use Base Sepolia. V1 uses official test USDC and WETH. V2 uses project demo tokens RXUSD and RXETH.
 
-On this demo:
+Connect a wallet from the button in the header. The header shows a short form of the connected address. If the network banner appears, switch to Base Sepolia before signing.
 
-- V1, a single position, uses the registered **USDC / WETH** pool. Those are Base Sepolia test tokens, not mainnet assets.
-- V2, a portfolio, uses **RXUSD** and **RXETH**. Those names are test tokens. They are not USDC or WETH.
-- Earlier demo portfolios are **Closed**. Do not try to run a new competition on them. Create a new mandate or portfolio.
+## Part 2 — Getting tokens
 
-RXUSD and RXETH can be minted by the wallet that needs them: call `mint` on the token, to your own address, with 18 decimals. USDC has to come from a Base Sepolia faucet you already trust. WETH can be wrapped by depositing Base Sepolia ETH into the WETH contract. This guide does not add a faucet link.
+Follow [getting-test-tokens.md](getting-test-tokens.md).
 
-## B. First-time setup
+Minimum suggested balance to try every scenario once from one wallet:
 
-1. Open the homepage.
-2. Read **How it works**. The navigation is LP dashboard, New portfolio, Create mandate, Keepers, and History.
-3. Click **Connect wallet** and approve the connection in the extension.
-4. If a banner says the network is wrong, click **Switch network** and confirm Base Sepolia.
-5. The wallet button shows the connected address. The banner disappears only when the chain id is 84532.
-6. If the wallet drops, connect again. Drafts on the create pages are stored for that account and chain.
-7. Creating a vault, approving a token, depositing, staking, proposing, finalizing, executing, pausing, and exiting each ask the wallet to confirm. Wait for the receipt. A pending transaction is not finished. A revert is not a success.
+| Asset | Why | Suggested |
+| --- | --- | --- |
+| Base Sepolia ETH | gas | 0.02 or more |
+| USDC | V1 deposits and escrow | 120 |
+| WETH | V1 deposits | 0.05 |
+| RXUSD | V2 deposits, escrow, and 0.01 keeper stake | 80 |
+| RXETH | V2 deposits | 40 |
 
-Use one browser profile for the LP and another for the keeper.
+The same amounts work for an LP wallet and a keeper wallet. A keeper who only registers does not need the full deposit, but having it means that wallet can also try the LP steps.
 
-## C. LP walkthrough — one position
+## Part 3 — Five scenarios
 
-Go to **LP dashboard** (`/dashboard`).
+Load an example from the form when you can. Loading fills the boxes and does not sign. If the form already has numbers, the page asks before replacing them.
 
-What you see depends on the connected wallet:
+The pool symbols follow the pool you select. On the mandate page that is USDC and WETH. On the portfolio page that is RXUSD and RXETH.
 
-- Not connected: the page tells you to connect. It does not invent a position.
-- Connected, no vault: you have not created a mandate with this wallet. The next action is **Create your first mandate**.
-- Connected, with vaults: each card is a vault you own. Open one to see the range, the mandate, and the owner actions.
+### Scenario 1 — Balanced first position
 
-A vault is the contract that holds the position NFT. A mandate is the rulebook attached to it.
+Purpose: one position, moderate rules.
 
-### Create the mandate
+Role: LP wallet. Page: **Create mandate**.
 
-Go to **Create mandate** (`/mandates/new`). The badge should say Base Sepolia.
+| Field | Value |
+| --- | --- |
+| Pool | USDC/WETH, 0.30% fee, step size 60 |
+| Initial USDC | 25 |
+| Initial WETH | 0.01 |
+| Target width | 1200 |
+| Minimum width | 600 |
+| Maximum width | 2400 |
+| How far the band may sit from the price | 300 |
+| How close to the edge before a round can open | 120 |
+| Maximum price movement before execution | 60 |
+| Price-move protection | 1% |
+| Price must sit inside the range | Not required |
+| Maximum keeper reward | 1 USDC |
+| Escrow | 5 USDC |
+| Wait after a move | 3600 seconds |
+| Time keepers have to submit | 1800 seconds |
+| Range-width importance | 25% |
+| Price-centre importance | 25% |
+| Cheaper-keeper importance | 50% |
 
-1. **Pool.** Choose the supported USDC/WETH pool. The form shows the token symbols it read from the chain. If it shows RXUSD, stop: that pair belongs on New portfolio.
-2. **Deposit amounts.** Enter a small amount of each token you actually hold. Both move into the vault.
-3. **Range rules.** Target width is what keepers are scored toward. Minimum and maximum reject ranges outside that band. Centre deviation limits how far the middle of a range may sit from the round's reference price. Trigger buffer is how close the price must get to an edge before a round can open. Drift is how far the price may move before a proposal becomes too old to execute. Slippage is the protection on the token amounts, in basis points (100 = 1%). Tick containment, when required, means the live price must sit inside every proposal.
-4. **Reward and timing.** The maximum keeper reward is paid from escrow, not from your position. Escrow must cover that cap before a round can open. Cooldown is the wait after a successful move. The proposal window is how long keepers may submit.
-5. **Scoring weights.** Width, centre, and reward weights are parts per million and must sum to exactly 1,000,000. Each must be at most 800,000. A higher weight makes that part of the score matter more. Lower score wins.
+Before signing: the three percentages add to 100, and escrow is at least the reward cap.
 
-The preview shows the initial range. If it says the widths are inconsistent, fix min, target, and max before you sign.
+Wallet: several confirmations. An approval is permission. Tokens move on the deposit and escrow steps. Wait until each step shows a tick, which means the receipt succeeded.
 
-Then confirm the page's transactions in order: create the vault, approve the tokens, deposit and mint the position, approve and fund escrow. After the last receipt, return to the dashboard. The new vault should be listed. Open it.
+After that, open the LP dashboard. You should see a vault you own. No keeper has acted yet.
 
-What the contracts enforce: the pool must be registered, ticks must match the pool spacing, the mandate bounds apply to every later proposal, and only you can pause, resume, or exit.
+Blocked if the wallet has no USDC, no WETH, or no ETH for gas.
 
-What can go wrong: no USDC or WETH, a range not aligned to spacing 60, the wrong network, or a rejected approval. Read the wallet error, fix that step, and do not repeat a step that already has a receipt.
+### Scenario 2 — Tighter limits
 
-### After it exists
+Purpose: show a mandate that rejects more proposals.
 
-On the vault page you can see the current range and the mandate. **Pause** stops new keeper work. **Resume** allows it again. **Exit** closes the position and is owner-only. Keepers cannot withdraw your tokens.
+Role: LP. Page: **Create mandate**. Load example 2.
 
-A round appears only when the trigger is met. You do not have to push the market price just to see a button. History fills in after the indexer has seen the events.
+| Field | Value |
+| --- | --- |
+| Initial USDC | 10 |
+| Initial WETH | 0.005 |
+| Target / minimum / maximum width | 600 / 240 / 900 |
+| How far the band may sit from the price | 120 |
+| Edge buffer | 60 |
+| Maximum price movement before execution | 30 |
+| Price-move protection | 0.5% |
+| Price inside the range | Required |
+| Maximum keeper reward | 0.5 USDC |
+| Escrow | 2 USDC |
+| Wait | 7200 seconds |
+| Submission time | 900 seconds |
+| Width / centre / cheaper-keeper | 40% / 40% / 20% |
 
-## D. Portfolio walkthrough
+The LP is saying: stay close to the current price, and do not accept a band that misses the price. If the price moves more than 30 steps before execution, that proposal cannot be used. The dashboard shows the tighter numbers on the mandate. A later keeper proposal outside them is rejected even if the transaction confirms.
 
-Go to **New portfolio** (`/portfolios/new`).
+### Scenario 3 — Wider band, less often
 
-A portfolio is one vault with up to **four** positions. Every position must use **RXUSD and RXETH**. You may pick the 0.05% pool and the 0.30% pool. You may not mix in another token pair. There is no swap between pairs and no dollar valuation.
+Purpose: more room, and a full day between successful moves.
 
-1. Select at least two supported pools.
-2. For each, set a tick width that matches that pool's spacing (multiples of 10, or of 60).
-3. Set allocation weights in basis points. They are shares of this portfolio and must sum to 10,000.
-4. Set per-position, per-pool, and portfolio caps in token units. A plan that needs more than the cap is rejected.
-5. Set scoring, cooldown, and the proposal and execution windows. The execution window must be at least as long as the proposal window.
-6. Confirm creation, token approvals, deposits, and escrow funding. Escrow is RXUSD. It is not reused from a closed portfolio.
+Role: LP. Page: **Create mandate**. Load example 3.
 
-Open `/portfolios/[id]` from the result. You should see Active, one NFT per position, and an escrow balance.
+| Field | Value |
+| --- | --- |
+| Initial USDC | 50 |
+| Initial WETH | 0.02 |
+| Target / minimum / maximum width | 3600 / 1800 / 7200 |
+| How far the band may sit from the price | 1200 |
+| Edge buffer | 600 |
+| Maximum price movement before execution | 300 |
+| Price-move protection | 2% |
+| Price inside the range | Not required |
+| Maximum keeper reward | 2 USDC |
+| Escrow | 10 USDC |
+| Wait | 86400 seconds (one day) |
+| Submission time | 3600 seconds |
+| Width / centre / cheaper-keeper | 20% / 20% / 60% |
 
-While you are the owner you can edit settings only when no round is locking them, pause, resume, and **exit even if a round is open**. Exit does not pay a keeper. After the portfolio is closed, withdraw as the owner. Another wallet should not see those buttons, and a direct call from that wallet reverts.
+A wider band gives keepers more choices. A longer wait means another successful move cannot finish until the day has passed. Neither setting promises higher fees.
 
-A keeper submits one plan that names every position. The coordinator scores it. The selected keeper executes one batch. If any leg fails, the whole transaction reverts: positions stay as they were, and the keeper is not paid.
+### Scenario 4 — How proposals are compared
 
-## E. Keeper walkthrough
+Purpose: the LP chooses what matters. This example puts 80% of the comparison on a cheaper keeper.
 
-Switch to the keeper browser profile. Do not stay on the LP account.
+Role: LP first, then a different keeper wallet. Page: **Create mandate**, then the keeper proposal page for that vault.
 
-### Single position
+| Field | Value |
+| --- | --- |
+| Initial USDC | 20 |
+| Initial WETH | 0.01 |
+| Target / minimum / maximum width | 1200 / 600 / 2400 |
+| How far the band may sit from the price | 480 |
+| Edge buffer | 180 |
+| Maximum price movement before execution | 120 |
+| Price-move protection | 1% |
+| Price inside the range | Not required |
+| Maximum keeper reward | 3 USDC |
+| Escrow | 12 USDC |
+| Wait | 1800 seconds |
+| Submission time | 1200 seconds |
+| Width / centre / cheaper-keeper | 10% / 10% / 80% |
 
-Go to **Keepers** (`/keepers`).
+A suitable band that asks for a small reward scores better than an equally suitable band that asks for a large reward, because 80% of the score is the reward. A band outside the width or centre limits is not eligible, however cheap it is. The coordinator picks the best eligible score. Equal scores are broken by a fixed rule, not by who submitted first. Do not expect a named keeper to win before the actual proposals exist.
 
-1. Connect the keeper wallet on Base Sepolia.
-2. If it says you are not eligible, register and stake the V1 reward token. On this deployment that token is USDC, not RXUSD. The minimum is whatever the registry shows.
-3. When an LP's mandate has an open round, it appears in the list. Open it.
-4. Read the mandate limits on **Submit proposal** (`/keepers/propose/[mandateId]`).
-5. Enter a lower tick and an upper tick on the pool spacing, inside the width and centre rules, and a reward at or below the cap.
-6. Submit. If the mandate rejects the plan, the transaction can still confirm and the proposal status becomes Rejected. Fix the range and submit another.
-7. After the proposal window, finalize the round from the round page (`/rounds/[id]`).
-8. The selected keeper's wallet executes. Another wallet should revert.
-9. The LP dashboard then shows the new range. The reward comes from escrow. Your stake is not the LP's liquidity.
+### Scenario 5 — Two-position portfolio
 
-There may be no open round. That is normal when the price has not reached the trigger. Do not treat an empty list as a broken app.
+Purpose: one vault, two RXUSD/RXETH pools, one plan later.
 
-### Portfolio
+Role: LP. Page: **New portfolio**. Load example 5. Leave **Derive caps from these positions** on.
 
-Go to **Keepers** and open portfolio rounds (`/keepers/portfolios`), or use the link from the keeper page.
+| Field | Value |
+| --- | --- |
+| Position 1 pool | RXUSD/RXETH 0.05% (step 10) |
+| Position 1 RXUSD / RXETH | 20 / 20 |
+| Position 1 band width | 600 |
+| Position 1 share | 60% |
+| Position 2 pool | RXUSD/RXETH 0.30% (step 60) |
+| Position 2 RXUSD / RXETH | 10 / 10 |
+| Position 2 band width | 600 |
+| Position 2 share | 40% |
+| Mix change allowed | 5% |
+| Largest reshuffle | 50% |
+| Positions | 2 (the contract allows at most 4) |
+| Preferred band width | 600 |
+| Width that scores worse | 2400 |
+| How far a band may sit from the price | 600 |
+| Wait | 300 seconds |
+| Mix / width / centre / reward / budget importance | 20% each |
+| Time to submit | 3600 seconds |
+| Time to execute | 7200 seconds |
+| Maximum keeper reward | 1 RXUSD |
+| Escrow | 5 RXUSD |
 
-Stake at least **0.01 RXUSD** with **Register** on that page. Alpha and Beta in the prepared demo may already be eligible. Gamma is not, until it mints RXUSD and registers. V1 eligibility does not count here.
+The two positions belong to one portfolio and one vault. The shares say how the mix should be split. A later plan is accepted or rejected as a whole. If any part would fail, the whole transaction reverts. Nothing is left half-updated, and no reward is paid for a failed plan.
 
-Open the new portfolio. Build a complete plan: every slot, ticks on the right spacing, weights, and a reward the escrow can pay. Submit from one keeper, then from a second profile. Submit one invalid plan on purpose and confirm it is rejected. Compare scores. Finalize. Execute from the selected wallet only.
+The token caps shown after you load the example are calculated from the positions. They are not zero, and they are not a display of "<0.0001" unless the amount really is that small. The token symbol next to them is RXUSD or RXETH.
 
-Keepers do not guarantee a better range or a profit. They only compete inside the LP's rules.
+## Part 4 — Two wallets
 
-## F. History and activity
+1. Connect wallet A. The header address changes to A.
+2. Create the mandate or portfolio from the tables above.
+3. Disconnect, or switch account in the wallet, and connect wallet B. The header must show B, not A.
+4. B registers as a keeper. For a portfolio, B stakes at least 0.01 RXUSD. B must not be the same address as the LP when the registry requires a different keeper.
+5. When a round is open, B submits a proposal from the keeper page.
+6. Switch back to A to watch the vault. A does not need to sign the keeper's proposal.
 
-Go to **History** (`/history`).
+The site does not run both wallets at once. The connected address is the only one that can sign.
 
-You see rounds the indexer has stored: opened, selected, executed, expired, or failed. Filter by mandate when the control is present.
+## Part 5 — What success looks like
 
-- **Open** — keepers can still submit.
-- **Selected** — one proposal won and is waiting for that keeper.
-- **Executed** — the vault moved and the reward was paid.
-- **Expired** — the execution window ended with no execution.
-- **Failed** — execution did not complete. Positions should be unchanged.
-- **Rejected** — that proposal broke the mandate. Other proposals in the round can still compete.
-- **Cancelled** — the round was cancelled.
-- **Paused / Closed** — those words describe the vault or portfolio, not a round.
+- **Submitted** means the wallet accepted the request. The step still says confirming.
+- **Confirmed** means the receipt succeeded. The step shows a tick only then.
+- **Accepted by the protocol** means a proposal passed the mandate checks. A confirmed transaction can still record a rejected proposal.
+- **Executed** means the vault moved the position and, if a reward was owed, escrow paid it.
 
-A transaction hash links to the explorer when one is configured. The vault or portfolio page is the live position. History can be behind the chain. An empty history list does not mean you have no vault.
+Old portfolios that are closed are history. They are not an active demo. Create a new one from scenario 5.
 
-## G. One path a judge can follow
-
-Prefer the portfolio path if the LP wallet already has RXUSD, RXETH, and ETH. Prefer the single-position path only after that wallet also has USDC and WETH.
-
-1. Homepage. Read How it works.
-2. Connect the **LP** wallet. Confirm Base Sepolia.
-3. LP dashboard. Confirm this wallet's vault list.
-4. New portfolio. Create a **new** portfolio on both RXUSD/RXETH pools. Do not reopen a closed one.
-5. Review weights, token caps, and the reward cap. Confirm every receipt.
-6. Open the new portfolio. Read the mandate limits and confirm you are the owner.
-7. Switch to a **keeper** profile. Do not use the LP wallet.
-8. Portfolio keeper page. Confirm eligibility, or register with 0.01 RXUSD.
-9. Open the new portfolio. Submit a valid plan.
-10. Switch to a second keeper and submit another valid plan. Optionally submit one invalid plan and see it rejected.
-11. Finalize when the window allows.
-12. Execute from the selected keeper only.
-13. Back on the LP portfolio, confirm each position matches the winning plan and the escrow paid that keeper.
-14. History. Find the round after the indexer has caught up. Until then, trust the portfolio page.
-
-If no round is open, stop at step 6 and explain the trigger. Do not move the pool price unless you intend to spend testnet funds on a swap.
-
-## H. Troubleshooting
+## Part 6 — If something stops you
 
 | What you see | What to do |
 | --- | --- |
-| Wallet will not connect | Use an injected wallet. Reload. Disable other wallets that also inject. |
-| Wrong network banner | Switch to Base Sepolia. Do not sign until the banner is gone. |
-| Insufficient gas | Add Base Sepolia ETH to that wallet. |
-| Missing RXUSD or RXETH | Mint to your own address on that test token. |
-| Missing USDC or WETH | A faucet you trust for test USDC, and WETH `deposit()` for WETH. V1 will not take RXUSD. |
-| Approval failed | Repeat that approve. Check the spender and the amount. |
-| Pending | Wait for the receipt in the wallet. Do not send the same step again. |
-| Reverted | Read the wallet message. The usual causes are the wrong network, an unaligned tick, an ineligible keeper, or a closed portfolio. |
-| No vault | You are on the keeper wallet, or creation did not finish. Connect the LP wallet and finish the receipts. |
-| No open round | The trigger is not met, or the portfolio is closed. Create a new one rather than reusing a closed demo. |
-| Not eligible | Stake on the page you are using. V1 and V2 registries are different. |
-| Proposal rejected | The plan broke a rule. Read the reason, edit the ticks or reward, and submit again. |
-| Round expired | The selected keeper did not execute in time. No reward is paid for that round. |
-| Portfolio execution failed | The batch reverted. Positions are unchanged and the keeper is not paid. |
-| History empty or stale | The indexer has not reached the block yet. The portfolio page is still the live view. An operator has to keep the indexer running. That is not something the wallet can fix. |
+| Wrong network | Switch to Base Sepolia, chain id 84532. |
+| No ETH | Use the Coinbase faucet in the token guide. Tokens do not pay gas. |
+| No USDC or WETH on the mandate page | Those labels are correct for V1. Use the Circle faucet and wrap ETH. Do not look for RXUSD on this form. |
+| No RXUSD or RXETH on the portfolio page | Use Get test tokens and mint the demo tokens. They are not USDC or WETH. |
+| Shares or score percentages do not add to 100 | The contract rejects the mandate. Adjust until the hint says 100%. |
+| Escrow below the reward | A vault may still be created, but a round cannot open. Fund at least the reward cap. |
+| Max positions looks empty | That means you have not selected pools yet. The contract allows up to 4. Zero is not the limit. |
+| A transaction was submitted but the step is not done | Wait for the receipt. If it reverts, the step shows the error and nothing from that step was saved. |
+| Keeper cannot submit | The round may be closed, the cooldown may not have passed, or the keeper may be the LP or may not have staked. |

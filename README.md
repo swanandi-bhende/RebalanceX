@@ -251,7 +251,7 @@ The application runs against the existing Base Sepolia deployment (chain id 8453
 Anvil and do not run a local deploy. `npm run web`, `npm run api`, `npm run indexer` and
 `npm run keepers` overlay the addresses in `backend/contracts/deployments/base-sepolia.json` and
 `base-sepolia-v2.json` onto the process. They do not write `.env`. Keepers start in dry-run and send
-no transactions. Judges should follow `docs/demo-runbook.md`. Operators use `docs/developer-operations.md` and `docs/frontend-testing-guide.md`.
+no transactions. Judges should follow `docs/demo-runbook.md` and `docs/getting-test-tokens.md`. Operators use `docs/developer-operations.md` and `docs/frontend-testing-guide.md`.
 
 ```bash
 npm run indexer    # terminal 1, resumes .data/base-sepolia-v2-indexer-state.json
@@ -449,7 +449,8 @@ deployment; frontend evidence is logic/component level.
 | [docs/security.md](docs/security.md) | authority matrix, adversarial cases, residual risk |
 | [docs/testing.md](docs/testing.md) | test breakdown, invariants, integrated runs |
 | [docs/bug-ledger.md](docs/bug-ledger.md) | defects found in the gap-closure pass |
-| [docs/demo-runbook.md](docs/demo-runbook.md) | local and Base Sepolia demo procedure |
+| [docs/demo-runbook.md](docs/demo-runbook.md) | judge handbook and five filled-in scenarios |
+| [docs/getting-test-tokens.md](docs/getting-test-tokens.md) | Base Sepolia ETH, USDC, WETH, RXUSD, and RXETH |
 | [docs/portfolio-allocation.md](docs/portfolio-allocation.md) | portfolio allocation and risk math: capital bounds, budgets, weights, conservation, worked examples |
 | [docs/portfolio-scoring.md](docs/portfolio-scoring.md) | portfolio proposal score: components, scales, aggregation consequences, tie-breakers, worked example |
 | [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | V2 round lifecycle, scoring wiring, execution rechecks, execution module, escrow, size measurements |

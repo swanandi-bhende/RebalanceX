@@ -5,6 +5,7 @@ import {useState} from "react";
 
 import {FeatureStrip} from "@/components/home/FeatureStrip";
 import {PageGuide} from "@/components/help/Guide";
+import {GetTestTokens} from "@/components/onboarding/GetTestTokens";
 import {Badge, StatusBadge} from "@/components/ui/Badge";
 import {ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
@@ -40,11 +41,14 @@ export default function LandingPage() {
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
           <div className="flex flex-col gap-8 lg:col-span-7">
             <p className="text-label-caps uppercase text-ink-muted">Uniswap v4 · competitive liquidity management</p>
-            <h1 className="text-h1 text-ink">
+            <h1 className="max-w-3xl text-[2.5rem] font-semibold leading-[1.1] tracking-tight text-ink sm:text-[3.25rem]">
               Your liquidity mandate.
               <br />
               A market of keepers.
             </h1>
+            <p className="max-w-xl text-lg leading-relaxed text-ink-muted">
+              Write the rules once. Keepers compete to move the range. You keep the vault.
+            </p>
             <div className="mt-2 flex flex-wrap items-center gap-4">
               <ButtonLink href="/dashboard">Open the dashboard</ButtonLink>
               <ButtonLink href="/keepers" variant="outline">
@@ -176,6 +180,9 @@ export default function LandingPage() {
           </p>
         </div>
         <PageGuide steps={howItWorks} terms={["lp", "keeper", "mandate", "vault", "coordinator", "hook"]} />
+        <div className="mt-8">
+          <GetTestTokens />
+        </div>
       </section>
 
       {/* OVERVIEW */}
