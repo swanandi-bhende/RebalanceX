@@ -1,6 +1,9 @@
 {
   "name": "@rebalancex/web",
   "private": true,
+  "engines": {
+    "node": ">=22.9"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

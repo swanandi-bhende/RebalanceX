@@ -31,6 +31,7 @@
     "contracts:fmt": "forge fmt --root backend/contracts",
     "verify:abis": "node scripts/check-abis.mjs",
     "env:check": "node run.mjs node --version",
+    "deploy:check": "node scripts/deploy-check.mjs",
     "deploy:base-sepolia": "node scripts/deploy-base-sepolia.mjs",
     "test:api": "npm test --workspace backend/api"
   }

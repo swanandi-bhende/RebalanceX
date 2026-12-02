@@ -912,9 +912,11 @@ async function main(): Promise<void> {
   }, config.pollMs);
 }
 
-process.on("SIGINT", () => {
+const shutdown = () => {
   console.log("[indexer] shutting down");
   process.exit(0);
-});
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
 
 await main();

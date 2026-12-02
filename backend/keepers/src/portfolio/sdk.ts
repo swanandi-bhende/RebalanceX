@@ -97,7 +97,7 @@ export class PortfolioKeeper {
     this.publicClient = createReadClient(config.rpcUrl, this.chain);
     this.agentName = config.agentName ?? "portfolio-keeper";
     this.log = logger(this.agentName);
-    this.dryRun = config.dryRun ?? process.env.KEEPER_DRY_RUN === "1";
+    this.dryRun = config.dryRun ?? process.env.KEEPER_DRY_RUN !== "0";
     this.reward = config.reward ?? 10n ** 17n;
     this.startBlock = config.startBlock ?? 0n;
     this.strategies = PORTFOLIO_STRATEGIES;

@@ -13,11 +13,35 @@ const optional = (value: string | undefined): string | null => {
   return trimmed ? trimmed : null;
 };
 
+/** Vercel sets this during preview and production builds. It is not a public variable. */
+const onVercel = process.env.VERCEL === "1";
+
+function publicValue(name: string, value: string | null, devDefault: string): string {
+  if (onVercel) {
+    if (!value) {
+      throw new Error(`Missing ${name}. Add it in the Vercel project environment for Production and Preview.`);
+    }
+    if (/localhost|127\.0\.0\.1/i.test(value)) {
+      throw new Error(`${name} points at localhost. Set a public URL. Vercel cannot reach a server on your computer.`);
+    }
+    return value;
+  }
+  return value ?? devDefault;
+}
+
+const chainIdValue = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 84532);
+if (onVercel && chainIdValue !== 84532) {
+  throw new Error("NEXT_PUBLIC_CHAIN_ID must be 84532. Base Sepolia is the only application network.");
+}
+if (onVercel && process.env.NEXT_PUBLIC_ENABLE_LOCAL_WALLET === "1") {
+  throw new Error("NEXT_PUBLIC_ENABLE_LOCAL_WALLET must not be 1 on Vercel.");
+}
+
 export const publicEnv = {
-  chainId: Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 84532),
+  chainId: chainIdValue,
   chainName: optional(process.env.NEXT_PUBLIC_CHAIN_NAME) ?? "Base Sepolia",
-  rpcUrl: optional(process.env.NEXT_PUBLIC_RPC_URL) ?? "http://127.0.0.1:8545",
-  apiUrl: (optional(process.env.NEXT_PUBLIC_API_URL) ?? "http://localhost:4000").replace(/\/$/, ""),
+  rpcUrl: publicValue("NEXT_PUBLIC_RPC_URL", optional(process.env.NEXT_PUBLIC_RPC_URL), "http://127.0.0.1:8545"),
+  apiUrl: publicValue("NEXT_PUBLIC_API_URL", optional(process.env.NEXT_PUBLIC_API_URL), "http://localhost:4000").replace(/\/$/, ""),
   // An explicitly empty value means the deployment has no block explorer (local anvil), so links
   // are rendered as plain hashes instead of pointing at a testnet explorer that never saw the tx.
   explorerUrl:

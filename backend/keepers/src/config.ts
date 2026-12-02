@@ -27,6 +27,11 @@ function rewardVar(prefix: string, fallbackPct: bigint): bigint {
   return value ? BigInt(value) : fallbackPct * 10n ** 16n;
 }
 
+/** Submitting is opt-in. A new host stays in monitoring mode until KEEPER_DRY_RUN=0. */
+export function keeperDryRun(): boolean {
+  return process.env.KEEPER_DRY_RUN !== "0";
+}
+
 export const AGENT_NAMES = ["alpha", "beta", "gamma"] as const;
 export type AgentName = (typeof AGENT_NAMES)[number];
 

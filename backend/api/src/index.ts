@@ -23,20 +23,17 @@ import {
   type RoundRecord,
 } from "@rebalancex/shared";
 import {isAddress} from "viem";
+import {corsHeaders, resolveCorsOrigin} from "./cors.js";
 import {config, healthFile, stateFile} from "./config.js";
 import {handlePortfolioRoutes, PORTFOLIO_ENDPOINTS} from "./portfolio-routes.js";
 
 const client = createClient(config);
+resolveCorsOrigin(config.corsOrigin, undefined);
 
-const CORS_HEADERS: Record<string, string> = {
-  "access-control-allow-origin": config.corsOrigin,
-  "access-control-allow-methods": "GET,OPTIONS",
-  "access-control-allow-headers": "content-type",
-  "cache-control": "no-store",
-};
+const corsFor = new WeakMap<ServerResponse, Record<string, string>>();
 
 function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {"content-type": "application/json", ...CORS_HEADERS});
+  res.writeHead(status, {"content-type": "application/json", ...(corsFor.get(res) ?? {})});
   res.end(JSON.stringify(body, (_key, value) => (typeof value === "bigint" ? value.toString() : value), 2));
 }
 
@@ -696,8 +693,10 @@ async function healthHandler(res: ServerResponse): Promise<void> {
 
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   const method = req.method ?? "GET";
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+  corsFor.set(res, corsHeaders(config.corsOrigin, origin));
   if (method === "OPTIONS") {
-    res.writeHead(204, CORS_HEADERS);
+    res.writeHead(204, corsFor.get(res));
     res.end();
     return;
   }
