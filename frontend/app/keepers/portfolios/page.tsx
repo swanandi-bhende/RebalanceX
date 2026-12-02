@@ -113,7 +113,7 @@ export default function KeeperPortfoliosPage() {
       <PageHeader
         eyebrow="Keeper marketplace"
         title="Portfolio rounds"
-        description="Discover portfolios with an open round, check their risk budgets and stay eligible, then submit one complete plan per round. The V1 single-position marketplace is unchanged."
+        description="Discover portfolios with an open round, check their risk budgets and stay eligible, then submit one complete plan per round. Single-position rounds are on the keeper marketplace."
         actions={
           <ButtonLink href="/keepers" size="sm" variant="outline">
             Single-position marketplace

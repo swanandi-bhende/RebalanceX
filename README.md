@@ -6,12 +6,12 @@ selected plan at the moment liquidity actually moves.
 
 UHI11 Hookathon submission — project ID `HK-UHI11-1204`.
 
-**Status:** V1 single-position management and V2 portfolio management are both integrated and
-running against a local Anvil deployment (chain id 84532) and Base Sepolia. Contracts, indexer, read
-API, keeper agents and the Next.js frontend share one chain and one deployment manifest; complete
-rounds — open → competing proposals → deterministic selection → position migration through
-`PositionManager` → hook authorization → reward payout → reputation update — have been executed and
-recorded with transaction hashes for both products, including a full V2 run on Base Sepolia
+**Status:** RebalanceX is one product on Base Sepolia (chain id 84532). It supports single-position
+management and multi-position portfolio management, with LP-defined constraints, keeper competition,
+contract-enforced execution, and rewards held in escrow. Contracts, indexer, read API, keeper agents
+and the Next.js frontend share that network. Complete rounds — open → competing proposals →
+deterministic selection → position migration through `PositionManager` → hook authorization → reward
+payout → reputation update — have been executed on Base Sepolia
 (`docs/deployment.md` §12). Re-verified **2026-12-01** on a clean build: **500 Foundry tests** pass
 across 22 suites (0 failed, three invariant campaigns, both the via-IR default and the non-IR
 `noir` profile), the ABI drift check is clean, `tsc` passes,
@@ -97,13 +97,13 @@ Execution path: keeper proposal → coordinator filters and scores → selected 
 `CLOSE_CURRENCY`) → hook validates the vault's short-lived execution context → PositionManager mints
 the new NFT to the vault → coordinator pays the keeper from escrow and updates reputation.
 
-## V2: portfolio management
+## Portfolio management
 
-V2 keeps the V1 single-position system intact and adds a second, portfolio-level product: **one LP
-mandate over several positions in several pools that share a token pair**. The contracts are separate
+Portfolio management is part of the same product: **one LP mandate over several positions in several
+pools that share a token pair**. The contracts are separate
 (`PortfolioFactory`, `PortfolioVault`, `PortfolioMandateRegistry`, `PortfolioCoordinator`,
 `PortfolioRewardEscrow`, `PortfolioAuthorizationRegistry`, `PortfolioExecutionModule`) and so is the
-hook context: each pool in a portfolio is registered against the same V2 hook, and every liquidity leg
+hook context: each pool in a portfolio is registered against the same portfolio hook, and every liquidity leg
 is authorized against the portfolio's open execution.
 
 ```mermaid
@@ -133,10 +133,10 @@ flowchart LR
 | Reward timing | `PortfolioRewardEscrow` pays once per round id, only after a successful execution; keeper counters and the mandate's cooldown clock move in the same transaction |
 | LP control | Owner-only deposits, position changes, mandate updates, pause/resume and `exitAll`; a round lock freezes configuration, never the exit |
 
-The V1 product remains the single-mandate path described above and below; V1 contracts were not
-modified for V2.
+Single-position mandates remain available alongside portfolios. The single-position contracts were not
+modified when portfolio management was added.
 
-### V2 on Base Sepolia
+### Portfolio contracts on Base Sepolia
 
 Deployed 2026-11-30 against the official Uniswap v4 deployment (chain id `84532`). The manifest is
 `backend/contracts/deployments/base-sepolia-v2.json`; the full record, transactions and onchain
@@ -160,7 +160,7 @@ recorded in [docs/deployment.md](docs/deployment.md) §12.5 (portfolio
 keepers is §12.7 (round 12), and the PRD §31 checklist is
 [docs/v2-acceptance.md](docs/v2-acceptance.md).
 
-### V2 commands
+### Portfolio deployment commands
 
 ```bash
 # deploy against the official Base Sepolia v4 stack (preflight + postflight in the script)
@@ -251,7 +251,7 @@ The application runs against the existing Base Sepolia deployment (chain id 8453
 Anvil and do not run a local deploy. `npm run web`, `npm run api`, `npm run indexer` and
 `npm run keepers` overlay the addresses in `backend/contracts/deployments/base-sepolia.json` and
 `base-sepolia-v2.json` onto the process. They do not write `.env`. Keepers start in dry-run and send
-no transactions. Judges should follow `docs/demo-runbook.md` and `docs/getting-test-tokens.md`. Operators use `docs/developer-operations.md` and `docs/frontend-testing-guide.md`.
+no transactions. Judges should follow `docs/demo-runbook.md`, `docs/wallet-setup.md`, and `docs/getting-test-tokens.md`. Operators use `docs/developer-operations.md` and `docs/frontend-testing-guide.md`.
 
 ```bash
 npm run indexer    # terminal 1, resumes .data/base-sepolia-v2-indexer-state.json
@@ -273,7 +273,7 @@ indexer and keepers use `--env-file-if-exists`, and Foundry commands go through 
 | --- | --- | --- |
 | Chain | `CHAIN_ID`, `RPC_URL`, `BASE_SEPOLIA_RPC_URL` | application startup uses chain `84532` and `BASE_SEPOLIA_RPC_URL`; it does not rewrite this file |
 | Uniswap v4 | `POOL_MANAGER_ADDRESS`, `POSITION_MANAGER_ADDRESS`, `STATE_VIEW_ADDRESS` | official Base Sepolia addresses from the deployment manifests at startup |
-| RebalanceX | `REBALANCE_HOOK_ADDRESS`, `MANDATE_REGISTRY_ADDRESS`, `KEEPER_REGISTRY_ADDRESS`, `COORDINATOR_ADDRESS`, `VAULT_FACTORY_ADDRESS`, `REWARD_ESCROW_ADDRESS`, `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | V1 addresses from `deployments/base-sepolia.json`; V2 addresses are overlaid separately |
+| RebalanceX | `REBALANCE_HOOK_ADDRESS`, `MANDATE_REGISTRY_ADDRESS`, `KEEPER_REGISTRY_ADDRESS`, `COORDINATOR_ADDRESS`, `VAULT_FACTORY_ADDRESS`, `REWARD_ESCROW_ADDRESS`, `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | Single-position addresses from `deployments/base-sepolia.json`; portfolio addresses are overlaid separately |
 | Browser | `NEXT_PUBLIC_*` (chain, RPC, API URL, explorer, all addresses, pool tokens/fee/spacing, keeper identities, min stake) | only `NEXT_PUBLIC_*` reaches the bundle |
 | Local dev wallet | `NEXT_PUBLIC_ENABLE_LOCAL_WALLET`, `ANVIL_LOCAL_WALLET_KEY` | development-only signer; key is server-side and never shipped |
 | API / indexer | `API_PORT`, `API_CORS_ORIGIN`, `INDEXER_START_BLOCK`, `INDEXER_POLL_MS` | indexer starts at the deployment block |
@@ -286,7 +286,7 @@ the enable flag is set, and both the request host and the RPC are loopback.
 ## Test commands
 
 ```bash
-npm run contracts:test        # 500 Foundry tests, 22 suites (V1 + V2, security, three invariant campaigns)
+npm run contracts:test        # 500 Foundry tests, 22 suites (single-position, portfolio, security, three invariant campaigns)
 npm run contracts:test:ir     # same suite through the via-IR profile
 npm run contracts:fmt         # formatting check for contracts
 npm run verify:abis           # ABI drift check (102 signatures used, 0 missing)
@@ -300,11 +300,11 @@ npm run build:web             # next build
 | Command | Purpose |
 | --- | --- |
 | `npm run web` | Next.js dev server on `:3000` |
-| `npm run api` | read API on `:4000` (`/api/health`, pools, mandates, rounds, proposals, keepers, executions, V2 portfolios under `/api/portfolios`) |
+| `npm run api` | read API on `:4000` (`/api/health`, pools, mandates, rounds, proposals, keepers, executions, portfolios under `/api/portfolios`) |
 | `npm run indexer` | resumes `.data/base-sepolia-v2-indexer-state.json` on Base Sepolia |
-| `npm run keepers` | V1 and V2 agents in dry-run. They share three wallets, so this launcher sends no transactions |
-| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one V1 agent using `.env` as written; prefer `npm run keepers` |
-| `npm run keeper:portfolio` | three V2 agents using `.env` as written; prefer `npm run keepers` |
+| `npm run keepers` | Single-position and portfolio agents in dry-run. They share three wallets, so this launcher sends no transactions |
+| `npm run keeper:alpha` / `keeper:beta` / `keeper:gamma` | one single-position agent using `.env` as written; prefer `npm run keepers` |
+| `npm run keeper:portfolio` | three portfolio agents using `.env` as written; prefer `npm run keepers` |
 | `npm run deploy:base-sepolia` | redeploys. Do not run it for ordinary testing |
 
 Start the four processes from the Setup section, then open `http://localhost:3000`. The browser
@@ -423,19 +423,19 @@ directly through its deployed contracts and pinned open-source packages
   bounded penalty.
 - Scoring is deterministic and integer-based, not an optimization or forecasting model.
 - The three keeper agents are demo strategies in one process, not production operators.
-- Local demo tokens are solmate-derived `MockERC20` (AGPL-3.0); the Base Sepolia V2 run also uses two
-testnet-only `MockERC20`s (RXUSD/RXETH), not official assets. See
+- Local demo tokens are solmate-derived `MockERC20` (AGPL-3.0). On Base Sepolia, RXUSD and RXETH are
+testnet-only demo tokens, not official assets. See
   [docs/code-provenance.md](docs/code-provenance.md).
-- No fork test; the local v4 stack plus the recorded Base Sepolia V2 run are the evidence base.
-- V2 manages at most 4 positions per portfolio and only pools sharing one token pair; it is not a
+- No fork test; the local v4 stack plus the recorded Base Sepolia run are the evidence base.
+- A portfolio holds at most 4 positions and only pools sharing one token pair. It is not a
 general-purpose manager and does not support arbitrary pools, token pairs, cross-pair swaps or
 cross-chain positions.
-- The V1 Base Sepolia deployment (§ above) is live but unseeded; the V2 deployment is seeded only with
-testnet mock tokens and two demo keepers.
+- The single-position Base Sepolia deployment (§ above) is live but unseeded. The portfolio deployment is seeded only with
+testnet demo tokens and two demo keepers.
 - Blockscout source verification now includes `KeeperRegistry`, `PortfolioCoordinator` and RXUSD,
   submitted with the no-IR, 500-run compiler settings that match their bytecode. RXETH is the
   remaining miss (rate limit, then a profile mismatch). See [docs/deployment.md](docs/deployment.md) §12.3.
-- The browser write paths (wallet-signed submit/execute) were not exercised against the live V2
+- The browser write paths (wallet-signed submit/execute) were not exercised against the live portfolio
 deployment; frontend evidence is logic/component level.
 
 ## Documentation
@@ -451,17 +451,18 @@ deployment; frontend evidence is logic/component level.
 | [docs/bug-ledger.md](docs/bug-ledger.md) | defects found in the gap-closure pass |
 | [docs/demo-runbook.md](docs/demo-runbook.md) | judge handbook and five filled-in scenarios |
 | [docs/getting-test-tokens.md](docs/getting-test-tokens.md) | Base Sepolia ETH, USDC, WETH, RXUSD, and RXETH |
+| [docs/wallet-setup.md](docs/wallet-setup.md) | Add and select Base Sepolia in a wallet |
 | [docs/portfolio-allocation.md](docs/portfolio-allocation.md) | portfolio allocation and risk math: capital bounds, budgets, weights, conservation, worked examples |
 | [docs/portfolio-scoring.md](docs/portfolio-scoring.md) | portfolio proposal score: components, scales, aggregation consequences, tie-breakers, worked example |
-| [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | V2 round lifecycle, scoring wiring, execution rechecks, execution module, escrow, size measurements |
+| [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | Portfolio round lifecycle, scoring wiring, execution rechecks, execution module, escrow, size measurements |
 | [docs/keeper-sdk.md](docs/keeper-sdk.md) | external keeper SDK, plan validation/hash, operator onboarding and checklist |
-| [docs/v2-acceptance.md](docs/v2-acceptance.md) | V2 acceptance checklist mapped to PRD §31, with evidence and non-claims |
+| [docs/v2-acceptance.md](docs/v2-acceptance.md) | Historical acceptance checklist mapped to PRD §31, with evidence and non-claims |
 | [docs/deployment.md](docs/deployment.md) | runbook, env, local record, testnet plan |
 | [docs/code-provenance.md](docs/code-provenance.md) | authorship, vendored code, licenses |
-| [docs/v1-implementation-audit.md](docs/v1-implementation-audit.md) | verified V1 state, gaps, tooling review |
-| [docs/v2-implementation-plan.md](docs/v2-implementation-plan.md) | V2 gap matrix, dependency order, compatibility list |
-| [docs/portfolio-design.md](docs/portfolio-design.md) | V2 portfolio data model, interfaces, R1 authorization evidence, implementation status |
-| [docs/adr-0001-portfolio-architecture.md](docs/adr-0001-portfolio-architecture.md) | V2 architecture, feasibility evidence, authority boundaries, unresolved risks |
+| [docs/v1-implementation-audit.md](docs/v1-implementation-audit.md) | Historical implementation audit, gaps, and tooling review |
+| [docs/v2-implementation-plan.md](docs/v2-implementation-plan.md) | Historical gap matrix, dependency order, compatibility list |
+| [docs/portfolio-design.md](docs/portfolio-design.md) | Portfolio data model, interfaces, authorization evidence, implementation status |
+| [docs/adr-0001-portfolio-architecture.md](docs/adr-0001-portfolio-architecture.md) | Portfolio architecture, feasibility evidence, authority boundaries, unresolved risks |
 | [docs/local-demo.md](docs/local-demo.md) | step-by-step local demo |
 | [docs/hook-design.md](docs/hook-design.md) · [vault-design.md](docs/vault-design.md) · [mandate-design.md](docs/mandate-design.md) · [coordinator-design.md](docs/coordinator-design.md) · [escrow-design.md](docs/escrow-design.md) · [keeper-design.md](docs/keeper-design.md) · [keeper-agents.md](docs/keeper-agents.md) · [keeper-sdk.md](docs/keeper-sdk.md) | design rationale per module |
 

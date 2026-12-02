@@ -2,9 +2,9 @@
 
 import {useCallback, useState} from "react";
 import type {Abi, Address, Hex} from "viem";
-import {useWriteContract} from "wagmi";
+import {useAccount, useWriteContract} from "wagmi";
 
-import {publicClient} from "@/lib/client";
+import {BASE_SEPOLIA_CHAIN_ID, baseSepoliaClient, ensureBaseSepolia, type WalletRequest} from "@/lib/baseSepoliaNetwork";
 
 export type TxStatus = "idle" | "signing" | "pending" | "confirmed" | "failed";
 
@@ -39,6 +39,7 @@ function describeError(error: unknown): string {
  * revert message so a multi-step flow can stop at the exact step that failed.
  */
 export function useContractWrite() {
+  const {connector} = useAccount();
   const {writeContractAsync} = useWriteContract();
   const [state, setState] = useState<TxState>(initialState);
 
@@ -49,9 +50,13 @@ export function useContractWrite() {
       setState({status: "signing", hash: null, error: null});
       let hash: Hex | null = null;
       try {
-        hash = await writeContractAsync(request as never);
+        if (!connector) throw new Error("Connect a wallet on Base Sepolia first. Nothing was sent.");
+        const provider = (await connector.getProvider()) as {request: WalletRequest};
+        const ready = await ensureBaseSepolia(provider.request.bind(provider));
+        if (!ready.ok) throw new Error(ready.reason);
+        hash = await writeContractAsync({...request, chainId: BASE_SEPOLIA_CHAIN_ID} as never);
         setState({status: "pending", hash, error: null});
-        const receipt = await publicClient.waitForTransactionReceipt({hash});
+        const receipt = await baseSepoliaClient.waitForTransactionReceipt({hash, timeout: 90_000});
         if (receipt.status !== "success") {
           const message = "Transaction reverted onchain";
           setState({status: "failed", hash, error: message});
@@ -64,7 +69,7 @@ export function useContractWrite() {
         throw error;
       }
     },
-    [writeContractAsync],
+    [connector, writeContractAsync],
   );
 
   const send = useCallback(

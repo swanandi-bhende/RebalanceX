@@ -345,7 +345,7 @@ export default function KeepersPage() {
       <PageHeader
         eyebrow="Keeper dashboard"
         title="Compete for the range"
-        description="This is the single-position keeper market. Stake the V1 reward token here, then propose a range. Portfolio keepers use a different registry and stake RXUSD under Keepers → portfolio rounds."
+        description="This is the single-position keeper market. Stake the reward token shown here, then propose a range. Portfolio keepers use a separate registry and stake RXUSD under portfolio rounds."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="warning">demo identities</Badge>
@@ -361,7 +361,7 @@ export default function KeepersPage() {
       <PageGuide
         steps={[
           {title: "Use a keeper wallet", body: "Do not use the LP wallet. This wallet stakes, proposes, and executes. It never receives the position NFT."},
-          {title: "Register and stake", body: "The V1 registry stake token is the mandate reward token. On this deployment that is USDC. The portfolio registry is separate and uses RXUSD."},
+          {title: "Register and stake", body: "This registry's stake token is the mandate reward token. On this deployment that is USDC. The portfolio registry is separate and uses RXUSD."},
           {title: "Find an open round", body: "A round exists only after the mandate trigger is met. This page lists those rounds. It does not open one for you."},
           {title: "Submit, then execute only if selected", body: "A rejected proposal stays rejected. Only the selected keeper can execute, and only before the deadline. The reward is paid from escrow."},
         ]}

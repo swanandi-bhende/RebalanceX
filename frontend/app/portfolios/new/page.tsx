@@ -55,7 +55,7 @@ import {portfolioRegistryAbi} from "@/lib/portfolioAbis";
 import {amountsForLiquidity, asUint128, buildRange, liquidityForAmounts, positionAmountBounds, priceAtTick} from "@/lib/pool";
 
 /**
- * Create a V2 portfolio: one custody vault, several v4 positions, one mandate, one allocation and one
+ * Create a portfolio: one custody vault, several v4 positions, one mandate, one allocation and one
  * risk budget.
  *
  * Everything that builds a transaction comes from live reads (pools, ticks, balances, addresses).
@@ -665,7 +665,7 @@ export default function NewPortfolioPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {restored && <Badge tone="warning">resumed draft</Badge>}
-            <Badge tone={v2Ready ? "neutral" : "negative"}>{v2Ready ? `${publicEnv.chainName}` : "v2 not configured"}</Badge>
+            <Badge tone={v2Ready ? "neutral" : "negative"}>{v2Ready ? `${publicEnv.chainName}` : "Portfolio contracts are not configured"}</Badge>
           </div>
         }
       />
@@ -697,7 +697,7 @@ export default function NewPortfolioPage() {
 
       {!v2Ready && (
         <Panel className="border-error/25 bg-error-container/40 p-6 text-on-error-container">
-          <p className="text-[13px] font-semibold">This deployment has no V2 portfolio contracts, so no transaction can be built.</p>
+          <p className="text-[13px] font-semibold">This deployment has no portfolio contracts, so no transaction can be built.</p>
           <p className="mt-2 text-[12px] leading-relaxed">
             Missing: <span className="font-mono">{missingConfig.join(", ")}</span>. Start the app with{" "}
             <span className="font-mono">npm run web</span> so the Base Sepolia portfolio addresses are loaded. The form
@@ -973,7 +973,7 @@ export default function NewPortfolioPage() {
             )}
             {rewardCapRaw > 0n && (!v2.escrow || !v2.rewardToken) && (
               <p className="mt-3 text-[12px] text-error">
-                A keeper reward is set but the V2 escrow or reward token address is missing.
+                A keeper reward is set but the portfolio escrow or reward token address is missing.
               </p>
             )}
           </Card>
@@ -1078,8 +1078,10 @@ export default function NewPortfolioPage() {
             </div>
 
             {!fundsOk && (
-              <p className="mt-3 text-[11px] text-error">
-                Wallet balance is below the amounts still required for deposit.
+              <p className="mt-3 text-sm text-error">
+                Your wallet does not have enough {token0.symbol ?? "token 0"} or {token1.symbol ?? "token 1"} for this setup.{" "}
+                <a className="underline" href="#get-test-tokens">Get test tokens</a> and add them to your wallet before continuing.
+                The balance shown here is the on-chain balance, even if the wallet asset list does not display the token yet.
               </p>
             )}
 

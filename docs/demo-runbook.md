@@ -4,7 +4,7 @@ Base Sepolia only. Chain id 84532. Open the app at `http://localhost:3000` after
 
 Test tokens have no monetary value. Nothing here is a promise of fees, a profit, or an audit. A keeper is not guaranteed to submit. The automated keepers on this machine watch only; they do not send transactions unless an operator turns that on separately.
 
-Token steps: [getting-test-tokens.md](getting-test-tokens.md).
+Token steps: [getting-test-tokens.md](getting-test-tokens.md). Wallet network: [wallet-setup.md](wallet-setup.md). The header shows the wallet's real chain once a wallet is connected. Base Sepolia is chain 84532, not a wallet that merely says Ethereum.
 
 ## Part 1 — Getting ready
 
@@ -16,7 +16,7 @@ RebalanceX lets a liquidity provider write rules, then lets keepers compete to m
 - A **vault** is the contract the LP owns. It holds the tokens and the position receipt.
 - A **portfolio** is one vault with up to four positions in the same token pair.
 
-Use Base Sepolia. V1 uses official test USDC and WETH. V2 uses project demo tokens RXUSD and RXETH.
+Use Base Sepolia. A single-position mandate on the deployed pool uses official test USDC and WETH. A portfolio uses the RebalanceX demo tokens RXUSD and RXETH. Those are tokens on Base Sepolia, not separate networks.
 
 Connect a wallet from the button in the header. The header shows a short form of the connected address. If the network banner appears, switch to Base Sepolia before signing.
 
@@ -29,10 +29,10 @@ Minimum suggested balance to try every scenario once from one wallet:
 | Asset | Why | Suggested |
 | --- | --- | --- |
 | Base Sepolia ETH | gas | 0.02 or more |
-| USDC | V1 deposits and escrow | 120 |
-| WETH | V1 deposits | 0.05 |
-| RXUSD | V2 deposits, escrow, and 0.01 keeper stake | 80 |
-| RXETH | V2 deposits | 40 |
+| USDC | Single-position deposits and escrow | 120 |
+| WETH | Single-position deposits | 0.05 |
+| RXUSD | Portfolio deposits, escrow, and 0.01 keeper stake | 80 |
+| RXETH | Portfolio deposits | 40 |
 
 The same amounts work for an LP wallet and a keeper wallet. A keeper who only registers does not need the full deposit, but having it means that wallet can also try the LP steps.
 
@@ -208,8 +208,8 @@ Old portfolios that are closed are history. They are not an active demo. Create 
 | --- | --- |
 | Wrong network | Switch to Base Sepolia, chain id 84532. |
 | No ETH | Use the Coinbase faucet in the token guide. Tokens do not pay gas. |
-| No USDC or WETH on the mandate page | Those labels are correct for V1. Use the Circle faucet and wrap ETH. Do not look for RXUSD on this form. |
-| No RXUSD or RXETH on the portfolio page | Use Get test tokens and mint the demo tokens. They are not USDC or WETH. |
+| No USDC or WETH on the mandate page | That pool uses official test USDC and WETH. Use the Circle faucet and wrap ETH. RXUSD is a different token, used for portfolios. |
+| No RXUSD or RXETH on the portfolio page | Mint the demo tokens, then add them to the wallet. They are tokens on Base Sepolia, not networks, and they are not USDC or WETH. |
 | Shares or score percentages do not add to 100 | The contract rejects the mandate. Adjust until the hint says 100%. |
 | Escrow below the reward | A vault may still be created, but a round cannot open. Fund at least the reward cap. |
 | Max positions looks empty | That means you have not selected pools yet. The contract allows up to 4. Zero is not the limit. |

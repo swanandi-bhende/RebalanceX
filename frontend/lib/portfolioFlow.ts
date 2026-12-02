@@ -419,7 +419,7 @@ export function createPortfolioSteps(): PortfolioFlowStep[] {
       },
       run: async (deps) => {
         if (!deps.config.addresses.escrow || !deps.config.addresses.rewardToken) {
-          throw new Error("V2 escrow is not configured");
+          throw new Error("Portfolio escrow is not configured");
         }
         await deps.write({
           address: deps.config.addresses.rewardToken,

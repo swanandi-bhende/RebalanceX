@@ -230,7 +230,7 @@ export default function ProposePage() {
       <PageGuide terms={["proposal", "range", "tick", "drift", "rewardCap"]}>
         <p>
           Tick bounds must be multiples of the pool spacing. A proposal the mandate rejects can still show a confirmed
-          transaction: the coordinator records the rejection. Being eligible on the portfolio registry does not make this V1 form eligible.
+          transaction: the coordinator records the rejection. Being eligible on the portfolio registry does not make this single-position form eligible.
         </p>
       </PageGuide>
 

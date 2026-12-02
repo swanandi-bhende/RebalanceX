@@ -408,7 +408,7 @@ export default function CreateMandatePage() {
 
       <PageGuide
         steps={[
-          {title: "Choose the pool and deposit", body: "V1 on this deployment is the registered USDC/WETH pool. Both tokens move into the vault. RXUSD and RXETH are for portfolios, not this form."},
+          {title: "Choose the pool and deposit", body: "This form uses the pool you select. On Base Sepolia that single-position pool is USDC and WETH. Both tokens move into the vault. RXUSD and RXETH are the demo tokens used for portfolios."},
           {title: "Set the mandate", body: "These numbers are what keepers must satisfy. Raising a limit gives them more room. Lowering it rejects more proposals."},
           {title: "Confirm each transaction", body: "Create the vault, approve the tokens, mint the position, then fund escrow. Wait for each receipt. A pending transaction is not done."},
           {title: "Open the vault", body: "The dashboard lists it. Keepers act later, from their own wallets, only when a round is open."},
@@ -497,7 +497,13 @@ export default function CreateMandatePage() {
               </Field>
             </div>
 
-            <div className="mt-4 rounded-xl border border-line bg-panel/60 px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
+            {isConnected && (balance0.balance === 0n || balance1.balance === 0n) && (
+              <p className="mt-4 text-sm text-error">
+                Your wallet does not have enough {token0.symbol ?? "token 0"} or {token1.symbol ?? "token 1"} for this setup.{" "}
+                <a className="underline" href="#get-test-tokens">Get test tokens</a> before continuing. Importing a token only makes it visible. It does not create a balance.
+              </p>
+            )}
+            <div className="mt-4 rounded-xl bg-panel/60 px-4 py-3 text-sm leading-relaxed text-ink-muted">
               Tokens are transferred into vault custody and the vault approves the PositionManager only for
               these two currencies. If one side is unused by the initial range it stays in the vault until the
               next rebalance withdraws it.

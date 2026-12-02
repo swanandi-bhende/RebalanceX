@@ -781,7 +781,7 @@ export default function KeeperPortfolioRoundPage() {
       </section>
 
       <p className="text-[11px] text-ink-muted">
-        Looking for single-position rounds? The <Link href="/keepers" className="underline underline-offset-2">V1 keeper marketplace</Link>{" "}
+        Looking for single-position rounds? The <Link href="/keepers" className="underline underline-offset-2">keeper marketplace</Link>{" "}
         is unchanged.
       </p>
     </div>

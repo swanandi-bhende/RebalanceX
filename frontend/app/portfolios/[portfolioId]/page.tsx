@@ -46,7 +46,7 @@ import {
 import type {Pool, PortfolioRoundDetail} from "@/lib/types";
 
 /**
- * V2 portfolio dashboard.
+ * Portfolio dashboard.
  *
  * Chain reads own everything enforceable: status, version, positions, allocation, risk budget,
  * mandate and the active round id. The read API supplies history the chain does not enumerate
@@ -892,7 +892,7 @@ export default function PortfolioDashboardPage() {
 
       {valid && !v2.registry && (
         <Panel className="border-amber-500/30 bg-amber-500/10 p-5 text-[12px] leading-relaxed text-amber-900">
-          The V2 registry is not configured on this build, so no chain state can be read. History from the API is shown
+          The portfolio registry is not configured on this build, so no chain state can be read. History from the API is shown
           where available and every control is disabled.
         </Panel>
       )}

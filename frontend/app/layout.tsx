@@ -3,6 +3,7 @@ import {Geist} from "next/font/google";
 
 import {SiteFooter} from "@/components/layout/SiteFooter";
 import {SiteNav} from "@/components/layout/SiteNav";
+import {WalletNetworkGuide} from "@/components/onboarding/WalletNetworkGuide";
 import {NetworkNotice} from "@/components/wallet/NetworkNotice";
 
 import "./globals.css";
@@ -31,7 +32,10 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
         <Providers>
           <SiteNav />
           <NetworkNotice />
-          <main className="flex-grow pb-16 pt-[112px]">{children}</main>
+          <div className="mx-auto w-full max-w-page px-5 pt-[88px] sm:px-8">
+            <WalletNetworkGuide />
+          </div>
+          <main className="flex-grow pb-16 pt-8">{children}</main>
           <SiteFooter />
         </Providers>
       </body>

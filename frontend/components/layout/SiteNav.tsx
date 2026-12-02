@@ -5,6 +5,7 @@ import {usePathname} from "next/navigation";
 import {useState} from "react";
 
 import {WalletButton} from "@/components/wallet/WalletButton";
+import {useNetwork} from "@/hooks/useNetwork";
 import {publicEnv} from "@/lib/env";
 
 const links = [
@@ -19,6 +20,14 @@ const links = [
 export function SiteNav() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const {isConnected, walletChainId, isSupported} = useNetwork();
+  const networkLabel = !isConnected
+    ? `${publicEnv.chainName} · ${publicEnv.chainId}`
+    : isSupported
+      ? `Base Sepolia · ${walletChainId}`
+      : walletChainId === null
+        ? "Checking wallet network"
+        : `Wrong network · ${walletChainId}`;
 
   return (
     <nav className="fixed top-0 z-50 w-full border-b border-line/70 bg-canvas/80 backdrop-blur-md">
@@ -46,10 +55,17 @@ export function SiteNav() {
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden items-center gap-2 rounded-full border border-line bg-surface-container-low px-3 py-2 text-sm font-medium text-ink-muted lg:flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            {publicEnv.chainName} · {publicEnv.chainId}
-          </span>
+          <a
+            href="#wallet-setup"
+            className={`hidden items-center gap-2 rounded-full border px-3 py-2 text-sm font-medium lg:flex ${
+              isConnected && !isSupported && walletChainId !== null
+                ? "border-amber-600 text-amber-950"
+                : "border-line bg-surface-container-low text-ink-muted"
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${isSupported ? "bg-emerald-600" : "bg-amber-500"}`} />
+            {networkLabel}
+          </a>
           <div className="hidden sm:block">
             <WalletButton />
           </div>
