@@ -28,7 +28,7 @@ import {config, healthFile, stateFile} from "./config.js";
 import {handlePortfolioRoutes, PORTFOLIO_ENDPOINTS} from "./portfolio-routes.js";
 
 const client = createClient(config);
-resolveCorsOrigin(config.corsOrigin, undefined);
+resolveCorsOrigin(config.corsOrigin, undefined, {allowVercelApp: config.allowVercelApp});
 
 const corsFor = new WeakMap<ServerResponse, Record<string, string>>();
 
@@ -694,7 +694,7 @@ async function healthHandler(res: ServerResponse): Promise<void> {
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   const method = req.method ?? "GET";
   const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-  corsFor.set(res, corsHeaders(config.corsOrigin, origin));
+  corsFor.set(res, corsHeaders(config.corsOrigin, origin, {allowVercelApp: config.allowVercelApp}));
   if (method === "OPTIONS") {
     res.writeHead(204, corsFor.get(res));
     res.end();
@@ -769,6 +769,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   })();
 });
 
-server.listen(config.apiPort, () => {
-  console.log(`[api] listening on http://localhost:${config.apiPort} (chain ${config.chainId})`);
+const apiHost = process.env.API_HOST?.trim() || "0.0.0.0";
+server.listen(config.apiPort, apiHost, () => {
+  console.log(`[api] listening on ${apiHost}:${config.apiPort} (chain ${config.chainId})`);
 });

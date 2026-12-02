@@ -199,7 +199,13 @@ export default function KeeperPortfoliosPage() {
       </section>
 
       {portfolios.isLoading && <p className="text-[12px] text-ink-muted">Loading portfolios from the index…</p>}
-      {!portfolios.isLoading && summaries.length === 0 && (
+      {!portfolios.isLoading && portfolios.isError && (
+        <Panel className="p-6 text-[13px] text-ink-muted">
+          This list needs an indexer, and the free public site does not host one. A portfolio you already
+          created is still on Base Sepolia. Open it from the portfolio address, or create one with the connected wallet.
+        </Panel>
+      )}
+      {!portfolios.isLoading && !portfolios.isError && summaries.length === 0 && (
         <Panel className="p-6 text-[13px] text-ink-muted">
           No portfolios are indexed yet. Once an LP creates one, its rounds appear here.
         </Panel>

@@ -81,7 +81,7 @@ export default function LandingPage() {
             />
             <div className="flex items-center gap-2 rounded-full border border-line bg-surface-container-low px-4 py-2">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="text-sm font-medium">{source === "live" ? "Live deployment" : "Example numbers — API unreachable"}</span>
+              <span className="text-sm font-medium">{source === "live" ? "Live deployment" : "Example numbers. The free public site does not host an indexer."}</span>
             </div>
           </div>
 

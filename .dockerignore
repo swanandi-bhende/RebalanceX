@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules
+.next
+.data
+.git
+backend/contracts/lib
+backend/contracts/out
+backend/contracts/cache
+backend/contracts/broadcast
+*.log

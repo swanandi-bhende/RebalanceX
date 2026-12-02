@@ -370,6 +370,7 @@ function configWith(overrides: Partial<ChainConfig["addresses"]>): ChainConfig {
     stateFile: "/tmp/none.json",
     apiPort: 0,
     corsOrigin: "*",
+    allowVercelApp: false,
   };
 }
 

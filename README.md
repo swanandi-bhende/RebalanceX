@@ -452,7 +452,10 @@ deployment; frontend evidence is logic/component level.
 | [docs/demo-runbook.md](docs/demo-runbook.md) | judge handbook and five filled-in scenarios |
 | [docs/getting-test-tokens.md](docs/getting-test-tokens.md) | Base Sepolia ETH, USDC, WETH, RXUSD, and RXETH |
 | [docs/wallet-setup.md](docs/wallet-setup.md) | Add and select Base Sepolia in a wallet |
-| [docs/vercel-deployment.md](docs/vercel-deployment.md) | Vercel settings, environment variables, and the separate API, indexer, and keeper hosts |
+| [docs/vercel-deployment.md](docs/vercel-deployment.md) | Vercel settings and the separate API, indexer, and keeper hosts |
+| [docs/vercel-environment-variables.md](docs/vercel-environment-variables.md) | Exact public values to paste into Vercel |
+| [docs/free-deployment-guide.md](docs/free-deployment-guide.md) | Free public site: Vercel Hobby and the public Base Sepolia RPC |
+| [docs/production-deployment-guide.md](docs/production-deployment-guide.md) | Paid host notes. Do not use them for the free deployment |
 | [docs/portfolio-allocation.md](docs/portfolio-allocation.md) | portfolio allocation and risk math: capital bounds, budgets, weights, conservation, worked examples |
 | [docs/portfolio-scoring.md](docs/portfolio-scoring.md) | portfolio proposal score: components, scales, aggregation consequences, tie-breakers, worked example |
 | [docs/portfolio-coordinator.md](docs/portfolio-coordinator.md) | Portfolio round lifecycle, scoring wiring, execution rechecks, execution module, escrow, size measurements |

@@ -355,7 +355,8 @@ export default function KeepersPage() {
       />
 
       <p className="rounded-2xl border border-line bg-panel px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
-        {DEMO_KEEPER_NOTE}
+        {DEMO_KEEPER_NOTE} No hosted keeper is submitting proposals or executions. A transaction on this page happens
+        only after the connected wallet signs it.
       </p>
 
       <PageGuide

@@ -44,3 +44,5 @@ If no type-checker is configured, state that explicitly instead of claiming succ
     - Re-exports and barrel file entries
     - Test files and mocks
     Do not assume a single grep caught everything.
+
+    

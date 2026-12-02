@@ -29,6 +29,15 @@ function publicValue(name: string, value: string | null, devDefault: string): st
   return value ?? devDefault;
 }
 
+/** The free public site has no indexer. An empty URL means "do not call an API". Local development still defaults to localhost. */
+function publicApiUrl(value: string | null): string {
+  if (!value) return onVercel ? "" : "http://localhost:4000";
+  if (onVercel && /localhost|127\.0\.0\.1/i.test(value)) {
+    throw new Error("NEXT_PUBLIC_API_URL points at localhost. Leave it unset. The free public site does not use a local API.");
+  }
+  return value.replace(/\/$/, "");
+}
+
 const chainIdValue = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 84532);
 if (onVercel && chainIdValue !== 84532) {
   throw new Error("NEXT_PUBLIC_CHAIN_ID must be 84532. Base Sepolia is the only application network.");
@@ -41,7 +50,7 @@ export const publicEnv = {
   chainId: chainIdValue,
   chainName: optional(process.env.NEXT_PUBLIC_CHAIN_NAME) ?? "Base Sepolia",
   rpcUrl: publicValue("NEXT_PUBLIC_RPC_URL", optional(process.env.NEXT_PUBLIC_RPC_URL), "http://127.0.0.1:8545"),
-  apiUrl: publicValue("NEXT_PUBLIC_API_URL", optional(process.env.NEXT_PUBLIC_API_URL), "http://localhost:4000").replace(/\/$/, ""),
+  apiUrl: publicApiUrl(optional(process.env.NEXT_PUBLIC_API_URL)),
   // An explicitly empty value means the deployment has no block explorer (local anvil), so links
   // are rendered as plain hashes instead of pointing at a testnet explorer that never saw the tx.
   explorerUrl:
@@ -71,6 +80,43 @@ export const publicEnv = {
     portfolioRewardToken: optional(process.env.NEXT_PUBLIC_PORTFOLIO_REWARD_TOKEN_ADDRESS),
   },
 } as const;
+
+if (onVercel) {
+  const requiredAddresses: Array<[string, string | null]> = [
+    ["NEXT_PUBLIC_POOL_MANAGER_ADDRESS", publicEnv.addresses.poolManager],
+    ["NEXT_PUBLIC_POSITION_MANAGER_ADDRESS", publicEnv.addresses.positionManager],
+    ["NEXT_PUBLIC_STATE_VIEW_ADDRESS", publicEnv.addresses.stateView],
+    ["NEXT_PUBLIC_REBALANCE_HOOK_ADDRESS", publicEnv.addresses.hook],
+    ["NEXT_PUBLIC_MANDATE_REGISTRY_ADDRESS", publicEnv.addresses.mandateRegistry],
+    ["NEXT_PUBLIC_KEEPER_REGISTRY_ADDRESS", publicEnv.addresses.keeperRegistry],
+    ["NEXT_PUBLIC_COORDINATOR_ADDRESS", publicEnv.addresses.coordinator],
+    ["NEXT_PUBLIC_VAULT_FACTORY_ADDRESS", publicEnv.addresses.factory],
+    ["NEXT_PUBLIC_REWARD_ESCROW_ADDRESS", publicEnv.addresses.rewardEscrow],
+    ["NEXT_PUBLIC_REWARD_TOKEN_ADDRESS", publicEnv.addresses.rewardToken],
+    ["NEXT_PUBLIC_TOKEN0_ADDRESS", optional(process.env.NEXT_PUBLIC_TOKEN0_ADDRESS)],
+    ["NEXT_PUBLIC_TOKEN1_ADDRESS", optional(process.env.NEXT_PUBLIC_TOKEN1_ADDRESS)],
+    ["NEXT_PUBLIC_PORTFOLIO_REGISTRY_ADDRESS", publicEnv.addresses.portfolioRegistry],
+    ["NEXT_PUBLIC_PORTFOLIO_FACTORY_ADDRESS", publicEnv.addresses.portfolioFactory],
+    ["NEXT_PUBLIC_PORTFOLIO_MANDATE_REGISTRY_ADDRESS", publicEnv.addresses.portfolioMandateRegistry],
+    ["NEXT_PUBLIC_PORTFOLIO_COORDINATOR_ADDRESS", publicEnv.addresses.portfolioCoordinator],
+    ["NEXT_PUBLIC_PORTFOLIO_REWARD_ESCROW_ADDRESS", publicEnv.addresses.portfolioRewardEscrow],
+    ["NEXT_PUBLIC_PORTFOLIO_KEEPER_REGISTRY_ADDRESS", publicEnv.addresses.portfolioKeeperRegistry],
+    ["NEXT_PUBLIC_PORTFOLIO_REWARD_TOKEN_ADDRESS", publicEnv.addresses.portfolioRewardToken],
+  ];
+  for (const [name, value] of requiredAddresses) {
+    if (!value || !/^0x[0-9a-fA-F]{40}$/.test(value)) {
+      throw new Error(`Missing ${name}. Add the Base Sepolia address in Vercel for Production and Preview.`);
+    }
+  }
+  const fee = Number(optional(process.env.NEXT_PUBLIC_POOL_FEE) ?? "");
+  const spacing = Number(optional(process.env.NEXT_PUBLIC_POOL_TICK_SPACING) ?? "");
+  if (!Number.isInteger(fee) || fee <= 0) {
+    throw new Error("Missing NEXT_PUBLIC_POOL_FEE. The Base Sepolia pool fee is 3000.");
+  }
+  if (!Number.isInteger(spacing) || spacing <= 0) {
+    throw new Error("Missing NEXT_PUBLIC_POOL_TICK_SPACING. The Base Sepolia tick spacing is 60.");
+  }
+}
 
 /** Registry minimum stake, used as the default in the keeper form. */
 export const keeperMinStake = BigInt(optional(process.env.NEXT_PUBLIC_KEEPER_MIN_STAKE) ?? "5000000000000000000");

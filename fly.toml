@@ -1,0 +1,46 @@
+# DO NOT DEPLOY THIS FILE.
+# Fly.io has no free tier that keeps a machine and a volume running.
+# The free public site is the Vercel frontend plus https://sepolia.base.org.
+# See docs/free-deployment-guide.md.
+app = "rebalancex-api"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOSTED = "1"
+  NODE_ENV = "production"
+  CHAIN_ID = "84532"
+  RPC_URL = "https://sepolia.base.org"
+  API_HOST = "0.0.0.0"
+  API_PORT = "4000"
+  API_CORS_ORIGIN = "https://rebalancex.vercel.app"
+  API_CORS_ALLOW_VERCEL_APP = "1"
+  INDEXER_STATE_FILE = "/data/base-sepolia-indexer-state.json"
+  INDEXER_CHUNK_BLOCKS = "200"
+  INDEXER_POLL_MS = "4000"
+  INDEXER_START_BLOCK = "65143460"
+  KEEPER_DRY_RUN = "1"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    path = "/api/health"
+    timeout = "5s"
+
+[[mounts]]
+  source = "rebalancex_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

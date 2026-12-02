@@ -23,6 +23,9 @@ import type {
  * numbers came from the chain or from the index, and how far behind the index is.
  */
 async function request<T>(path: string): Promise<Envelope<T>> {
+  if (!publicEnv.apiUrl) {
+    throw new Error("No indexer is configured. The free public site reads Base Sepolia directly and does not call a local API.");
+  }
   const response = await fetch(`${publicEnv.apiUrl}${path}`, {
     headers: {accept: "application/json"},
     cache: "no-store",

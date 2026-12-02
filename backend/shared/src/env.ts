@@ -66,6 +66,8 @@ export interface ChainConfig {
   stateFile: string;
   apiPort: number;
   corsOrigin: string;
+  /** Public read API may echo an https://*.vercel.app origin. It never sends Access-Control-Allow-Origin: *. */
+  allowVercelApp: boolean;
 }
 
 /**
@@ -113,6 +115,7 @@ export function loadChainConfig(overrides: {pollEnv?: string; stateFile?: string
     stateFile: resolve(repoRoot, overrides.stateFile ?? optional("INDEXER_STATE_FILE") ?? ".data/indexer-state.json"),
     apiPort: intOr("API_PORT", 4000),
     corsOrigin: optional("API_CORS_ORIGIN") ?? "http://localhost:3000",
+    allowVercelApp: optional("API_CORS_ALLOW_VERCEL_APP") === "1",
   };
 }
 

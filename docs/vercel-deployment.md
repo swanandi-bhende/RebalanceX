@@ -1,6 +1,8 @@
 # Deploy RebalanceX
 
-Vercel hosts the Next.js website. The read API, the indexer, and the keeper processes stay on machines that keep running. The contracts are already on Base Sepolia (chain id 84532). This guide does not deploy anything.
+The free public site is Vercel Hobby plus the public Base Sepolia RPC. Do not deploy `fly.toml`. Exact values are in `docs/vercel-environment-variables.md`. Limits and the reason there is no indexer are in `docs/free-deployment-guide.md`.
+
+The contracts are already on Base Sepolia (chain id 84532). This guide does not deploy anything.
 
 `npm run deploy:check` reports whether this checkout is safe to put on Vercel. It does not print secret values and it does not send transactions.
 
@@ -33,7 +35,7 @@ Use these settings when you import the GitHub repository. Do not deploy until th
 
 If Vercel says it cannot find `next`, set the Install Command to `cd .. && npm install` so the root workspace lockfile is used, and keep the Root Directory as `frontend`.
 
-The production build refuses to finish on Vercel when `NEXT_PUBLIC_RPC_URL` or `NEXT_PUBLIC_API_URL` is missing or contains `localhost` or `127.0.0.1`, when the chain id is not 84532, or when `NEXT_PUBLIC_ENABLE_LOCAL_WALLET` is `1`.
+The production build refuses to finish on Vercel when `NEXT_PUBLIC_RPC_URL` is missing or contains `localhost` or `127.0.0.1`, when a required contract address is missing, when the chain id is not 84532, or when `NEXT_PUBLIC_ENABLE_LOCAL_WALLET` is `1`. `NEXT_PUBLIC_API_URL` stays unset for the free site. A localhost value in that variable still fails the build.
 
 ## Part A — Import the GitHub repository
 
@@ -58,7 +60,7 @@ Do not add private keys, `DEPLOYER_PRIVATE_KEY`, `KEEPER_*_PRIVATE_KEY`, `ANVIL_
 | `NEXT_PUBLIC_CHAIN_ID` | yes | public | `84532` |
 | `NEXT_PUBLIC_CHAIN_NAME` | yes | public | `Base Sepolia` |
 | `NEXT_PUBLIC_RPC_URL` | yes | public | `https://sepolia.base.org` or your own Base Sepolia HTTPS URL. A URL with an API key becomes visible in the browser. Prefer the public endpoint here. |
-| `NEXT_PUBLIC_API_URL` | yes | public | The origin of the read API, with no path. Example: `https://api.example.com`. Not `http://localhost:4000`. |
+| `NEXT_PUBLIC_API_URL` | leave unset | public | The free site has no indexer. Do not set this to localhost. |
 | `NEXT_PUBLIC_EXPLORER_URL` | yes | public | `https://sepolia.basescan.org` |
 | `NEXT_PUBLIC_POOL_MANAGER_ADDRESS` | yes | public | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` |
 | `NEXT_PUBLIC_POSITION_MANAGER_ADDRESS` | yes | public | `0x4B2C77d209D3405F41a037Ec6c77F7F5b8e2ca80` |
