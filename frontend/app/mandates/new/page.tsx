@@ -198,7 +198,13 @@ export default function CreateMandatePage() {
 
   // ---- draft: restore once per connected wallet, then persist every change -------------------
   useEffect(() => {
-    if (!address) return;
+    if (!address) {
+      setMandateId(null);
+      setVault(undefined);
+      setDraftReady(false);
+      setRestored(false);
+      return;
+    }
     const draft = readMandateDraft(address, publicEnv.chainId);
     if (draft) {
       setForm(draft.form);
@@ -208,12 +214,20 @@ export default function CreateMandatePage() {
       setVault(draft.vault);
       stateRef.current = {vault: draft.vault};
       setRestored(true);
-    } else {
-      setMandateId(randomMandateId());
-      stateRef.current = {};
+      setDraftReady(true);
+      return;
     }
-    setDraftReady(true);
+    setMandateId(null);
+    setVault(undefined);
+    stateRef.current = {};
+    setDraftReady(false);
   }, [address]);
+
+  const prepareDraft = () => {
+    if (!address) return;
+    setMandateId((current) => current ?? randomMandateId());
+    setDraftReady(true);
+  };
 
   useEffect(() => {
     if (!address || !draftReady || !mandateId) return;
@@ -405,6 +419,30 @@ export default function CreateMandatePage() {
           </div>
         }
       />
+
+      <Card className="p-6">
+        <SectionLabel>Before anything is created</SectionLabel>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div>
+            <p className="text-sm font-semibold text-ink">What a mandate is</p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+              Instructions and limits you give keepers for one liquidity position. The contracts reject a proposal that breaks those limits.
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-ink">What creating one does</p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+              Your wallet deploys a vault, deposits two tokens, mints the position, and can fund a separate reward balance. Nothing on this page has done that yet.
+            </p>
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-ink">What you need</p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+              Base Sepolia, test ETH for fees, and the two pool tokens. For this pool those are test USDC and WETH, not RXUSD or RXETH.
+            </p>
+          </div>
+        </div>
+      </Card>
 
       <PageGuide
         steps={[
@@ -599,51 +637,71 @@ export default function CreateMandatePage() {
 
         <aside className="flex flex-col gap-6 lg:sticky lg:top-28 lg:col-span-4 lg:self-start">
           <Panel className="p-6">
-            <div className="mb-5 flex items-center justify-between">
-              <p className="text-label-caps uppercase text-ink-muted">Preview</p>
-              <Badge tone={inRange ? "positive" : "neutral"}>
-                {currentTick === undefined ? "tick unavailable" : inRange ? "in range" : "out of range"}
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-2 gap-5">
+            <p className="text-label-caps uppercase text-ink-muted">Live pool</p>
+            <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
+              Public pool data. It is not your position and it does not mean a mandate exists.
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-5">
               <Stat
                 label="Current tick"
                 value={currentTick ?? "—"}
-                hint={currentTick === undefined ? "waiting for pool" : `price ${priceAtTick(currentTick, decimals0, decimals1).toFixed(4)}`}
+                hint="A tick is a price level used by Uniswap."
               />
-              <Stat label="Initial range" value={range ? `${range.tickLower} … ${range.tickUpper}` : "—"} />
               <Stat
-                label="Range prices"
+                label="Current price"
+                value={currentTick === undefined ? "—" : priceAtTick(currentTick, decimals0, decimals1).toFixed(4)}
+                hint="token1 per token0"
+              />
+              <Stat label="Fee" value={pool ? `${(pool.fee / 10_000).toFixed(2)}%` : "—"} />
+              <Stat label="Tick spacing" value={pool?.tickSpacing ?? "—"} hint="The allowed gap between range edges." />
+            </div>
+          </Panel>
+
+          <Panel className="p-6">
+            <div className="mb-5 flex items-center justify-between">
+              <p className="text-label-caps uppercase text-ink-muted">Draft estimate</p>
+              <Badge tone="neutral">not on chain</Badge>
+            </div>
+            <p className="mb-5 text-[12px] leading-relaxed text-ink-muted">
+              These numbers are calculated from the form. They are not deposited amounts and not a created vault.
+            </p>
+            <div className="grid grid-cols-2 gap-5">
+              <Stat label="Proposed range" value={range ? `${range.tickLower} … ${range.tickUpper}` : "—"} />
+              <Stat
+                label="Proposed prices"
                 value={
                   range
                     ? `${priceAtTick(range.tickLower, decimals0, decimals1).toFixed(3)}–${priceAtTick(range.tickUpper, decimals0, decimals1).toFixed(3)}`
                     : "—"
                 }
-                hint="token1 per token0"
+                hint={currentTick === undefined ? "Waiting for the pool price." : inRange ? "The current price sits inside this draft." : "The current price sits outside this draft."}
               />
-              <Stat label="Liquidity" value={liquidity > 0n ? liquidity.toLocaleString("en-US") : "—"} />
-              <Stat label="Reward cap" value={form.maxKeeperReward || "0"} unit={rewardToken.symbol ?? "RX"} />
-              <Stat label="Escrow" value={form.escrowAmount || "0"} unit={rewardToken.symbol ?? "RX"} />
+              <Stat label="Estimated liquidity" value={liquidity > 0n ? liquidity.toLocaleString("en-US") : "—"} />
+              <Stat label="Draft reward cap" value={form.maxKeeperReward || "0"} unit={rewardToken.symbol ?? "RX"} />
+              <Stat label="Draft escrow" value={form.escrowAmount || "0"} unit={rewardToken.symbol ?? "RX"} />
             </div>
 
             <div className="mt-6 border-t border-line pt-5 text-[12px] leading-relaxed text-ink-muted">
-              <p className="font-medium text-ink">Vault custody</p>
+              <p className="font-medium text-ink">Draft ID — not yet created</p>
               <p className="mt-1">
-                The factory deploys a vault owned by your wallet. That vault — not this page and not a keeper —
-                mints the v4 position, owns the PositionManager NFT, and is the only address that can modify the
-                range.
+                {mandateId
+                  ? "This id lives in this browser so the contract can use the same value. It becomes a mandate only after the creation transactions confirm."
+                  : "No id has been chosen. Opening this page does not create a mandate."}
               </p>
-              <p className="mt-3 flex items-center justify-between gap-2">
-                <span>Mandate id</span>
-                <span className="font-mono text-[11px] text-ink">
-                  {mandateId ? shortAddress(mandateId, 6) : "generating…"}
-                </span>
-              </p>
-              {vault && (
-                <p className="mt-1 flex items-center justify-between gap-2">
-                  <span>Vault</span>
-                  <span className="font-mono text-[11px] text-ink">{shortAddress(vault, 6)}</span>
+              {mandateId && <p className="mt-2 font-mono text-[11px] text-ink">{shortAddress(mandateId, 6)}</p>}
+              {!mandateId && isConnected && (
+                <Button className="mt-4" size="sm" variant="outline" onClick={prepareDraft}>
+                  Prepare a draft
+                </Button>
+              )}
+              {vault && phase === "done" && result && (
+                <p className="mt-3 text-ink">
+                  Confirmed vault {shortAddress(result.vault, 6)}. Position NFT #{result.tokenId}.
+                </p>
+              )}
+              {vault && phase !== "done" && (
+                <p className="mt-3">
+                  This browser saved vault {shortAddress(vault, 6)} from an earlier attempt. That is not a new success. The steps below show what is confirmed.
                 </p>
               )}
             </div>
@@ -668,7 +726,10 @@ export default function CreateMandatePage() {
               )}
 
               {!mounted && <span className="text-[12px] text-ink-muted">Loading wallet…</span>}
-              {mounted && !isConnected && <span className="text-[12px] text-ink-muted">Connect a wallet to submit.</span>}
+              {mounted && !isConnected && <span className="text-[12px] text-ink-muted">Connect a wallet when you are ready to sign. You can read this page first.</span>}
+              {mounted && isConnected && !mandateId && (
+                <span className="text-[12px] text-ink-muted">Prepare a draft before confirming. That click stays in this browser and does not send a transaction.</span>
+              )}
               {mounted && isConnected && !isSupported && (
                 <span className="text-[12px] text-error">Switch to {publicEnv.chainName} first.</span>
               )}

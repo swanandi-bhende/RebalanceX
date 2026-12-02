@@ -18,6 +18,18 @@ across 22 suites (0 failed, three invariant campaigns, both the via-IR default a
 `next build` exits 0, and the keeper self-tests/ABI checks pass. Not audited, testnet-only; see
 [Known limitations](#known-limitations).
 
+## Who it is for
+
+One wallet is the identity. There is no username or password.
+
+| Path | What you can do today | What you cannot do |
+| --- | --- | --- |
+| Invest | Read the limit, then become an LP and own a vault yourself | Deposit into someone else's vault, buy a share of their fees, or open a pooled account |
+| Provide liquidity | Create a single-position mandate or a portfolio, deposit the two pool tokens, set the rules, fund keeper rewards, pause, resume, and exit | Hand the position to a keeper. The vault keeps it |
+| Keeper | Register, stake, propose a range, and execute only if selected | Use the LP wallet as the keeper, or expect a hosted keeper to submit for you |
+
+Base Sepolia (chain id 84532) is required for every signature. Test ETH pays fees. RXUSD and RXETH are demo tokens for portfolios. The single-position pool uses test USDC and WETH. Start at the site and choose a path before connecting a wallet.
+
 ## Problem statement
 
 Concentrated liquidity only earns fees while the price stays inside the position's range, so active

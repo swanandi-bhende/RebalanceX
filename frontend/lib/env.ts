@@ -13,29 +13,39 @@ const optional = (value: string | undefined): string | null => {
   return trimmed ? trimmed : null;
 };
 
-/** Vercel sets this during preview and production builds. It is not a public variable. */
+/**
+ * `VERCEL` is visible to the Node build, not to the browser. Next does not inline it into client
+ * code. URL defaults therefore use `NODE_ENV`, which the browser bundle does receive. A production
+ * page must not fall back to loopback: Chrome treats a fetch to 127.0.0.1 as a request to access
+ * other apps on the device.
+ */
 const onVercel = process.env.VERCEL === "1";
+const isProduction = process.env.NODE_ENV === "production";
+const loopback = /localhost|127\.0\.0\.1/i;
 
-function publicValue(name: string, value: string | null, devDefault: string): string {
-  if (onVercel) {
-    if (!value) {
-      throw new Error(`Missing ${name}. Add it in the Vercel project environment for Production and Preview.`);
+function publicRpcUrl(): string {
+  const configured = optional(process.env.NEXT_PUBLIC_RPC_URL);
+  if (isProduction) {
+    if (onVercel && (!configured || loopback.test(configured))) {
+      throw new Error("NEXT_PUBLIC_RPC_URL must be https://sepolia.base.org on Vercel. A loopback URL makes the browser ask to access other apps on the device.");
     }
-    if (/localhost|127\.0\.0\.1/i.test(value)) {
-      throw new Error(`${name} points at localhost. Set a public URL. Vercel cannot reach a server on your computer.`);
-    }
-    return value;
+    if (!configured || loopback.test(configured)) return "https://sepolia.base.org";
+    return configured;
   }
-  return value ?? devDefault;
+  return configured ?? "http://127.0.0.1:8545";
 }
 
-/** The free public site has no indexer. An empty URL means "do not call an API". Local development still defaults to localhost. */
-function publicApiUrl(value: string | null): string {
-  if (!value) return onVercel ? "" : "http://localhost:4000";
-  if (onVercel && /localhost|127\.0\.0\.1/i.test(value)) {
-    throw new Error("NEXT_PUBLIC_API_URL points at localhost. Leave it unset. The free public site does not use a local API.");
+/** Empty in production when unset or loopback. Local development still defaults to the local API. */
+function publicApiUrl(): string {
+  const configured = optional(process.env.NEXT_PUBLIC_API_URL);
+  if (isProduction) {
+    if (onVercel && configured && loopback.test(configured)) {
+      throw new Error("NEXT_PUBLIC_API_URL points at localhost. Leave it unset on the public site.");
+    }
+    if (!configured || loopback.test(configured)) return "";
+    return configured.replace(/\/$/, "");
   }
-  return value.replace(/\/$/, "");
+  return (configured ?? "http://localhost:4000").replace(/\/$/, "");
 }
 
 const chainIdValue = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 84532);
@@ -49,8 +59,8 @@ if (onVercel && process.env.NEXT_PUBLIC_ENABLE_LOCAL_WALLET === "1") {
 export const publicEnv = {
   chainId: chainIdValue,
   chainName: optional(process.env.NEXT_PUBLIC_CHAIN_NAME) ?? "Base Sepolia",
-  rpcUrl: publicValue("NEXT_PUBLIC_RPC_URL", optional(process.env.NEXT_PUBLIC_RPC_URL), "http://127.0.0.1:8545"),
-  apiUrl: publicApiUrl(optional(process.env.NEXT_PUBLIC_API_URL)),
+  rpcUrl: publicRpcUrl(),
+  apiUrl: publicApiUrl(),
   // An explicitly empty value means the deployment has no block explorer (local anvil), so links
   // are rendered as plain hashes instead of pointing at a testnet explorer that never saw the tx.
   explorerUrl:

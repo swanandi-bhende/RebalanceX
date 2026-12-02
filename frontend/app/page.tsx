@@ -4,6 +4,7 @@ import Link from "next/link";
 import {useState} from "react";
 
 import {FeatureStrip} from "@/components/home/FeatureStrip";
+import {RoleChoice} from "@/components/home/RoleChoice";
 import {PageGuide} from "@/components/help/Guide";
 import {GetTestTokens} from "@/components/onboarding/GetTestTokens";
 import {Badge, StatusBadge} from "@/components/ui/Badge";
@@ -50,9 +51,12 @@ export default function LandingPage() {
               Write the rules once. Keepers compete to move the range. You keep the vault.
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-4">
-              <ButtonLink href="/dashboard">Open the dashboard</ButtonLink>
+              <ButtonLink href="/dashboard">Provide liquidity</ButtonLink>
               <ButtonLink href="/keepers" variant="outline">
-                See the keepers
+                Become a keeper
+              </ButtonLink>
+              <ButtonLink href="/invest" variant="ghost">
+                Invest
               </ButtonLink>
             </div>
           </div>
@@ -65,6 +69,8 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+
+      <RoleChoice />
 
       {/* HERO PRODUCT PANEL */}
       <section className="mx-auto mb-36 w-full max-w-page px-5 sm:px-8">

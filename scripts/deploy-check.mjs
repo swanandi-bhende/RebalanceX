@@ -17,12 +17,12 @@ function status(area, state, detail) {
 }
 
 const envSource = readFileSync("frontend/lib/env.ts", "utf8");
-if (!envSource.includes('process.env.VERCEL === "1"')) {
-  status("frontend", "UNSAFE", "the Vercel configuration guard is missing");
-} else if (!envSource.includes('return onVercel ? ""')) {
-  status("frontend", "UNSAFE", "a Vercel build still requires an API URL");
+if (!envSource.includes('process.env.NODE_ENV === "production"')) {
+  status("frontend", "UNSAFE", "production URL defaults do not use NODE_ENV, so the browser can fall back to localhost");
+} else if (!envSource.includes('return "https://sepolia.base.org"')) {
+  status("frontend", "UNSAFE", "production RPC can still fall back to a local address");
 } else {
-  status("frontend", "READY", "Vercel requires the public RPC and contract addresses, and allows an unset API URL");
+  status("frontend", "READY", "a production browser uses the public RPC and does not call localhost when the API URL is unset");
 }
 
 const v1 = JSON.parse(readFileSync("backend/contracts/deployments/base-sepolia.json", "utf8"));

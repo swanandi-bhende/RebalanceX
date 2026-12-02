@@ -78,8 +78,11 @@ export default function DashboardPage() {
             <ButtonLink href="/mandates/new" size="sm">
               Create mandate
             </ButtonLink>
-            <ButtonLink href="/history" size="sm" variant="outline">
-              Rebalance history
+            <ButtonLink href="/portfolios/new" size="sm" variant="outline">
+              Create portfolio
+            </ButtonLink>
+            <ButtonLink href="/history" size="sm" variant="ghost">
+              History
             </ButtonLink>
           </div>
         }
