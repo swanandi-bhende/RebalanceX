@@ -35,13 +35,17 @@ import {DEMO_KEEPER_NOTE, DEMO_KEEPER_SHORT, demoKeepers, keeperName} from "@/li
 
 function KeeperIdentity({address}: {address: `0x${string}`}) {
   const profile = useKeeperProfile(address);
+  const stakeToken = useTokenMeta(profile.stakeToken ?? undefined);
+  const stakeDecimals = stakeToken.decimals ?? 18;
   const name = keeperName(address);
   return (
     <div className="flex flex-col gap-1">
       <span className="text-[13px] font-medium text-ink">{name ?? "Keeper"} </span>
       <span className="font-mono text-[11px] text-ink-muted">{shortAddress(address, 6)}</span>
       <span className="text-[11px] text-ink-muted">
-        {profile.record ? `${formatTokenAmount(profile.record.availableStake + profile.record.lockedStake, 18, 2)} staked` : "—"}
+        {profile.record
+          ? `${formatTokenAmount(profile.record.availableStake + profile.record.lockedStake, stakeDecimals, 2)} staked`
+          : "—"}
       </span>
     </div>
   );
@@ -58,6 +62,10 @@ export default function KeepersPage() {
   const submissions = useKeeperSubmissions(address);
   const rewardToken = useTokenMeta(configured.rewardToken ?? undefined);
   const rewardDecimals = rewardToken.decimals ?? 18;
+  // The registry reports its stake token. On Base Sepolia that is WETH, while the reward escrow
+  // still pays the mandate reward token, so the two must be read separately.
+  const stakeToken = useTokenMeta(profile.stakeToken ?? undefined);
+  const stakeDecimals = stakeToken.decimals ?? 18;
 
   const minStake = profile.minStake ?? 5_000_000_000_000_000_000n;
   const [amount, setAmount] = useState("5");
@@ -74,21 +82,23 @@ export default function KeepersPage() {
 
   const parsedAmount = (() => {
     try {
-      return parseUnits(amount || "0", 18);
+      return parseUnits(amount || "0", stakeDecimals);
     } catch {
       return 0n;
     }
   })();
 
-  const canWrite = Boolean(address && configured.keeperRegistry && configured.rewardToken && isSupported && !tx.isBusy);
+  const canWrite = Boolean(
+    address && configured.keeperRegistry && profile.stakeToken && isSupported && !tx.isBusy,
+  );
 
   const register = async () => {
-    if (!address || !configured.keeperRegistry || !configured.rewardToken || parsedAmount <= 0n) return;
+    if (!address || !configured.keeperRegistry || !profile.stakeToken || parsedAmount <= 0n) return;
     setError(null);
     try {
       setPendingLabel("Approving stake…");
       await tx.sendAsync({
-        address: configured.rewardToken,
+        address: profile.stakeToken,
         abi: erc20Abi,
         functionName: "approve",
         args: [configured.keeperRegistry, parsedAmount],
@@ -109,12 +119,12 @@ export default function KeepersPage() {
   };
 
   const addStake = async () => {
-    if (!address || !configured.keeperRegistry || !configured.rewardToken || parsedAmount <= 0n) return;
+    if (!address || !configured.keeperRegistry || !profile.stakeToken || parsedAmount <= 0n) return;
     setError(null);
     try {
       setPendingLabel("Approving stake…");
       await tx.sendAsync({
-        address: configured.rewardToken,
+        address: profile.stakeToken,
         abi: erc20Abi,
         functionName: "approve",
         args: [configured.keeperRegistry, parsedAmount],
@@ -345,7 +355,7 @@ export default function KeepersPage() {
       <PageHeader
         eyebrow="Keeper dashboard"
         title="Compete for the range"
-        description="This is the single-position keeper market. Stake the reward token shown here, then propose a range. Portfolio keepers use a separate registry and stake RXUSD under portfolio rounds."
+        description="This is the single-position keeper market. It stakes WETH, the token this registry reports, not the USDC mandate reward. Portfolio keepers use a separate registry and stake RXUSD under portfolio rounds."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="warning">demo identities</Badge>
@@ -362,7 +372,7 @@ export default function KeepersPage() {
       <PageGuide
         steps={[
           {title: "Use a keeper wallet", body: "Do not use the LP wallet. This wallet stakes, proposes, and executes. It never receives the position NFT."},
-          {title: "Register and stake", body: "This registry's stake token is the mandate reward token. On this deployment that is USDC. The portfolio registry is separate and uses RXUSD."},
+          {title: "Register and stake", body: "This registry stakes WETH on Base Sepolia. Approve WETH; the USDC reward is held separately by the escrow. Portfolio keepers use the separate registry and stake RXUSD."},
           {title: "Find an open round", body: "A round exists only after the mandate trigger is met. This page lists those rounds. It does not open one for you."},
           {title: "Submit, then execute only if selected", body: "A rejected proposal stays rejected. Only the selected keeper can execute, and only before the deadline. The reward is paid from escrow."},
         ]}
@@ -400,12 +410,28 @@ export default function KeepersPage() {
                 <Stat label="Eligible" value={eligible ? "yes" : "no"} />
                 <Stat
                   label="Staked"
-                  value={formatTokenAmount(record ? record.availableStake + record.lockedStake : undefined, 18, 2)}
-                  unit="RX"
+                  value={formatTokenAmount(
+                    record ? record.availableStake + record.lockedStake : undefined,
+                    stakeDecimals,
+                    2,
+                  )}
+                  unit={stakeToken.symbol ?? "stake"}
                 />
-                <Stat label="Locked stake" value={formatTokenAmount(record?.lockedStake, 18, 2)} unit="RX" />
-                <Stat label="Available" value={formatTokenAmount(record?.availableStake, 18, 2)} unit="RX" />
-                <Stat label="Pending unstake" value={formatTokenAmount(record?.pendingUnstake, 18, 2)} unit="RX" />
+                <Stat
+                  label="Locked stake"
+                  value={formatTokenAmount(record?.lockedStake, stakeDecimals, 2)}
+                  unit={stakeToken.symbol ?? "stake"}
+                />
+                <Stat
+                  label="Available"
+                  value={formatTokenAmount(record?.availableStake, stakeDecimals, 2)}
+                  unit={stakeToken.symbol ?? "stake"}
+                />
+                <Stat
+                  label="Pending unstake"
+                  value={formatTokenAmount(record?.pendingUnstake, stakeDecimals, 2)}
+                  unit={stakeToken.symbol ?? "stake"}
+                />
               </div>
 
               {record && record.registeredAt > 0 && (
@@ -422,7 +448,7 @@ export default function KeepersPage() {
               </p>
               <Field
                 label="Stake amount"
-                hint={`Minimum ${formatTokenAmount(minStake, 18, 2)} RX. ${registered ? "Top-ups become available stake immediately." : "Two transactions: approve, then register."}`}
+                hint={`Minimum ${formatTokenAmount(minStake, stakeDecimals, 2)} ${stakeToken.symbol ?? "stake"}. ${registered ? "Top-ups become available stake immediately." : "Two transactions: approve, then register."}`}
               >
                 <TextInput value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
               </Field>
@@ -448,7 +474,11 @@ export default function KeepersPage() {
                 <Stat label="Successful executions" value={record?.successfulExecutions ?? 0} />
                 <Stat label="Expired commitments" value={record?.expiredCommitments ?? 0} />
                 <Stat label="Success rate" value={`${(profile.successRateBps / 100).toFixed(1)}%`} />
-                <Stat label="Rewards earned" value={formatTokenAmount(record?.totalRewardsEarned, 18, 3)} unit="RX" />
+                <Stat
+                  label="Rewards earned"
+                  value={formatTokenAmount(record?.totalRewardsEarned, rewardDecimals, 3)}
+                  unit={rewardToken.symbol ?? "reward"}
+                />
                 <Stat label="Selections" value={`${selections} / ${rows.length}`} hint="selected vs submitted" />
               </div>
             </Card>
