@@ -305,12 +305,12 @@ export default function PortfolioDashboardPage() {
   const poolInfo = useMemo(() => {
     const map = new Map<string, {fee: number; tickSpacing: number; enabled: boolean}>();
     poolIds.forEach((poolId, index) => {
-      const row = resultAt<{key: {fee: number; tickSpacing: number}; supported: boolean}>(poolConfigQuery.data, index);
+      const row = resultAt<readonly [{fee: number; tickSpacing: number}, boolean]>(poolConfigQuery.data, index);
       if (row) {
         map.set(poolId.toLowerCase(), {
-          fee: Number(row.key.fee),
-          tickSpacing: Number(row.key.tickSpacing),
-          enabled: Boolean(row.supported),
+          fee: Number(row[0].fee),
+          tickSpacing: Number(row[0].tickSpacing),
+          enabled: Boolean(row[1]),
         });
       }
     });

@@ -10,7 +10,7 @@ part of the documentation.
 | --- | --- | --- |
 | Website | Vercel Hobby | live at the URL below |
 | Contracts | Base Sepolia | deployed; never redeploy to view the site |
-| Chain reads and wallet writes | `https://sepolia.base.org` and the visitor's wallet | live |
+| Chain reads and wallet writes | PublicNode with `https://sepolia.base.org` fallback, and the visitor's wallet | live |
 | History, LP and portfolio pages | Vercel Hobby and the public RPC | live; rounds are read from both coordinators |
 | Indexer | optional, not hosted | adds execution transaction hashes; needs a persistent disk |
 | Read API | optional, not hosted | run locally; it reads the indexer snapshot |
@@ -19,15 +19,16 @@ part of the documentation.
 
 Live site: [https://rebalance-x-uniswap.vercel.app](https://rebalance-x-uniswap.vercel.app)
 
-The browser reads RXUSD and RXETH balances, vaults and rounds directly from the chain. Wallet
-actions are signed by the visitor and sent to Base Sepolia. The history page enumerates
+The browser reads RXUSD and RXETH balances, vaults and rounds directly from the chain. Reads try
+`https://base-sepolia-rpc.publicnode.com` first and fall back to `https://sepolia.base.org`; wallet
+network setup advertises both endpoints. Wallet actions are signed by the visitor and sent to Base Sepolia. The history page enumerates
 `roundCount()` and `getRound()` on the single-position coordinator and on the portfolio coordinator,
 so it lists real rounds on the live site without a backend. The contracts do not store the
 transaction hash, so that column stays empty; only the optional indexer records it. The current
-portfolio detail, keeper portfolio and round detail pages have client-side read issues in the live
-deployment. Local fixes for the recorded portfolio's mandate, vault lookup and V2 round reads are
-pending publication; verify those pages in a browser after publishing. RXUSD and RXETH are test tokens
-with no monetary value.
+portfolio detail and V2 round detail pages in the currently accessible deployment have client-side
+read issues. The checked-out source now fixes those crashes, adds a Base Sepolia RPC fallback and
+routes V2 vault addresses to their portfolio view. Those changes are not live until a new frontend
+deployment is published. RXUSD and RXETH are test tokens with no monetary value.
 
 ## 2. Vercel environment variables
 

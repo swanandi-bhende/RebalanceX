@@ -163,15 +163,6 @@ export default function RoundPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
 
-  if (
-    portfolioRound &&
-    numericRoundId !== undefined &&
-    portfolioRound.roundId === numericRoundId &&
-    portfolioRound.portfolioId !== `0x${"0".repeat(64)}`
-  ) {
-    return <PortfolioRoundResult round={portfolioRound} proposals={portfolioProposals} />;
-  }
-
   const data = detail.data;
   const round = data?.round;
   const mandate = data?.mandate;
@@ -212,6 +203,15 @@ export default function RoundPage() {
       };
     });
   }, [mandate, round, proposals, data?.tick]);
+
+  if (
+    portfolioRound &&
+    numericRoundId !== undefined &&
+    portfolioRound.roundId === numericRoundId &&
+    portfolioRound.portfolioId !== `0x${"0".repeat(64)}`
+  ) {
+    return <PortfolioRoundResult round={portfolioRound} proposals={portfolioProposals} />;
+  }
 
   const winner = rows.find((row) => row.proposal.proposalId === round?.selectedProposalId);
   const isWinnerKeeper =

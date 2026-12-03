@@ -1,4 +1,4 @@
-import {createPublicClient, encodeFunctionData, http, parseEther, type Address, type Hex} from "viem";
+import {createPublicClient, encodeFunctionData, fallback, http, parseEther, type Address, type Hex} from "viem";
 import {baseSepolia} from "viem/chains";
 
 import {TEST_TOKENS} from "./testTokens";
@@ -15,7 +15,7 @@ export const BASE_SEPOLIA_WALLET_CHAIN = {
   chainId: BASE_SEPOLIA_CHAIN_ID_HEX,
   chainName: "Base Sepolia",
   nativeCurrency: {name: "Ether", symbol: "ETH", decimals: 18},
-  rpcUrls: ["https://sepolia.base.org"],
+  rpcUrls: ["https://base-sepolia-rpc.publicnode.com", "https://sepolia.base.org"],
   blockExplorerUrls: ["https://sepolia.basescan.org"],
 } as const;
 
@@ -39,7 +39,7 @@ export const MINT_SELECTOR = "0x40c10f19" as const;
 /** Reads and receipts for demo-token mints. Always Base Sepolia, never the wallet's currently selected chain. */
 export const baseSepoliaClient = createPublicClient({
   chain: baseSepolia,
-  transport: http("https://sepolia.base.org"),
+  transport: fallback([http("https://base-sepolia-rpc.publicnode.com"), http("https://sepolia.base.org")]),
 });
 
 export type WalletRequest = (args: {

@@ -51,7 +51,7 @@ const overlay = {
   RPC_URL: rpc,
   NEXT_PUBLIC_CHAIN_ID: "84532",
   NEXT_PUBLIC_CHAIN_NAME: "Base Sepolia",
-  NEXT_PUBLIC_RPC_URL: "https://sepolia.base.org",
+  NEXT_PUBLIC_RPC_URL: "https://base-sepolia-rpc.publicnode.com",
   NEXT_PUBLIC_EXPLORER_URL: "https://base-sepolia.blockscout.com",
   NEXT_PUBLIC_API_URL: "http://localhost:4000",
   NEXT_PUBLIC_ENABLE_LOCAL_WALLET: "0",

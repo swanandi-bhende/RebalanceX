@@ -33,7 +33,8 @@ test("Base Sepolia decimal and hex chain ids match", () => {
   assert.equal(isBaseSepoliaChain("0x14a34"), true);
   assert.equal(isBaseSepoliaChain(1), false);
   assert.equal(isBaseSepoliaChain(8453), false);
-  assert.equal(BASE_SEPOLIA_WALLET_CHAIN.rpcUrls[0], "https://sepolia.base.org");
+  assert.equal(BASE_SEPOLIA_WALLET_CHAIN.rpcUrls[0], "https://base-sepolia-rpc.publicnode.com");
+  assert.equal(BASE_SEPOLIA_WALLET_CHAIN.rpcUrls[1], "https://sepolia.base.org");
   assert.equal(BASE_SEPOLIA_WALLET_CHAIN.nativeCurrency.symbol, "ETH");
   assert.equal(BASE_SEPOLIA_WALLET_CHAIN.blockExplorerUrls[0], "https://sepolia.basescan.org");
 });
@@ -89,7 +90,7 @@ test("an unknown chain is added, then the switch is retried, then eth_chainId is
       added = true;
       const param = (params as readonly {chainId: string; rpcUrls: string[]}[])[0];
       assert.equal(param.chainId, "0x14a34");
-      assert.equal(param.rpcUrls[0], "https://sepolia.base.org");
+      assert.equal(param.rpcUrls[0], "https://base-sepolia-rpc.publicnode.com");
       return null;
     }
     throw new Error(method);

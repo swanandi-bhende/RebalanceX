@@ -1,10 +1,9 @@
-import {createPublicClient, http} from "viem";
+import {createPublicClient} from "viem";
 
-import {supportedChain} from "./chain";
-import {publicEnv} from "./env";
+import {publicRpcTransport, supportedChain} from "./chain";
 
 /** Read-only client for receipts and direct reads outside React Query. */
 export const publicClient = createPublicClient({
   chain: supportedChain,
-  transport: http(publicEnv.rpcUrl),
+  transport: publicRpcTransport,
 });

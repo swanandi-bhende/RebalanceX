@@ -36,7 +36,7 @@ export default function MandatePage() {
   const rules = mandate.parameters;
   const vault = mandate.vaultState;
   const isPaused = mandate.status === "Paused";
-  const canToggle = Boolean(registry) && mandate.status !== "Closed" && isSupported && mounted;
+  const canToggle = source === "live" && Boolean(registry) && mandate.status !== "Closed" && isSupported && mounted;
 
   const toggle = () => {
     if (!registry) return;
@@ -112,6 +112,13 @@ export default function MandatePage() {
           proposal cannot execute. Only the connected owner can send those transactions.
         </p>
       </PageGuide>
+
+      {source === "sample" && (
+        <Card className="border-amber-300 bg-amber-50 p-5 text-sm text-amber-950">
+          This mandate could not be loaded from the configured read API. Example values are shown for layout only;
+          controls are disabled and no action can be sent from this page.
+        </Card>
+      )}
 
       <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
 

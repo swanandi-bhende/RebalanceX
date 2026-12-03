@@ -68,7 +68,7 @@ else status("node", "READY", `Node ${process.versions.node}`);
 
 status("indexer", "NOT HOSTED", "no free host keeps a persistent indexer running without a card or a paid plan");
 status("keepers", "NOT HOSTED", "the public site does not start keepers and does not submit transactions");
-status("rpc", "READY", "https://sepolia.base.org is the free public Base Sepolia endpoint");
+status("rpc", "READY", "PublicNode is tried first, with https://sepolia.base.org as fallback");
 
 console.log(lines.join("\n"));
 if (failed) {
