@@ -402,9 +402,11 @@ export default function PortfolioDashboardPage() {
   const currentWeights = allocationData?.current.weightBps ?? [];
   const targetWeights = allocationData?.target.weightBps.length
     ? allocationData.target.weightBps
-    : allocation
-      ? [...allocation.targetWeightBps]
-      : [];
+    : chainMandate?.targetWeightBps.length
+      ? [...chainMandate.targetWeightBps]
+      : allocation
+        ? [...allocation.targetWeightBps]
+        : [];
 
   const managementLocked = activeRoundId > 0;
   const status = portfolioStatusName(statusCode);
@@ -431,12 +433,13 @@ export default function PortfolioDashboardPage() {
   const openRound = openRoundQuery.data?.data;
 
   // ---- one-time form initialisation from confirmed chain state ----------------------------
-  const allocationKey = `${allocation?.updatedAt ?? 0}:${positions.length}`;
+  const allocationKey = `${chainMandate?.version ?? 0}:${allocation?.updatedAt ?? 0}:${positions.length}`;
   useEffect(() => {
-    if (!allocation) return;
-    const targets = allocation.targetWeightBps.length === positions.length ? allocation.targetWeightBps : equalWeights(positions.length);
+    if (positions.length === 0 || (!allocation && !chainMandate)) return;
+    const savedTargets = chainMandate?.targetWeightBps.length ? chainMandate.targetWeightBps : allocation?.targetWeightBps ?? [];
+    const targets = savedTargets.length === positions.length ? savedTargets : equalWeights(positions.length);
     setWeightsInput(targets.map((weight) => String(weight)));
-    setDeviationInput(String(allocation.maxWeightDeviationBps));
+    setDeviationInput(String(chainMandate?.maxWeightDeviationBps ?? allocation?.maxWeightDeviationBps ?? 500));
   }, [allocationKey]);
 
   const budgetKey = budget ? `${budget.maxPositions}:${budget.maxPortfolioAmount0}:${budget.maxTurnoverBps}` : "";
@@ -1003,7 +1006,7 @@ export default function PortfolioDashboardPage() {
                         </td>
                         <td className="py-2 pr-2 font-mono text-[10px]">{position.liquidity.toLocaleString("en-US")}</td>
                         <td className="py-2 pr-2">
-                          {weightToPct(currentWeights[position.slot] ?? 0)}
+                          {weightToPct(currentWeights[position.slot] ?? null)}
                           <span className="block text-ink-muted">target {weightToPct(targetWeights[position.slot] ?? null)}</span>
                         </td>
                       </tr>
@@ -1024,21 +1027,21 @@ export default function PortfolioDashboardPage() {
             <SectionLabel>Allocation: current vs target</SectionLabel>
             <div className="mt-4 space-y-3">
               {enriched.map((position) => {
-                const current = currentWeights[position.slot] ?? 0;
+                const current = currentWeights[position.slot] ?? null;
                 const target = targetWeights[position.slot] ?? null;
-                const delta = target === null ? null : current - target;
+                const delta = target === null || current === null ? null : current - target;
                 const band = allocationData?.target.maxDeviationBps ?? chainMandate?.maxWeightDeviationBps ?? null;
                 return (
                   <div key={position.positionId}>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-ink">Slot {position.slot}</span>
                       <span className={delta !== null && band !== null && Math.abs(delta) > band ? "text-error" : "text-ink-muted"}>
-                        {weightToPct(current)} live · {target === null ? "no target" : `${weightToPct(target)} target`}
+                        {current === null ? "current mix unavailable" : `${weightToPct(current)} live`} · {target === null ? "no target" : `${weightToPct(target)} target`}
                         {delta !== null && ` (${signed(delta)} bps)`}
                       </span>
                     </div>
                     <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-variant">
-                      <div className="h-full bg-ink/70" style={{width: `${Math.min(100, current / 100)}%`}} />
+                      <div className={`h-full ${current === null ? "bg-surface-variant" : "bg-ink/70"}`} style={{width: `${Math.min(100, (current ?? 0) / 100)}%`}} />
                     </div>
                   </div>
                 );

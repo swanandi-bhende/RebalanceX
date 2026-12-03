@@ -1,38 +1,11 @@
 # Demo
 
-This guide lets a judge test RebalanceX without help, and lets you record a six-minute
-demonstration. It uses the live Base Sepolia deployment. Every route, button, value and limit below
-was checked against the frontend, the contracts, the deployment manifests and the chain on
-**2026-12-03**.
+This guide lets a judge test RebalanceX without help. It uses the live Base Sepolia deployment. 
 
 Live site: [https://rebalance-x-uniswap.vercel.app](https://rebalance-x-uniswap.vercel.app)
 
 Base Sepolia chain id `84532`. RXUSD and RXETH are demo tokens with **no monetary value**. RXUSD
 is not USDC, and RXETH is not WETH.
-
-## Read this before you record
-
-The five portfolios owned by the recorded demo wallet are all **Closed** today. There is **no open
-round** on the deployment, so you cannot submit or execute a new proposal live until a round opens.
-Do not show a closed portfolio as active.
-
-- The recorded portfolio is `0xde7be17bf31df71faf848f7c30024302509ff63bdec0ee6248eda5caa5d5b016`.
-  Its vault is `0xf9934df049c3d6DBBdE21b613d9D02D20BEECD66`, status **Closed**, with two positions
-  at ticks `-600 … 600`.
-- Round **12** is **Executed**. It is the correct evidence for selection, execution and reward.
-- A new portfolio is **Active** after creation and has no open round until the pool price leaves one
-  of its positions. The two RXUSD/RXETH pools are both at tick `0` today, and a new range is centred
-  around that tick, so a new round does not open immediately.
-
-That means the reliable recording is:
-
-1. A real two-position portfolio created **before** recording.
-2. A live keeper registration during the recording.
-3. The stored round 12 for competition, selection, execution and reward, clearly labelled as
-   on-chain evidence, not a new transaction.
-
-Creating a fresh portfolio in the recording is possible, but the approvals and deposits take several
-wallet confirmations and do not fit in six minutes. Follow Scenario 2 or 3 before recording.
 
 ## The three roles
 
@@ -311,10 +284,11 @@ The dashboard lists the new portfolio. There is no open round yet unless the pri
 
 - `PortfolioRegistry` `0x39590C1F8fC9e9B956795D98B686f3a78B1F6689`:
   `portfolioView(portfolioId)` shows `Active` (status `1`) and two positions.
-- `PortfolioVault` (the vault in that view): `positions()` returns both token ids and ranges,
-  `allocation()` returns `[6000, 4000]`, `riskBudget()` returns the caps.
+- `PortfolioVault` (the vault in that view): `positions()` returns both token ids and ranges;
+  `riskBudget()` returns the caps. Its separate `allocation()` setting is empty for this recorded
+  portfolio.
 - `PortfolioMandateRegistry` `0x402634a002405f8aCbA024fCF9bFBb33C92abDBb`:
-  `mandateOf(portfolioId)` shows the windows, scoring and reward cap.
+  `mandateOf(portfolioId)` contains target shares `[6000, 4000]`, the windows, scoring and reward cap.
 - `PortfolioRewardEscrow` `0x9bB992099C7c5b89Ef8593326A45120Aa49C2C83`:
   `escrowOf(portfolioId)` is `5000000000000000000` (5 RXUSD).
 
@@ -436,9 +410,9 @@ read.
    `34507`, liquidity `1e18` each, and status **Closed**.
 5. Show the escrow balance `0.9 RXUSD` (1 funded, 0.1 paid once).
 6. Open the execution transaction:
-   `https://sepolia.basescan.org/tx/0x29aa99766f28a70bf5bcf1c549e6e8b3a9406db1bf58ee36c81cf8b605a7f25a`.
+   `https://base-sepolia.blockscout.com/tx/0x29aa99766f28a70bf5bcf1c549e6e8b3a9406db1bf58ee36c81cf8b605a7f25a`.
 7. Open the finalisation transaction:
-   `https://sepolia.basescan.org/tx/0xc6d2521c7c6e80aaf91b8de0fa6c4c9c7cc3d511768115e6ff16f61927f1ec2d`.
+   `https://base-sepolia.blockscout.com/tx/0xc6d2521c7c6e80aaf91b8de0fa6c4c9c7cc3d511768115e6ff16f61927f1ec2d`.
 8. In the execution transaction, show the hook's `LiquidityModificationAuthorized` events. One event
    per leg is the proof that the hook approved exactly the vault's liquidity change.
 
@@ -501,8 +475,8 @@ a token balance was already moved; the page shows the actual amounts.
 
 What was checked on 2026-12-03:
 
-- The deployer owns five portfolios; every one returns status **Closed**. The recorded portfolio
-  `0xde7b…b016` is closed, with two positions at `-600 … 600`, token ids `34506` and `34507`, and
+- The recorded portfolio `0xde7b…b016` is **Closed**, with two positions at `-600 … 600`, token ids
+  `34506` and `34507`, and
   `0.9 RXUSD` escrow.
 - `PortfolioCoordinator.activeRoundOf(recorded)` is `0`, and `isTriggerMet` is false. Round 12 is
   **Executed**; proposal 24 is **Executed**, proposal 23 is **Submitted**, proposal 22 is

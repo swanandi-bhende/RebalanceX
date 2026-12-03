@@ -23,8 +23,11 @@ The browser reads RXUSD and RXETH balances, vaults and rounds directly from the 
 actions are signed by the visitor and sent to Base Sepolia. The history page enumerates
 `roundCount()` and `getRound()` on the single-position coordinator and on the portfolio coordinator,
 so it lists real rounds on the live site without a backend. The contracts do not store the
-transaction hash, so that column stays empty; only the optional indexer records it. A portfolio page
-works from its URL. RXUSD and RXETH are test tokens with no monetary value.
+transaction hash, so that column stays empty; only the optional indexer records it. The current
+portfolio detail, keeper portfolio and round detail pages have client-side read issues in the live
+deployment. Local fixes for the recorded portfolio's mandate, vault lookup and V2 round reads are
+pending publication; verify those pages in a browser after publishing. RXUSD and RXETH are test tokens
+with no monetary value.
 
 ## 2. Vercel environment variables
 

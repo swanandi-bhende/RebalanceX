@@ -4,7 +4,7 @@ import {useQueryClient} from "@tanstack/react-query";
 import Link from "next/link";
 import {useParams} from "next/navigation";
 import {useMemo, useState} from "react";
-import {useAccount} from "wagmi";
+import {useAccount, useReadContract, useReadContracts} from "wagmi";
 
 import {PageGuide} from "@/components/help/Guide";
 import {TxStatus} from "@/components/tx/TxStatus";
@@ -25,6 +25,88 @@ import {coordinatorAbi} from "@/lib/abis";
 import {formatScore, formatTokenAmount, shortAddress} from "@/lib/format";
 import {DEMO_KEEPER_SHORT, keeperName} from "@/lib/keepers";
 import {checkEligibility, computeScore} from "@/lib/score";
+import {hasAddress, publicEnv} from "@/lib/env";
+import {
+  portfolioCoordinatorAbi,
+  PORTFOLIO_PROPOSAL_STATUS,
+  PORTFOLIO_ROUND_STATUS,
+} from "@/lib/portfolioAbis";
+
+type PortfolioRoundView = {
+  roundId: bigint;
+  portfolioId: `0x${string}`;
+  vault: `0x${string}`;
+  mandateVersion: number;
+  portfolioVersion: number;
+  membershipVersion: number;
+  openedAt: bigint;
+  proposalDeadline: bigint;
+  executionDeadline: bigint;
+  selectedProposalId: bigint;
+  proposalCount: number;
+  status: number;
+};
+
+type PortfolioProposalView = {
+  proposalId: bigint;
+  keeper: `0x${string}`;
+  submittedAt: bigint;
+  status: number;
+  breakdown: {score: bigint};
+  plan: {
+    requestedReward: bigint;
+    positions: {slot: number; tickLower: number; tickUpper: number; targetWeightBps: number}[];
+  };
+};
+
+function PortfolioRoundResult({round, proposals}: {round: PortfolioRoundView; proposals: PortfolioProposalView[]}) {
+  const selected = round.selectedProposalId !== 0n ? round.selectedProposalId.toString() : null;
+
+  return <div className="mx-auto flex w-full max-w-page flex-col gap-8 px-5 pt-6 sm:px-8">
+    <PageHeader
+      eyebrow={`Portfolio round #${round.roundId}`}
+      title="Keeper proposals"
+      description="This round is read from the portfolio coordinator on Base Sepolia. Compare the stored proposals and their scores."
+      actions={<div className="flex items-center gap-2"><StatusBadge status={PORTFOLIO_ROUND_STATUS[round.status] ?? "Unknown"} /><Badge tone="neutral">onchain</Badge></div>}
+    />
+    <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Stat label="Proposals" value={round.proposalCount} />
+      <Stat label="Selected proposal" value={selected ?? "None"} />
+      <Stat label="Opened" value={<RelativeTime unix={Number(round.openedAt)} />} />
+      <Stat label="Proposal deadline" value={<RelativeTime unix={Number(round.proposalDeadline)} mode={round.status === 1 ? "countdown" : "ago"} />} />
+    </section>
+    <Card className="overflow-hidden p-0">
+      <div className="divide-y divide-line">
+        {proposals.map((proposal) => {
+          const isSelected = proposal.proposalId === round.selectedProposalId;
+          const status = PORTFOLIO_PROPOSAL_STATUS[proposal.status] ?? "Unknown";
+          return <article key={proposal.proposalId.toString()} className={`p-5 sm:p-6 ${isSelected ? "bg-emerald-50/70" : ""}`}>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold text-ink">Proposal {proposal.proposalId.toString()} · {keeperName(proposal.keeper) ?? "Independent keeper"}</p>
+                <p className="mt-1 font-mono text-sm text-ink-muted">{shortAddress(proposal.keeper, 6)}</p>
+              </div>
+              <div className="flex items-center gap-2"><StatusBadge status={status} />{isSelected && <Badge tone="accent">selected</Badge>}</div>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div><p className="text-sm text-ink-muted">Requested reward</p><p className="mt-1 font-mono text-ink">{formatTokenAmount(proposal.plan.requestedReward, 18, 4)} RXUSD</p></div>
+              <div><p className="text-sm text-ink-muted">Stored score</p><p className="mt-1 font-mono text-ink">{proposal.status === 4 ? "Not scored" : formatScore(proposal.breakdown.score)}</p></div>
+              <div><p className="text-sm text-ink-muted">Submitted</p><p className="mt-1 text-ink"><RelativeTime unix={Number(proposal.submittedAt)} /></p></div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {proposal.plan.positions.map((position) => <span key={position.slot} className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink">
+                Slot {position.slot}: <span className="font-mono">{position.tickLower} … {position.tickUpper}</span> · {position.targetWeightBps / 100}%
+              </span>)}
+            </div>
+          </article>;
+        })}
+        {proposals.length === 0 && <p className="p-6 text-sm text-ink-muted">No proposals were recorded for this round.</p>}
+      </div>
+    </Card>
+    <p className="text-sm text-ink-muted">Portfolio <Link href={`/portfolios/${round.portfolioId}`} className="font-mono underline underline-offset-2">{shortAddress(round.portfolioId, 6)}</Link> · vault <Link href={`/positions/${round.vault}`} className="font-mono underline underline-offset-2">{shortAddress(round.vault, 5)}</Link></p>
+    <p className="text-sm text-ink-muted">Rejected proposals are stored onchain but are not ranked. Only a selected keeper may execute a selected plan.</p>
+  </div>;
+}
 
 /**
  * Proposal comparison, read entirely from the coordinator.
@@ -37,11 +119,58 @@ export default function RoundPage() {
   const params = useParams<{id: string}>();
   const roundId = params?.id;
   const detail = useRoundDetail(roundId);
+  const portfolioCoordinator = hasAddress(publicEnv.addresses.portfolioCoordinator)
+    ? publicEnv.addresses.portfolioCoordinator
+    : null;
+  const numericRoundId = roundId && /^\d+$/.test(roundId) ? BigInt(roundId) : undefined;
+  const portfolioRoundRead = useReadContract({
+    address: portfolioCoordinator ?? undefined,
+    abi: portfolioCoordinatorAbi,
+    functionName: "getRound",
+    args: numericRoundId !== undefined ? [numericRoundId] : undefined,
+    query: {enabled: Boolean(portfolioCoordinator && numericRoundId !== undefined)},
+  });
+  const portfolioRound = portfolioRoundRead.data as PortfolioRoundView | undefined;
+  const portfolioProposalIdsRead = useReadContract({
+    address: portfolioCoordinator ?? undefined,
+    abi: portfolioCoordinatorAbi,
+    functionName: "getRoundProposals",
+    args: numericRoundId !== undefined ? [numericRoundId] : undefined,
+    query: {enabled: Boolean(portfolioCoordinator && numericRoundId !== undefined && portfolioRound?.roundId === numericRoundId && portfolioRound.portfolioId !== `0x${"0".repeat(64)}`)},
+  });
+  const portfolioProposalIds = (portfolioProposalIdsRead.data as readonly bigint[] | undefined) ?? [];
+  const portfolioProposalsRead = useReadContracts({
+    allowFailure: true,
+    contracts: portfolioCoordinator && numericRoundId !== undefined
+      ? portfolioProposalIds.map((proposalId) => ({
+        address: portfolioCoordinator,
+        abi: portfolioCoordinatorAbi,
+        functionName: "getProposal" as const,
+        args: [numericRoundId, proposalId] as const,
+      }))
+      : [],
+    query: {enabled: Boolean(portfolioCoordinator && portfolioProposalIds.length > 0)},
+  });
+  const portfolioProposals = useMemo(
+    () => (portfolioProposalsRead.data ?? []).flatMap((result) =>
+      result.status === "success" ? [result.result as unknown as PortfolioProposalView] : [],
+    ),
+    [portfolioProposalsRead.data],
+  );
   const {address} = useAccount();
   const {isSupported} = useNetwork();
   const tx = useContractWrite();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+
+  if (
+    portfolioRound &&
+    numericRoundId !== undefined &&
+    portfolioRound.roundId === numericRoundId &&
+    portfolioRound.portfolioId !== `0x${"0".repeat(64)}`
+  ) {
+    return <PortfolioRoundResult round={portfolioRound} proposals={portfolioProposals} />;
+  }
 
   const data = detail.data;
   const round = data?.round;

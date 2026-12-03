@@ -112,7 +112,16 @@ export default function KeeperPortfolioRoundPage() {
     args: portfolioId ? [portfolioId] : undefined,
     query: {enabled: Boolean(registry && portfolioId), refetchInterval: 12_000},
   });
-  const vault = ((view.data as {vault?: Address} | undefined)?.vault ?? null) as Address | null;
+  // portfolioView exposes portfolio metadata, not the vault address. Resolve custody through
+  // the registry's dedicated vaultOf mapping so the keeper page can load positions for any id.
+  const vaultRead = useReadContract({
+    address: registry ?? undefined,
+    abi: portfolioRegistryAbi,
+    functionName: "vaultOf",
+    args: portfolioId ? [portfolioId] : undefined,
+    query: {enabled: Boolean(registry && portfolioId), refetchInterval: 12_000},
+  });
+  const vault = (vaultRead.data as Address | undefined) ?? null;
   const statusCode = Number((view.data as {status?: number} | undefined)?.status ?? 0);
   const portfolioVersion = Number((view.data as {version?: number} | undefined)?.version ?? 0);
   const membershipVersion = Number((view.data as {membershipVersion?: number} | undefined)?.membershipVersion ?? 0);
@@ -133,13 +142,6 @@ export default function KeeperPortfolioRoundPage() {
     liquidity: bigint;
     targetWeightBps: number;
   }[];
-  const allocationRead = useReadContract({
-    address: vault ?? undefined,
-    abi: portfolioVaultAbi,
-    functionName: "allocation",
-    query: {enabled: Boolean(vault)},
-  });
-  const allocation = allocationRead.data as readonly [readonly number[], number, number] | undefined;
   const budgetRead = useReadContract({
     address: vault ?? undefined,
     abi: portfolioVaultAbi,
@@ -643,7 +645,7 @@ export default function KeeperPortfolioRoundPage() {
         <p className="mt-2 text-[11px] text-ink-muted">
           Turnover ≤ {budget?.maxTurnoverBps ?? "—"} bps · weight band ±{budget?.maxWeightDeviationBps ?? "—"} bps · mandate permits{" "}
           {mandate?.maxActivePositions ?? "—"} active positions · targets{" "}
-          {allocation?.[0]?.length ? allocation[0].map((weight) => `${(weight / 100).toFixed(1)}%`).join(" / ") : "—"}.
+          {mandate?.targetWeightBps?.length ? mandate.targetWeightBps.map((weight) => `${(weight / 100).toFixed(1)}%`).join(" / ") : "—"}.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           {positions.map((position, slot) => {
