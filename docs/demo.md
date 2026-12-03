@@ -66,7 +66,7 @@ You need Base Sepolia ETH for gas and the pool tokens for the scenario you choos
 | Currency symbol | ETH |
 | Block explorer | `https://sepolia.basescan.org` |
 
-3. Save and switch to Base Sepolia. The site header must not say **Wrong network**.
+3. Save and switch to Base Sepolia. The site network indicator must not say **Wrong network**.
 
 ### Get test ETH
 
@@ -145,7 +145,8 @@ anything.
 1. Open the live site.
 2. Click **Connect wallet** in the header.
 3. Choose MetaMask (or the injected wallet) and approve the connection.
-4. If the header says **Wrong network**, click **Add or switch to Base Sepolia** and confirm.
+4. If the network indicator says **Wrong network**, open the wallet menu or use the network warning,
+   choose **Switch to Base Sepolia**, and confirm.
 5. Read the address shown in the header. It must match the wallet.
 6. Open **Get test tokens** and compare the ETH, RXUSD and RXETH balances with the wallet.
 7. Click **Learn** and read one definition, for example **Mandate** or **Tick**.

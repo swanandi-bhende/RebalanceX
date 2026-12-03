@@ -4,7 +4,6 @@ import {Geist} from "next/font/google";
 import {SiteFooter} from "@/components/layout/SiteFooter";
 import {SiteNav} from "@/components/layout/SiteNav";
 import {WalletNetworkGuide} from "@/components/onboarding/WalletNetworkGuide";
-import {NetworkNotice} from "@/components/wallet/NetworkNotice";
 
 import "./globals.css";
 import {Providers} from "./providers";
@@ -31,7 +30,6 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
       <body className="flex min-h-screen flex-col font-sans text-body-md antialiased">
         <Providers>
           <SiteNav />
-          <NetworkNotice />
           <div className="mx-auto w-full max-w-page px-5 pt-[88px] sm:px-8">
             <WalletNetworkGuide />
           </div>

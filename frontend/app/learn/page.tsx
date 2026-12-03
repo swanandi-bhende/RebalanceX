@@ -1,5 +1,6 @@
 import {Card} from "@/components/ui/Card";
 import {PageHeader} from "@/components/ui/PageHeader";
+import {WalletNetworkGuide} from "@/components/onboarding/WalletNetworkGuide";
 
 const terms = [
   ["Mandate", "Instructions and limits you give keepers for managing your liquidity."],
@@ -24,6 +25,7 @@ export default function LearnPage() {
         title="The words on this site"
         description="You can read this before connecting a wallet. A wallet is required only when a button asks you to sign."
       />
+      <WalletNetworkGuide detailed />
       <div className="grid grid-cols-1 gap-3">
         {terms.map(([word, meaning]) => (
           <Card key={word} className="p-5">

@@ -69,11 +69,12 @@ EOF
 | Currency | ETH |
 | Explorer | `https://sepolia.basescan.org` |
 
-1. Open the app and choose **Connect wallet to Base Sepolia**.
-2. If the wallet is not on Base Sepolia, use **Add or switch to Base Sepolia**. The site checks
+1. Open the app and choose **Connect wallet** in the navigation.
+2. If the wallet is not on Base Sepolia, choose **Switch to Base Sepolia** in the wallet menu or
+   the network warning. The site checks
    `eth_chainId` before and after the switch.
 3. A wallet prompt that says **Ethereum** is not Base Sepolia. Do not sign; switch first.
-4. The app header should show `Base Sepolia · 84532`.
+4. The network indicator should show Base Sepolia; open the wallet menu to confirm chain `84532`.
 
 MetaMask: Settings, Networks, Add a custom network. Coinbase Wallet: Settings, Networks.
 Rabby: the network menu, Custom Network. Use the values in the table and confirm the chain id.
