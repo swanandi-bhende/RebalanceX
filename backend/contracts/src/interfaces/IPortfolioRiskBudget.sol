@@ -5,7 +5,7 @@ import {PortfolioTypes} from "../portfolio/PortfolioTypes.sol";
 
 /// @notice Portfolio risk budgets across pools and positions.
 /// @dev All hard caps are token units so no price oracle is implied. Optional weight budgets apply
-///      only to positions sharing a currency pair (see docs/portfolio-design.md §6).
+///      only to positions sharing a currency pair (see docs/architecture.md §6).
 interface IPortfolioRiskBudget {
     event RiskBudgetUpdated(bytes32 indexed portfolioId, PortfolioTypes.RiskBudget budget);
 

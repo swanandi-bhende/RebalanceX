@@ -19,7 +19,7 @@ import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 /// @notice V2 feasibility experiments against the pinned v4-core / v4-periphery revisions.
 /// @dev Deliberately uses pools without the RebalanceX hook: the question is what the official
 ///      PositionManager can do in one transaction, not what the V1 hook currently permits. Hook
-///      gating is analysed separately in docs/adr-0001-portfolio-architecture.md.
+///      gating is analysed separately in docs/architecture.md.
 contract PortfolioFeasibilityTest is Test {
     uint160 constant SQRT_PRICE_1_1 = 79228162514264337593543950336;
     uint128 constant LIQUIDITY = 1e18;

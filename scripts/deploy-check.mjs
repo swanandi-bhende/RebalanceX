@@ -33,7 +33,7 @@ if (v1.chainId !== 84532 || v2.chainId !== 84532) {
   status("manifests", "READY", "Base Sepolia manifests are present");
 }
 
-const guide = readFileSync("docs/vercel-environment-variables.md", "utf8");
+const guide = readFileSync("docs/deployment.md", "utf8");
 const expected = {
   NEXT_PUBLIC_RPC_URL: "https://sepolia.base.org",
   NEXT_PUBLIC_CHAIN_ID: "84532",

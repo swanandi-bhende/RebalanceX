@@ -29,7 +29,7 @@ test("public pages do not describe RebalanceX as V1 or V2", () => {
 });
 
 test("judge docs describe one product and do not call the demo tokens networks", () => {
-  const docs = ["demo-runbook.md", "getting-test-tokens.md", "wallet-setup.md"].map((name) =>
+  const docs = ["demo.md", "setup.md"].map((name) =>
     readFileSync(new URL(`../../docs/${name}`, import.meta.url), "utf8"),
   );
   for (const doc of docs) {
@@ -37,5 +37,5 @@ test("judge docs describe one product and do not call the demo tokens networks",
     assert.match(doc, /Base Sepolia/);
   }
   assert.match(docs[1], /not networks/);
-  assert.match(docs[2], /wallet_watchAsset|Adding a token/);
+  assert.match(docs[1], /wallet_watchAsset|Adding a token/);
 });

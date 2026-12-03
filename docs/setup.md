@@ -1,0 +1,146 @@
+# Setup
+
+How to install RebalanceX, configure it, get test tokens, and start the four local processes.
+The application uses Base Sepolia (chain id `84532`) and the existing contracts on that network.
+
+## 1. Requirements
+
+| Tool | Version | Notes |
+| --- | --- | --- |
+| Node.js | 22.9 or newer | The services use `--env-file-if-exists`. |
+| npm | 10 or newer | Installs from the repository root, with workspaces. |
+| Foundry | 1.5.1 | `forge`, `anvil` and `cast`, only if you run the contract tests. |
+| Browser wallet | any injected wallet | MetaMask, Coinbase Wallet or Rabby. |
+
+You also need a small amount of Base Sepolia ETH for gas. Test tokens have no monetary value.
+
+## 2. Install and build
+
+From the repository root:
+
+```bash
+npm install
+npm run contracts:setup     # fetches pinned Uniswap v4 and forge-std sources
+cp .env.example .env        # one env file; never commit it
+npm run contracts:build
+```
+
+`npm run contracts:setup` downloads about 90 MB into `backend/contracts/lib`, which is not
+committed. It is safe to run again; it returns at once when the tree is complete.
+
+## 3. Configuration
+
+There is exactly one `.env`, at the repository root. Do not create `frontend/.env` or any other
+env file. The frontend loads it in `frontend/next.config.mjs`, the API, indexer and keepers use
+`node --env-file-if-exists`, and Foundry commands go through `run.mjs`.
+
+| Group | Variables | Notes |
+| --- | --- | --- |
+| Chain | `CHAIN_ID`, `RPC_URL`, `BASE_SEPOLIA_RPC_URL` | `84532` and `https://sepolia.base.org`. |
+| Uniswap v4 | `POOL_MANAGER_ADDRESS`, `POSITION_MANAGER_ADDRESS`, `STATE_VIEW_ADDRESS` | Official Base Sepolia addresses. |
+| Single-position contracts | `REBALANCE_HOOK_ADDRESS`, `MANDATE_REGISTRY_ADDRESS`, `KEEPER_REGISTRY_ADDRESS`, `COORDINATOR_ADDRESS`, `VAULT_FACTORY_ADDRESS`, `REWARD_ESCROW_ADDRESS`, `REWARD_TOKEN_ADDRESS`, `BOND_TOKEN_ADDRESS` | From `backend/contracts/deployments/base-sepolia.json`. |
+| Portfolio contracts | `PORTFOLIO_REGISTRY_ADDRESS`, `PORTFOLIO_FACTORY_ADDRESS`, `PORTFOLIO_MANDATE_REGISTRY_ADDRESS`, `PORTFOLIO_COORDINATOR_ADDRESS`, `PORTFOLIO_REWARD_ESCROW_ADDRESS` | From `backend/contracts/deployments/base-sepolia-v2.json`. Leave empty to disable the portfolio routes. |
+| Browser | every `NEXT_PUBLIC_*` value | Only these reach the browser. |
+| API and indexer | `API_PORT`, `API_CORS_ORIGIN`, `INDEXER_START_BLOCK`, `INDEXER_POLL_MS`, `INDEXER_CHUNK_BLOCKS` | Defaults work on Base Sepolia. |
+| Keepers | `KEEPER_ALPHA_PRIVATE_KEY`, `KEEPER_BETA_PRIVATE_KEY`, `KEEPER_GAMMA_PRIVATE_KEY`, `KEEPER_DRY_RUN` | One dedicated wallet per agent. Never an LP key. |
+| Local only | `NEXT_PUBLIC_ENABLE_LOCAL_WALLET`, `ANVIL_LOCAL_WALLET_KEY` | Development signer; never set on a hosted site. |
+
+The startup scripts overlay the public addresses from the two deployment manifests. They do not
+write `.env`. Private keys stay out of `NEXT_PUBLIC_*` and out of the browser bundle.
+
+Check that the required values are set, without printing them:
+
+```bash
+node --input-type=module <<'EOF'
+process.loadEnvFile(".env");
+for (const name of ["BASE_SEPOLIA_RPC_URL", "KEEPER_ALPHA_PRIVATE_KEY", "KEEPER_BETA_PRIVATE_KEY", "KEEPER_GAMMA_PRIVATE_KEY"]) {
+  console.log(name, (process.env[name] ?? "") ? "set" : "MISSING");
+}
+EOF
+```
+
+## 4. Wallet and network
+
+| Setting | Value |
+| --- | --- |
+| Network | Base Sepolia |
+| RPC | `https://sepolia.base.org` |
+| Chain id | `84532` (`0x14a34`) |
+| Currency | ETH |
+| Explorer | `https://sepolia.basescan.org` |
+
+1. Open the app and choose **Connect wallet to Base Sepolia**.
+2. If the wallet is not on Base Sepolia, use **Add or switch to Base Sepolia**. The site checks
+   `eth_chainId` before and after the switch.
+3. A wallet prompt that says **Ethereum** is not Base Sepolia. Do not sign; switch first.
+4. The app header should show `Base Sepolia · 84532`.
+
+MetaMask: Settings, Networks, Add a custom network. Coinbase Wallet: Settings, Networks.
+Rabby: the network menu, Custom Network. Use the values in the table and confirm the chain id.
+Adding the network does not transfer funds.
+
+## 5. Test tokens
+
+These are Base Sepolia test assets. They are tokens, not networks, and they have no monetary
+value. Do not send mainnet assets to these contracts.
+
+| Asset | Address | Decimals | How to get it |
+| --- | --- | --- | --- |
+| Base Sepolia ETH | — | 18 | [Coinbase faucet](https://portal.cdp.coinbase.com/onchain-tools/faucet), or another Base faucet from [docs.base.org](https://docs.base.org/get-started/get-funds). Small amounts per claim. |
+| USDC (Circle test) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | 6 | [Circle faucet](https://faucet.circle.com), USDC on Base Sepolia. |
+| WETH (Base) | `0x4200000000000000000000000000000000000006` | 18 | Call `deposit()` on the WETH contract with Base Sepolia ETH. |
+| RXUSD (demo) | `0x1C29B911f64f835daeE95f0bC4b59c190f4B6F58` | 18 | Call the public `mint(yourAddress, amount)`, or use **Get test tokens** on the site. |
+| RXETH (demo) | `0xD855c77Be3bF94f8267b2182d4FD4bd0eE1cBe4A` | 18 | Same `mint` call, or the site button. |
+
+RXUSD and RXETH are separate tokens on Base Sepolia, not separate networks. There is no private
+mint key in the website. A portfolio keeper needs at least `0.01` RXUSD staked in the portfolio
+keeper registry.
+
+Import a token in the wallet only to display it. Importing does not mint or transfer anything.
+MetaMask: **Import tokens**, paste the address, check the symbol and decimals. Coinbase Wallet:
+Settings, Manage assets, plus button. Rabby usually suggests the token after you receive it; if not,
+add the custom token address. The site's **Add to wallet** button uses `wallet_watchAsset` for the
+same contract address.
+
+A suggested starting balance is 0.02 ETH, 120 USDC, 0.05 WETH, 80 RXUSD and 40 RXETH. One
+wallet can act as the LP and as a keeper, but use separate wallets to see the role checks.
+
+## 6. Start the services
+
+Four terminals, all at the repository root. Only the indexer and API are needed for the full app;
+the website can start at any time.
+
+```bash
+npm run indexer    # resumes .data/base-sepolia-v2-indexer-state.json
+npm run api        # read API on :4000
+npm run keepers    # three agents, dry-run, monitoring only
+npm run web        # Next.js on :3000
+```
+
+Check them:
+
+```bash
+curl -sS http://localhost:4000/api/health
+curl -sS -o /dev/null -w "%{http_code}\n" http://localhost:3000
+```
+
+`npm run keepers` plans and logs but sends nothing. Do not set `KEEPER_SUBMIT=1`: the
+single-position agents and the portfolio agents share wallets on this demo.
+
+## 7. Stop, restart and fix
+
+Stop a process with Ctrl+C. Restart it with the same command. Restarting does not reset the chain
+or the indexer snapshot.
+
+| Symptom | Fix |
+| --- | --- |
+| `Source "v4-core/..." not found` | Run `npm run contracts:setup`. |
+| `--env-file-if-exists` is unknown | Upgrade Node to 22.9 or newer. |
+| RPC value is empty in Foundry | Use `node run.mjs forge ...` so the root `.env` is loaded. |
+| Indexer returns HTTP 413 from `eth_getLogs` | Set `INDEXER_CHUNK_BLOCKS=200`. |
+| API returns `source: "index"` | The chain read failed; check `RPC_URL` and `/api/health`. |
+| Lists stay empty after a redeploy | Delete `.data/base-sepolia-v2-indexer-state.json` and restart the indexer. |
+| Build fails in production with a missing `NEXT_PUBLIC_*` value | Set it in Vercel; see [deployment](deployment.md). |
+| Wrong network in the wallet | Switch to Base Sepolia (84532), then reload. |
+
+Contract tests run in memory and need no node; see [tests](tests.md).

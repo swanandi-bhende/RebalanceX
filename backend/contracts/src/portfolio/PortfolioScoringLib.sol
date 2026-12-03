@@ -17,7 +17,7 @@ import {PortfolioTypes} from "./PortfolioTypes.sol";
 ///      - All arithmetic is integer with documented scales. Nothing here reads a price, an APR, a
 ///        fee projection or a keeper-supplied yield claim; those inputs do not exist in the structs.
 ///      - Position penalties are averaged with equal weight (1/n) across legs. That is an explicit
-///        choice, documented in `docs/portfolio-scoring.md`: a four-position portfolio dilutes one
+///        choice, documented in `docs/architecture.md`: a four-position portfolio dilutes one
 ///        bad leg to 25 %, and capital is not used for weighting so a plan cannot lower its own
 ///        penalty by re-declaring weights. Hard per-leg constraints already bound each leg before
 ///        scoring.

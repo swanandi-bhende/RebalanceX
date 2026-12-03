@@ -30,7 +30,7 @@ import {PortfolioTypes} from "./portfolio/PortfolioTypes.sol";
 contract PortfolioAuthorizationRegistry is IPortfolioRegistry, IRebalanceXAuthorization {
     using PoolIdLibrary for PoolKey;
 
-    /// @dev Gas-bounded: four positions per plan (see docs/adr-0001-portfolio-architecture.md §10).
+    /// @dev Gas-bounded: four positions per plan (see docs/architecture.md §9).
     ///      A plan execution declares one decreasing leg per funded slot and one mint leg per target
     ///      slot, so four positions changing range need eight legs.
     uint8 public constant MAX_LEGS = 8;
