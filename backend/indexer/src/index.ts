@@ -41,7 +41,11 @@ import {
 } from "@rebalancex/shared";
 import {decodeEventLog, type Log} from "viem";
 
-const CHUNK_BLOCKS = BigInt(process.env.INDEXER_CHUNK_BLOCKS || 2_000);
+/**
+ * `https://sepolia.base.org` rejects `eth_getLogs` wider than 200 blocks ("eth_getLogs is limited to
+ * a 200 range"), so 200 is the default. A provider that allows more can raise it explicitly.
+ */
+const CHUNK_BLOCKS = BigInt(Math.max(1, Number(process.env.INDEXER_CHUNK_BLOCKS) || 200));
 const RECONCILE_EVERY = 10;
 /** How far behind the tip the idempotency ledger is kept; deeper than any reorg this indexer accepts. */
 const DEDUPE_WINDOW = 512;
@@ -185,6 +189,12 @@ async function collectLogs(fromBlock: bigint, toBlock: bigint, addresses: readon
 const compareLogs = (left: Log, right: Log): number =>
   Number(left.blockNumber) - Number(right.blockNumber) || Number(left.logIndex) - Number(right.logIndex);
 
+/** How far back a reorg rewinds, and how long the indexer waits before rewinding again. */
+const REORG_REWIND = 32;
+const REORG_COOLDOWN_MS = 60_000;
+let reorgMismatches = 0;
+let lastRewindAt = 0;
+
 async function detectReorg(): Promise<void> {
   if (!state.tip || state.tip.number !== state.lastIndexedBlock) return;
   let block: {hash: string | null} | null;
@@ -199,11 +209,29 @@ async function detectReorg(): Promise<void> {
     console.warn(`[indexer] block ${state.tip.number} has no hash yet; continuing`);
     return;
   }
-  if (block.hash.toLowerCase() === state.tip.hash.toLowerCase()) return;
+  if (block.hash.toLowerCase() === state.tip.hash.toLowerCase()) {
+    reorgMismatches = 0;
+    return;
+  }
+  // `sepolia.base.org` load-balances requests, so one different hash at the tip is usually a race
+  // with a block that was mined while the chunk was read, not a reorg. Two reads must disagree
+  // before the snapshot is rewound, and a rewind cannot repeat more than once a minute: the older
+  // loop rewound 35 times in five minutes and made no progress.
+  reorgMismatches += 1;
+  if (reorgMismatches < 2) {
+    console.warn(`[indexer] block ${state.tip.number} read a different hash; confirming before a rewind`);
+    return;
+  }
+  if (Date.now() - lastRewindAt < REORG_COOLDOWN_MS) {
+    console.warn(`[indexer] block ${state.tip.number} still mismatched; a rewind ran under a minute ago`);
+    return;
+  }
   // Rewind a short window and reread it. Rebuilding from the deployment block on a public RPC
   // looped forever when the tip read flickered, and it threw away the snapshot.
-  const rewindTo = Math.max(state.startBlock, state.lastIndexedBlock - 32);
+  const rewindTo = Math.max(state.startBlock, state.lastIndexedBlock - REORG_REWIND);
   console.warn(`[indexer] tip hash changed at ${state.tip.number}; rewinding to ${rewindTo}`);
+  lastRewindAt = Date.now();
+  reorgMismatches = 0;
   state.lastIndexedBlock = rewindTo - 1;
   state.tip = null;
 }

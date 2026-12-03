@@ -174,6 +174,7 @@ export const portfolioCoordinatorAbi = parseAbi([
   "function getRound(uint256 roundId) view returns ((uint256 roundId, bytes32 portfolioId, address vault, uint32 mandateVersion, uint32 portfolioVersion, uint32 membershipVersion, bytes32 membershipHash, uint64 openedAt, uint64 proposalDeadline, uint64 executionDeadline, uint256 selectedProposalId, uint32 proposalCount, uint8 status))",
   "function getProposal(uint256 roundId, uint256 proposalId) view returns ((uint256 proposalId, uint256 roundId, address keeper, uint64 submittedAt, uint8 status, (uint256 allocationPenalty, uint256 widthPenalty, uint256 centerPenalty, uint256 rewardPenalty, uint256 budgetPenalty, uint32 allocationWeight, uint32 widthWeight, uint32 centerWeight, uint32 rewardWeight, uint32 budgetWeight, uint256 score) breakdown, (bytes32 portfolioId, uint32 mandateVersion, uint32 portfolioVersion, uint32 membershipVersion, uint256 roundId, address keeper, bytes32 membershipHash, bytes32 planHash, (uint8 slot, address vault, int24 tickLower, int24 tickUpper, int24 referenceTick, uint24 maxTickDrift, uint16 targetWeightBps, uint128 targetLiquidity, uint128 amount0, uint128 amount1)[] positions, uint256 requestedReward, uint64 proposalDeadline, uint64 executionDeadline) plan))",
   "function getRoundProposals(uint256 roundId) view returns (uint256[])",
+  "function roundCount() view returns (uint256)",
   "function activeRoundOf(bytes32 portfolioId) view returns (uint256)",
   "function isTriggerMet(bytes32 portfolioId) view returns (bool)",
 ]);

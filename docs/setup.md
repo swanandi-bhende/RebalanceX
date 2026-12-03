@@ -107,8 +107,13 @@ wallet can act as the LP and as a keeper, but use separate wallets to see the ro
 
 ## 6. Start the services
 
-Four terminals, all at the repository root. Only the indexer and API are needed for the full app;
-the website can start at any time.
+Four terminals, all at the repository root. The indexer and API are optional: the website reads Base
+Sepolia directly, including the history page. Start them only for the indexed lists and the execution
+transaction hashes.
+
+```bash
+npm run web        # Next.js on :3000
+```
 
 ```bash
 npm run indexer    # resumes .data/base-sepolia-v2-indexer-state.json

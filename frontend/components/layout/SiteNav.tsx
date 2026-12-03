@@ -4,13 +4,14 @@ import Link from "next/link";
 import {usePathname} from "next/navigation";
 import {useState} from "react";
 
-import {useAccount} from "wagmi";
+import {useAccount, useReadContract} from "wagmi";
 
 import {WalletButton} from "@/components/wallet/WalletButton";
 import {useKeeperProfile} from "@/hooks/useMarket";
 import {useNetwork} from "@/hooks/useNetwork";
 import {useVaultAddresses} from "@/hooks/useVaultData";
-import {publicEnv} from "@/lib/env";
+import {hasAddress, publicEnv} from "@/lib/env";
+import {portfolioRegistryAbi} from "@/lib/portfolioAbis";
 
 const links = [
   {href: "/invest", label: "Invest"},
@@ -29,10 +30,26 @@ export function SiteNav() {
   const {isConnected, walletChainId, isSupported} = useNetwork();
   const vaults = useVaultAddresses(address);
   const keeper = useKeeperProfile(address);
-  const roles = [
-    vaults.addresses.length > 0 ? "LP" : null,
-    keeper.record && keeper.record.status !== 0 ? "Keeper" : null,
-  ].filter(Boolean);
+  const portfolioRegistry = hasAddress(publicEnv.addresses.portfolioRegistry)
+    ? publicEnv.addresses.portfolioRegistry
+    : undefined;
+  const portfolios = useReadContract({
+    address: portfolioRegistry,
+    abi: portfolioRegistryAbi,
+    functionName: "portfoliosOf",
+    args: address ? [address] : undefined,
+    query: {enabled: Boolean(portfolioRegistry && address), refetchInterval: 15_000},
+  });
+  const vaultCount = vaults.addresses.length;
+  const portfolioCount = (portfolios.data as readonly unknown[] | undefined)?.length ?? 0;
+  const lpCount = vaultCount + portfolioCount;
+  const keeperRegistered = Boolean(keeper.record && keeper.record.status !== 0);
+  // A new wallet is not an error: it simply has no vault and no keeper record yet.
+  const lpLabel =
+    lpCount === 0
+      ? "LP: no vault created yet"
+      : `LP: ${lpCount} ${portfolioCount > 0 && vaultCount === 0 ? "portfolio" : "vault"}${lpCount === 1 ? "" : "s"}`;
+  const keeperLabel = keeperRegistered ? "Keeper: registered" : "Keeper: not registered yet";
   const networkLabel = !isConnected
     ? `${publicEnv.chainName} · ${publicEnv.chainId}`
     : isSupported
@@ -79,9 +96,20 @@ export function SiteNav() {
             {networkLabel}
           </a>
           {isConnected && (
-            <span className="hidden text-[12px] text-ink-muted xl:inline">
-              {roles.length > 0 ? roles.join(" · ") : "No vault or keeper registration yet"}
-            </span>
+            <div className="hidden items-center gap-3 text-[12px] text-ink-muted xl:flex">
+              <span>{lpLabel}</span>
+              <span>{keeperLabel}</span>
+              {lpCount === 0 && (
+                <Link href="/portfolios/new" className="underline underline-offset-2 hover:text-ink">
+                  Create a portfolio
+                </Link>
+              )}
+              {!keeperRegistered && (
+                <Link href="/keepers" className="underline underline-offset-2 hover:text-ink">
+                  Register as keeper
+                </Link>
+              )}
+            </div>
           )}
           <div className="hidden sm:block">
             <WalletButton />

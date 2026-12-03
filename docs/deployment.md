@@ -11,18 +11,20 @@ part of the documentation.
 | Website | Vercel Hobby | live at the URL below |
 | Contracts | Base Sepolia | deployed; never redeploy to view the site |
 | Chain reads and wallet writes | `https://sepolia.base.org` and the visitor's wallet | live |
-| Indexer | not hosted | run locally; needs a persistent disk |
-| Read API | not hosted | run locally; it reads the indexer snapshot |
+| History, LP and portfolio pages | Vercel Hobby and the public RPC | live; rounds are read from both coordinators |
+| Indexer | optional, not hosted | adds execution transaction hashes; needs a persistent disk |
+| Read API | optional, not hosted | run locally; it reads the indexer snapshot |
 | Keeper agents | not hosted | run locally in dry-run (monitoring only) |
 | Uniswap v4 | official Base Sepolia deployment | live |
 
 Live site: [https://rebalance-x-uniswap.vercel.app](https://rebalance-x-uniswap.vercel.app)
 
 The browser reads RXUSD and RXETH balances, vaults and rounds directly from the chain. Wallet
-actions are signed by the visitor and sent to Base Sepolia. There is no hosted indexer, so the
-portfolio discovery list and the history page stay empty on the live site; a portfolio page still
-works from its URL, and every wallet action is real. RXUSD and RXETH are test tokens with no
-monetary value.
+actions are signed by the visitor and sent to Base Sepolia. The history page enumerates
+`roundCount()` and `getRound()` on the single-position coordinator and on the portfolio coordinator,
+so it lists real rounds on the live site without a backend. The contracts do not store the
+transaction hash, so that column stays empty; only the optional indexer records it. A portfolio page
+works from its URL. RXUSD and RXETH are test tokens with no monetary value.
 
 ## 2. Vercel environment variables
 
@@ -58,9 +60,9 @@ Enter these for **Production** and **Preview**. They are public values and match
 | `NEXT_PUBLIC_PORTFOLIO_REWARD_TOKEN_ADDRESS` | `0x1C29B911f64f835daeE95f0bC4b59c190f4B6F58` (RXUSD, 18 decimals) |
 | `NEXT_PUBLIC_KEEPER_MIN_STAKE` | `5000000000000000000` (optional; the default shown on the form) |
 
-`NEXT_PUBLIC_API_URL` must stay unset on Vercel. The live site has no read API and no indexer, so
-there is nothing for it to call; every page reads chain state and the portfolio page reads its own
-URL from the chain. A value with a loopback address would also break the production build.
+`NEXT_PUBLIC_API_URL` must stay unset on Vercel unless you host the optional API. The history page
+and every other page read chain state, so the live site has nothing to call. A value with a loopback
+address breaks the production build on purpose.
 
 Leave these unset as well: `NEXT_PUBLIC_ENABLE_LOCAL_WALLET`,
 `NEXT_PUBLIC_KEEPER_ALPHA_ADDRESS`, `NEXT_PUBLIC_KEEPER_BETA_ADDRESS`,
@@ -235,21 +237,47 @@ forge script script/E2EPortfolioV2.s.sol:E2EPortfolioV2 --sig "exit()" --rpc-url
 The phases share `backend/contracts/deployments/base-sepolia-v2-e2e.json`. A fresh run needs fresh
 keeper wallets: the registry rejects an address that is already registered.
 
-## 7. Self-hosting the API, indexer and keepers (optional)
+## 7. Free hosting for the API, indexer and keepers (optional)
 
-The live site does not need them. To host the read services yourself, use Node 22.9 or newer and the
-same contract addresses without the `NEXT_PUBLIC_` prefix. The API serves port `4000`; set
-`API_CORS_ORIGIN` to the exact site origin, then point `NEXT_PUBLIC_API_URL` at the API.
+The live site does not need them: the history page reads `roundCount()` and `getRound()` from both
+coordinators. Host the services only for the execution transaction hashes and the portfolio discovery
+list, which the contracts do not store. Every option below has a free plan; none is paid, and none
+runs a process forever without a limit.
 
-```bash
-npm run indexer
-npm run api
-npm run keepers
-```
+| Option | Free plan | Limit that matters here |
+| --- | --- | --- |
+| No backend (current) | free | no transaction hash column; rounds still appear |
+| Vercel Hobby route handlers | free | one request must answer from the chain; no polling loop and no disk |
+| Cloudflare Workers free | `100,000` requests a day | `10 ms` CPU per request; needs a cron trigger plus D1 or R2 |
+| Render free web service | `750` instance hours a month | sleeps after 15 idle minutes (`~1` minute to wake); no free disk |
+| Koyeb free plan | one small service | scales to zero; no free volume |
+| Oracle Cloud Always Free | one ARM VM | none for this load, but the signup needs a card for identity checks |
 
-The indexer needs a persistent disk for `.data/base-sepolia-v2-indexer-state.json`. On an RPC that
-limits `eth_getLogs`, set `INDEXER_CHUNK_BLOCKS=200`. Keep `KEEPER_DRY_RUN=1` until you explicitly
-choose to submit. The API has no write route and no admin key.
+Fly.io is not in the table: no free tier keeps a machine and a volume running.
+
+### 7.1 Run the existing supervisor
+
+A host with a real process and a real disk runs the repository unchanged. The Dockerfile starts
+`node scripts/host.mjs`, which keeps one snapshot and never starts a keeper.
+
+1. Install Node 22.9 or newer.
+2. Run `npm ci`, then `npm run indexer` in one terminal and `npm run api` in another.
+3. Set `HOSTED=1` on a hosted service so the supervisor requires `/data` and an https RPC.
+4. Keep `KEEPER_DRY_RUN=1` until you explicitly choose to submit a transaction.
+
+Use the same contract addresses without the `NEXT_PUBLIC_` prefix. The API serves port `4000`. Keep
+`INDEXER_CHUNK_BLOCKS` at `200` on `https://sepolia.base.org`, which rejects a wider `eth_getLogs`
+range. The indexer needs a persistent disk for `base-sepolia-v2-indexer-state.json`; on a host without
+one, store the snapshot in a free Postgres (Neon free plan) or rebuild it from the chain.
+
+### 7.2 Connect the site to a hosted API
+
+1. Check `GET /api/health` on the public URL and confirm it answers over https.
+2. Set `NEXT_PUBLIC_API_URL` to that origin in Vercel for Production and Preview.
+3. Set `API_CORS_ORIGIN` to `https://rebalance-x-uniswap.vercel.app` on the API host.
+4. Reload the site and confirm the history page still lists rounds.
+
+The API has no write route and no admin key. It cannot sign or send a transaction.
 
 ## 8. Troubleshooting
 
@@ -258,6 +286,9 @@ choose to submit. The API has no write route and no admin key.
 | Vercel build fails with a missing `NEXT_PUBLIC_*` value | Add that variable for the environment you are building. |
 | Build fails because a URL is localhost | Use the public RPC or leave `NEXT_PUBLIC_API_URL` unset. |
 | `npm install` cannot find `next` | Set the Install Command to `cd .. && npm install`. |
+| History says it is temporarily unavailable | The public RPC failed or rate-limited the request. Press Retry; the page reads the chain again. |
+| History says no activity yet | Neither coordinator reports a round. This is a real empty state, not an error. |
+| History shows a transaction hash as a dash | The contracts do not store it. Only the optional indexer records hashes. |
 | Lists or history stay empty on the live site | Expected: no hosted indexer. Use a portfolio URL or run the services locally. |
 | Wallet will not connect | Use the HTTPS site and Base Sepolia; the local signer does not exist in production. |
 | Contract call reverts immediately | Compare the Vercel addresses with the manifests. |

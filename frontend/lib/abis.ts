@@ -86,6 +86,7 @@ export const keeperRegistryAbi = parseAbi([
 
 export const coordinatorAbi = parseAbi([
   "function activeRoundOf(bytes32 mandateId) view returns (uint256)",
+  "function roundCount() view returns (uint256)",
   "function openRound(bytes32 mandateId, int24 referenceTick) returns (uint256)",
   "function executeProposal(uint256 roundId) returns (uint256)",
   "function finalizeRound(uint256 roundId) returns (uint256)",

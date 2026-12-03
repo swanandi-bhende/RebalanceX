@@ -58,8 +58,9 @@ Also see [security](docs/security.md) and [code provenance](docs/code-provenance
 
 Live site: [https://rebalance-x-uniswap.vercel.app](https://rebalance-x-uniswap.vercel.app)
 
-The site reads Base Sepolia (chain id 84532) directly. RXUSD and RXETH are test tokens with no
-monetary value. The indexer, read API and keeper processes are not hosted; see
+The site reads Base Sepolia (chain id 84532) directly. History enumerates rounds from both
+coordinators, so it needs no backend. RXUSD and RXETH are test tokens with no monetary value. The
+indexer, read API and keeper processes are optional and not hosted; see
 [deployment](docs/deployment.md).
 
 ## Proof and resources

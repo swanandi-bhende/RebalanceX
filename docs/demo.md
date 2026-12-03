@@ -115,7 +115,7 @@ These are official Base Sepolia test tokens. They have no value.
 
 The keeper registries both have a minimum stake of `0.01` of their stake token. The portfolio
 registry stakes **RXUSD**. The single-position registry stakes **WETH**, not USDC. Use the portfolio
-keeper page in this guide; see the limitation in §7.
+keeper page in this guide; see the limitation in §8.
 
 ### Token facts
 
@@ -493,7 +493,7 @@ a token balance was already moved; the page shows the actual amounts.
 | No open round | Every recorded portfolio is **Closed**, and a new range starts inside the price. | Show `/rounds/12` as stored evidence, labelled historical. |
 | You want a live execution | A round must be open, finalised and selected, and only the selected keeper may execute. | Create a new portfolio, wait for the price to leave a band, then follow Scenario 5. Do not force a swap. |
 | Single-position keeper market | It is a separate registry with a **WETH** stake and its own rounds. | Use the portfolio keeper page for this guide; the single-position page is available but is not used in the recording. |
-| History page is empty | The live site has no hosted indexer. | Read the portfolio and round pages, which read the chain directly. |
+| History page is slow on first load | It reads `roundCount()` and `getRound()` from both coordinators. | Wait for the table; press Retry if the RPC fails. |
 | A portfolio is closed | A closed portfolio cannot open a round or execute again. | Create a new portfolio; do not redeploy. |
 
 ## 9. Verification and limits
@@ -520,7 +520,8 @@ Not shown by this guide:
 
 - No fee income, profit or yield claim. The score is not a forecast.
 - No live keeper submission on a closed portfolio; round 12 is evidence from the recorded run.
-- No hosted indexer or API on the live site; lists and history read the chain directly.
+- No hosted indexer or API on the live site; the history page reads the two coordinators
+  directly and the transaction hash column stays empty.
 - No audit; the contracts are unaudited testnet contracts.
 - The recording and this guide use the portfolio keeper registry. The single-position market is a
   separate registry with a WETH stake and is not demonstrated here.
