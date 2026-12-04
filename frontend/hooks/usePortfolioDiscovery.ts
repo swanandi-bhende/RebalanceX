@@ -1,15 +1,15 @@
 "use client";
 
 import {useQuery} from "@tanstack/react-query";
+import {useBlockNumber} from "wagmi";
 
 import {api} from "@/lib/api";
 import {publicEnv} from "@/lib/env";
 import {
   DISCOVERY_PAGE_SIZE,
   PORTFOLIO_DISCOVERY_PATH,
-  discoveryPage,
   discoveryStatusFilterCode,
-  parsePublishedDiscovery,
+  publishedDiscoveryPage,
   type DiscoveryEntry,
   type DiscoverySource,
   type DiscoveryStatusFilter,
@@ -71,28 +71,26 @@ async function readPublished(input: {
   status: DiscoveryStatusFilter;
   limit: number;
   cursor: string | null;
+  latestBlock: number | null;
 }): Promise<PortfolioDiscoveryResult> {
   const response = await fetch(PORTFOLIO_DISCOVERY_PATH, {cache: "no-store"});
   if (!response.ok) {
     throw new Error("The published discovery file is not available in this build.");
   }
-  const published = parsePublishedDiscovery(await response.json(), publicEnv.chainId);
-  if (!published) {
+  // The page carries its own freshness: an old file is labelled, never shown as live.
+  const page = publishedDiscoveryPage({
+    raw: await response.json(),
+    chainId: publicEnv.chainId,
+    status: input.status,
+    limit: input.limit,
+    cursor: input.cursor,
+    now: Date.now(),
+    latestBlock: input.latestBlock,
+  });
+  if (!page) {
     throw new Error("The published discovery file is for another chain or an older version.");
   }
-  const code = discoveryStatusFilterCode(input.status);
-  const filtered =
-    code === null ? published.entries : published.entries.filter((entry) => entry.statusCode === code);
-  const page = discoveryPage(filtered, {limit: input.limit, cursor: input.cursor});
-  return {
-    entries: page.entries,
-    source: "published",
-    nextCursor: page.nextCursor,
-    total: page.total,
-    generatedAt: published.generatedAt,
-    lastIndexedBlock: published.lastIndexedBlock,
-    stale: false,
-  };
+  return {...page, source: "published"};
 }
 
 /**
@@ -108,6 +106,13 @@ export function usePortfolioDiscovery(input: {
 }) {
   const limit = input.limit ?? DISCOVERY_PAGE_SIZE;
   const configured = Boolean(publicEnv.apiUrl);
+  // A published file is only as fresh as its last export, so its age and block lag are compared
+  // with the chain. An API response reports its own staleness, so the block is only read here.
+  const {data: latestBlock} = useBlockNumber({
+    query: {enabled: !configured, refetchInterval: 60_000},
+  });
+  // The block number is a bigint; the freshness check compares block counts as numbers.
+  const chainBlock = latestBlock === undefined ? null : Number(latestBlock);
 
   const query = useQuery({
     // The key carries the filter and the cursor, so a page never mixes two queries.
@@ -122,7 +127,12 @@ export function usePortfolioDiscovery(input: {
       if (publicEnv.apiUrl) {
         return readApi({status: input.status, limit, cursor: input.cursor ?? null});
       }
-      return readPublished({status: input.status, limit, cursor: input.cursor ?? null});
+      return readPublished({
+        status: input.status,
+        limit,
+        cursor: input.cursor ?? null,
+        latestBlock: chainBlock,
+      });
     },
     retry: 1,
     staleTime: 30_000,

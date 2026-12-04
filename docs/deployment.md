@@ -191,23 +191,33 @@ Checked on 2026-12-04 against Blockscout on Base Sepolia:
 | Portfolio deployment (all ten addresses above, including RXUSD and RXETH) | source verified (`is_verified: true`) |
 | Single-position deployment (six RebalanceX addresses above) | deployed, code present, source **not verified** (`is_verified: false`) |
 
-The single-position contracts were resubmitted on 2026-12-04. Blockscout accepted both submissions
-and still reports them unverified:
+The single-position contracts were resubmitted on 2026-12-04 and are still unverified. The build is
+not the cause: every creation input matches the local `[profile.noir]` artifacts byte for byte. The
+recovered settings are solc `0.8.26+commit.8a97fa7a`, Cancun, optimizer `44444444`,
+`bytecodeHash: none` and via-IR **off**.
 
-| Step | Result |
-| --- | --- |
-| Recovered build settings | solc `0.8.26+commit.8a97fa7a`, Cancun, optimizer `44444444`, `bytecodeHash: none`, via-IR **off** (the `[profile.noir]` settings) |
-| `PositionVaultFactory` `0x83c0…4ab9` init code against the local `noir` build | identical; constructor arguments match its creation transaction |
-| `MandateRegistry` `0x69d9…42d` init code against the local `noir` build | identical; constructor arguments match its creation transaction |
-| Blockscout submissions | `Response: OK`, GUIDs `83c0d423…124380` and `69d99861…1244dd` |
-| Blockscout status after both submissions | `is_verified: false` on all six addresses |
-| `RebalanceXHook` `0xC117…0A00` creation input | 4,096 bytes, probably truncated, so it matched neither compiler profile |
+| Contract | Creation input | Match |
+| --- | --- | --- |
+| `PositionVaultFactory` | 23,526 B = 23,430 B init code + PoolManager, PositionManager and Permit2 | exact |
+| `MandateRegistry` | 13,159 B = 13,127 B init code + the factory `0x83c0…4ab9` | exact |
+| `RewardEscrow` | 5,074 B = 5,010 B init code + the WETH token and the mandate registry | exact |
+| `KeeperRegistry` | 9,038 B = 8,878 B init code + WETH, a `0.01` WETH minimum, a 600-second cooldown, a 500 bps penalty and the penalty recipient | exact |
+| `RebalanceCoordinator` | 24,417 B = 24,289 B init code + four addresses, with `LiquidityMathLib` and `ScoringLib` linked | exact |
+| `RebalanceXHook` | 4,096 B = a 32-byte salt `0x…13c5` and a 3,968-byte init code | exact |
 
-Two contracts with byte-identical init code and matching constructor arguments still did not
-publish, so the problem is in what Blockscout stores or compares, not in the local build. To retry,
-first compare the `creation_bytecode` that Blockscout returns for the factory with the local artifact,
-instead of the `cast tx` input, which can be truncated. Then resubmit with the `noir` profile, the one
-whose settings match the deployed bytecode; the `default` profile turns via-IR on and changes it.
+The hook was not truncated. Its creation transaction sends `salt || init code` to the
+deterministic-deployment proxy `0x4e59b44847b379578588920cA78FbF26c0B4956C`, so the 4,096-byte
+input is proxy calldata: 32 salt bytes and the full 3,968-byte init code, with a PoolManager, a
+PositionManager and the `PositionVaultFactory` as arguments. A verifier that expects a plain creation
+transaction must be given the inner init code, not the proxy calldata.
+
+The two accepted submissions are not traceable: this instance returns HTTP 404 for their status
+paths, so whether they are pending or rejected cannot be read back. It does return the full
+`creation_bytecode` for the factory, so a retry does not have to rely on `cast tx`.
+
+Resubmit with the settings above. The `default` profile turns via-IR on, changes the bytecode and
+cannot match. Whether this Blockscout instance accepts a submission without an account or an API key
+is not established here; that is the remaining unknown, not the build.
 
 Blockscout rate-limits bursts. Verify one contract at a time, with a pause between attempts, and use
 the compiler settings the deployment was built with. The portfolio contracts use solc 0.8.26, Cancun,
@@ -361,9 +371,10 @@ The API has no write route and no admin key. It cannot sign or send a transactio
 
 - Unaudited testnet deployment. The tokens and rewards have no monetary value.
 - The live site has no indexer or API host; the chain is the only source of truth there.
-- The single-position contracts are source-unverified on Blockscout, although their code is present
-  and their behavior is tested. Two submissions were accepted on 2026-12-04 and did not publish, so a
-  reader cannot read that source in a block explorer yet; §4 has the evidence and the next step.
+- The single-position contracts are source-unverified on Blockscout, although their deployed
+  bytecode is reproducible from the repository and their behavior is tested. Two submissions were
+  accepted on 2026-12-04 and did not publish, so a reader cannot read that source in a block
+  explorer yet; §4 has the evidence and the next step.
 - The portfolio contracts are verified, but the suite is not a fork test; the recorded run above is
   the public-network evidence.
 - A portfolio holds at most four positions in one token pair; there is no cross-pair or cross-chain

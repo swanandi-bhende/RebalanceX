@@ -8,6 +8,7 @@ import {
   discoveryStatusFilterCode,
   parsePublishedDiscovery,
   portfolioDiscoveryState,
+  publishedDiscoveryPage,
 } from "../lib/portfolioDiscovery";
 
 const CHAIN = 84532;
@@ -165,4 +166,70 @@ test("a file older than a day or far behind the chain is stale", () => {
     }).stale,
     true,
   );
+});
+
+test("a published page reports its own staleness instead of looking live", () => {
+  const fresh = publishedDiscoveryPage({
+    raw: file([row(1, 400, 1), row(2, 300, 2), row(3, 200, 4)]),
+    chainId: CHAIN,
+    status: "all",
+    now: Date.parse("2026-12-04T09:30:00.000Z"),
+    latestBlock: 67_180_600,
+  });
+  assert.ok(fresh);
+  assert.equal(fresh.stale, false);
+  assert.equal(fresh.total, 3);
+
+  const old = publishedDiscoveryPage({
+    raw: file([row(1, 400, 1)]),
+    chainId: CHAIN,
+    status: "all",
+    now: Date.parse("2026-12-06T10:00:00.000Z"),
+    latestBlock: 67_180_600,
+  });
+  assert.ok(old);
+  assert.equal(old.stale, true, "a file older than a day must be labelled stale");
+  assert.equal(old.entries.length, 1, "a stale file still lists portfolios as a hint");
+
+  const behind = publishedDiscoveryPage({
+    raw: file([row(1, 400, 1)]),
+    chainId: CHAIN,
+    status: "all",
+    now: Date.parse("2026-12-04T09:30:00.000Z"),
+    latestBlock: 67_181_776,
+  });
+  assert.ok(behind);
+  assert.equal(behind.stale, true, "a file more than 1,000 blocks behind is stale");
+
+  assert.equal(
+    publishedDiscoveryPage({
+      raw: file([row(1, 400, 1)]),
+      chainId: 1,
+      status: "all",
+      now: Date.parse("2026-12-04T09:30:00.000Z"),
+      latestBlock: null,
+    }),
+    null,
+    "a file for another chain is refused rather than partially shown",
+  );
+});
+
+test("a published page filters paused and exiting portfolios and keeps closed ones", () => {
+  const raw = file([row(1, 500, 1), row(2, 400, 2), row(3, 300, 3), row(4, 200, 4)]);
+  const now = Date.parse("2026-12-04T09:30:00.000Z");
+  const paused = publishedDiscoveryPage({raw, chainId: CHAIN, status: "paused", now, latestBlock: null});
+  assert.ok(paused);
+  assert.deepEqual(paused.entries.map((entry) => entry.portfolioId), [id(2)]);
+
+  const exiting = publishedDiscoveryPage({raw, chainId: CHAIN, status: "exiting", now, latestBlock: null});
+  assert.ok(exiting);
+  assert.deepEqual(exiting.entries.map((entry) => entry.portfolioId), [id(3)]);
+
+  const closed = publishedDiscoveryPage({raw, chainId: CHAIN, status: "closed", now, latestBlock: null});
+  assert.ok(closed);
+  assert.deepEqual(closed.entries.map((entry) => entry.portfolioId), [id(4)]);
+
+  const all = publishedDiscoveryPage({raw, chainId: CHAIN, status: "all", now, latestBlock: null});
+  assert.ok(all);
+  assert.equal(all.total, 4, "an exiting portfolio stays visible in the full list");
 });

@@ -7,9 +7,10 @@ product. It does not promise a release date. The source of truth for current cap
 ## P0 — Keep the public site honest and recoverable
 
 1. Browser-check LP portfolio discovery with a connected wallet. Public discovery itself is done: the
-   indexer publishes `frontend/public/discovery/portfolios.json` and the page pages and filters it,
-   reading status, round and escrow from chain. Keeper detail and the removal of unverified mandate
-   fixture details still need a browser check. Keep the unrelated thumbnail out of the release.
+   indexer publishes `frontend/public/discovery/portfolios.json`, the page pages and filters it, reads
+   status, round and escrow from chain, and reports an old file as stale. The keeper profile route and
+   the unavailable mandate state were checked on the deployed build on 2026-12-04. The remaining browser
+   work needs a connected wallet. Keep the unrelated thumbnail out of the release.
 2. Verify History and proposal links to keeper profiles; no link should send a visitor to a missing
    route.
 3. Keep API/indexer failure distinct from an empty result. The API now considers block lag as well as
@@ -74,7 +75,8 @@ write will do before signing it.
 
 ## P3 — Add repeatable browser coverage
 
-1. Add browser checks for all static and dynamic routes at desktop and mobile widths.
+1. Add browser checks for all static and dynamic routes at desktop and mobile widths. A 390 px check
+   of the deployed `/keepers/portfolios` page on 2026-12-04 found no horizontal overflow.
 2. Cover disconnected and wrong-network states with a controlled wallet provider; test real MetaMask
    manually before a release that changes wallet flows.
 3. Capture console errors and failed requests. Keep write tests on a local fork or unit harness; do not

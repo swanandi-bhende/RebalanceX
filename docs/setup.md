@@ -86,8 +86,9 @@ Adding the network does not transfer funds.
 The automated suite does not drive MetaMask. Use a dedicated browser profile and never share a seed
 phrase or private key.
 
-Steps 1–5 create no transaction and need no test tokens. Step 6 opens one wallet prompt, needs Base
-Sepolia ETH for gas, and is rejected on purpose, so nothing is signed or sent.
+Steps 1–5 and 7 create no transaction and need no test tokens. Step 6 opens one wallet prompt,
+needs Base Sepolia ETH for gas, and is rejected on purpose, so nothing is sent. Steps 8 and 9 need
+a funded wallet and explicit approval.
 
 1. Connect the recorded LP wallet and confirm the address and Base Sepolia chain id `84532`.
 2. Open `/dashboard`. Confirm its portfolio IDs match `portfoliosOf(wallet)` on Base Sepolia. Open a
@@ -105,13 +106,22 @@ Sepolia ETH for gas, and is rejected on purpose, so nothing is signed or sent.
 6. To check wallet rejection handling, start a registration only far enough to open MetaMask and
    reject the prompt. Confirm the page reports rejection and does not show success. Do not approve a
    transaction as part of this check.
+7. To check an invalid transaction without spending anything, open a write form and enter an amount
+   above the wallet's token balance. The wallet or the node refuses it before it is mined. Confirm
+   the page reports the error and keeps the previous state.
+8. To observe a pending transaction, send a small registration or stake with low gas. Confirm the
+   page shows the hash as pending until the receipt arrives, then shows the confirmed result. This
+   step spends Base Sepolia ETH and tokens.
+9. To check the refresh after a write, confirm that step 8 updates the registry reads on the page
+   without a manual reload, and that the new state matches the explorer. A receipt that cannot be
+   read must keep the transaction pending, never reported as reverted.
 
-The check on 2026-12-04 could not run any of these steps: the available browser has no injected
-wallet (`window.ethereum` is `undefined`), so nothing here is reported as verified. Steps 1–5 spend
-nothing; step 6 needs Base Sepolia ETH for gas and is rejected on purpose.
+The check on 2026-12-04 could not run any of these steps: neither the local browser nor the
+deployed site has an injected wallet (`window.ethereum` is `undefined`), so nothing here is reported
+as verified. Steps 1–7 spend nothing; step 6 needs Base Sepolia ETH and is rejected on purpose.
 
-Successful writes, mined reverts, delayed receipts and post-write refresh require a funded test wallet
-and an actual transaction. Do not run those checks without explicit approval. No transaction is needed
+Steps 8 and 9 need a funded test wallet and an actual transaction. Do not run them without explicit
+approval. No transaction is needed
 to verify the read-only LP ownership and keeper eligibility states above.
 
 ## 5. Test tokens

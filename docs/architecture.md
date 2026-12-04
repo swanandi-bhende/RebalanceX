@@ -195,7 +195,9 @@ from the indexer, in one of two forms: the paged `/api/portfolios` route, or the
 at 50 rows, ordered by creation block then portfolio id, and deduplicated, so paging never repeats a
 row. The file holds ids, owners, vaults, indexed statuses and creation blocks only; a card reads its
 live status, active round and escrow from chain before it offers an action, and an old file is
-labelled stale instead of being presented as a complete list.
+labelled stale instead of being presented as a complete list. The page decides that label itself: a
+file is stale when it is older than a day, or, once the chain block is known, more than 1,000 blocks
+behind. A stale file still lists its rows as a hint and never turns one into a live action.
 
 ## 9. Design decisions
 

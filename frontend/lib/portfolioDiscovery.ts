@@ -36,7 +36,7 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const PORTFOLIO_ID = /^0x[0-9a-fA-F]{64}$/;
 const CURSOR = /^\d{1,15}:0x[0-9a-fA-F]{64}$/;
 
-export type DiscoveryStatusFilter = "all" | "active" | "paused" | "closed";
+export type DiscoveryStatusFilter = "all" | "active" | "paused" | "exiting" | "closed";
 export type DiscoverySource = "api" | "published" | "unavailable";
 
 export interface DiscoveryEntry {
@@ -179,6 +179,50 @@ export function discoveryPage(
     nextCursor: start + limit < ordered.length && page.length > 0 ? cursorOf(page[page.length - 1]!) : null,
     total: ordered.length,
     restarted,
+  };
+}
+
+/** One page of a published file, with its freshness, so a caller cannot forget to report it. */
+export interface PublishedDiscoveryPage extends DiscoveryPage {
+  generatedAt: string;
+  lastIndexedBlock: number;
+  /** True when the file is older than a day or far behind the chain: it is then only a hint. */
+  stale: boolean;
+}
+
+/**
+ * Read a published file and page it. A wrong chain, an older version or a malformed envelope
+ * returns `null`. The returned page carries its own staleness, so an old file is labelled
+ * instead of shown as live.
+ */
+export function publishedDiscoveryPage(input: {
+  raw: unknown;
+  chainId: number;
+  status: DiscoveryStatusFilter;
+  limit?: number;
+  cursor?: string | null;
+  now: number;
+  latestBlock: number | null;
+}): PublishedDiscoveryPage | null {
+  const published = parsePublishedDiscovery(input.raw, input.chainId);
+  if (!published) return null;
+  const code = discoveryStatusFilterCode(input.status);
+  const filtered =
+    code === null ? published.entries : published.entries.filter((entry) => entry.statusCode === code);
+  const page = discoveryPage(filtered, {limit: input.limit, cursor: input.cursor});
+  return {
+    entries: page.entries,
+    nextCursor: page.nextCursor,
+    total: page.total,
+    restarted: page.restarted,
+    generatedAt: published.generatedAt,
+    lastIndexedBlock: published.lastIndexedBlock,
+    stale: discoveryFreshness({
+      generatedAt: published.generatedAt,
+      now: input.now,
+      lastIndexedBlock: published.lastIndexedBlock,
+      latestBlock: input.latestBlock,
+    }).stale,
   };
 }
 

@@ -72,7 +72,9 @@ They run 300 runs × 512 calls (portfolio) and 64 × 40 (principal and payout). 
 - execution verification, pause and exit rules, add-position rollback;
 - LP portfolio discovery states, so an RPC error is not shown as a genuinely empty list;
 - keeper onboarding states, so a registered wallet below the minimum stake is not shown as unregistered or eligible;
-- published portfolio discovery, so a malformed row is skipped, paging never repeats a row, a vanished cursor restarts the page, and closed portfolios keep their own status;
+- published portfolio discovery, so a malformed row is skipped, paging never repeats a row, a
+  vanished cursor restarts the page, closed, paused and exiting portfolios keep their own status, and
+  an old or far-behind file is reported stale instead of live;
 - wallet address matching for owner controls and selected keeper execution;
 - receipt handling, so a submitted transaction with no readable receipt remains pending rather than being reported as reverted;
 - network and token copy, so public pages do not describe old product versions or call demo tokens
@@ -97,7 +99,7 @@ It does not drive a browser or a real wallet.
 `npm test --workspace backend/shared` also covers the published discovery format on the writer
 side: duplicate ids fold into one row, a file for another chain or version is refused, a page is
 capped at 50 rows, and a file older than a day is stale. Current counts: **16** shared tests and
-**54** frontend tests.
+**56** frontend tests.
 
 ## 5. ABI drift
 
