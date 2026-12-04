@@ -38,6 +38,9 @@ have no monetary value.
 | [Demo](docs/demo.md) | A step-by-step walkthrough for judges and users. |
 | [Deployment](docs/deployment.md) | Live site, Base Sepolia addresses, Vercel settings, verification. |
 | [Architecture](docs/architecture.md) | How the contracts, keepers, API and frontend fit together. |
+| [Capability matrix](docs/product-capability-matrix.md) | Implemented features, verification evidence and route data sources. |
+| [Improvement roadmap](docs/product-improvement-roadmap.md) | Prioritized product and reliability work. |
+| [Open bug ledger](docs/bug-ledger.md) | Current user-facing gaps and verification steps. |
 
 Also see [security](docs/security.md) and [code provenance](docs/code-provenance.md).
 

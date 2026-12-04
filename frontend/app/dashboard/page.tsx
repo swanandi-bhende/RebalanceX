@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import {useEffect, useState} from "react";
 import type {Address} from "viem";
-import {useAccount} from "wagmi";
+import {useAccount, useReadContract} from "wagmi";
 
 import {VaultPanel} from "@/components/lp/VaultPanel";
 import {StatusBadge} from "@/components/ui/Badge";
@@ -15,8 +16,10 @@ import {PageHeader} from "@/components/ui/PageHeader";
 import {SectionLabel} from "@/components/ui/SectionLabel";
 import {useMounted} from "@/hooks/useMounted";
 import {useVaultAddresses, useVaultState} from "@/hooks/useVaultData";
-import {envPool, publicEnv} from "@/lib/env";
+import {envPool, hasAddress, publicEnv} from "@/lib/env";
 import {shortAddress} from "@/lib/format";
+import {portfolioDiscoveryState} from "@/lib/portfolioDiscovery";
+import {portfolioRegistryAbi} from "@/lib/portfolioAbis";
 
 function VaultChoice({
   vault,
@@ -57,6 +60,23 @@ export default function DashboardPage() {
   const mounted = useMounted();
   const {address, isConnected} = useAccount();
   const {addresses, isLoading, error} = useVaultAddresses(address);
+  const portfolioRegistry = hasAddress(publicEnv.addresses.portfolioRegistry)
+    ? publicEnv.addresses.portfolioRegistry
+    : undefined;
+  const portfoliosQuery = useReadContract({
+    address: portfolioRegistry,
+    abi: portfolioRegistryAbi,
+    functionName: "portfoliosOf",
+    args: address ? [address] : undefined,
+    query: {enabled: Boolean(portfolioRegistry && address), refetchInterval: 15_000},
+  });
+  const portfolioIds = (portfoliosQuery.data as readonly `0x${string}`[] | undefined) ?? [];
+  const portfolioState = portfolioDiscoveryState({
+    configured: Boolean(portfolioRegistry),
+    loading: portfoliosQuery.isLoading,
+    error: portfoliosQuery.isError,
+    ids: portfolioIds,
+  });
   const [selected, setSelected] = useState<Address | null>(null);
 
   useEffect(() => {
@@ -71,8 +91,8 @@ export default function DashboardPage() {
     <div className="mx-auto flex w-full max-w-page flex-col gap-10 px-5 pt-6 sm:px-8">
       <PageHeader
         eyebrow="LP dashboard"
-        title="Your vaults, positions and rounds"
-        description="This is the LP view. A vault you own holds one Uniswap v4 position. Keepers can propose a new range inside your mandate. They cannot withdraw your tokens."
+        title="Your liquidity positions"
+        description="Manage single-position vaults and multi-position portfolios owned by this wallet. Keepers can propose changes inside your rules, but they cannot withdraw your tokens."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <ButtonLink href="/mandates/new" size="sm">
@@ -90,7 +110,7 @@ export default function DashboardPage() {
 
       <PageGuide
         steps={[
-          {title: "Connect the LP wallet", body: "The list is the vaults this address owns. A keeper wallet will look empty here."},
+          {title: "Connect the LP wallet", body: "This page reads the vaults and portfolios owned by this address directly from Base Sepolia."},
           {title: "Create a mandate", body: "That deploys a vault, deposits both tokens, and mints the first position into the vault."},
           {title: "Fund the reward escrow", body: "Keepers are paid from escrow, not from your principal. A round cannot open until the cap is covered."},
           {title: "Watch rounds here", body: "Open the vault to see the range, pause or exit, and follow proposals. Exit stays available to the owner during an open round."},
@@ -110,6 +130,49 @@ export default function DashboardPage() {
         />
       ) : (
         <>
+          <section>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <SectionLabel>Your portfolios</SectionLabel>
+              <span className="text-[11px] text-ink-muted">Read directly from the portfolio registry</span>
+            </div>
+            {portfolioState === "unconfigured" ? (
+              <p role="status" className="rounded-xl border border-line bg-card px-4 py-3 text-sm text-ink-muted">
+                Portfolio registry is not configured for this deployment.
+              </p>
+            ) : portfolioState === "loading" ? (
+              <p role="status" className="rounded-xl border border-line bg-card px-4 py-6 text-center text-sm text-ink-muted">
+                Reading your portfolios from Base Sepolia…
+              </p>
+            ) : portfolioState === "error" ? (
+              <div role="alert" className="rounded-xl border border-error/25 bg-error-container px-4 py-3 text-sm text-on-error-container">
+                Could not read your portfolio list from Base Sepolia. {portfoliosQuery.error instanceof Error ? portfoliosQuery.error.message : "Retry the network request."}
+                <button className="ml-2 underline" onClick={() => void portfoliosQuery.refetch()}>Retry</button>
+              </div>
+            ) : portfolioState === "empty" ? (
+              <div className="rounded-2xl border border-dashed border-line bg-card px-6 py-8">
+                <p className="text-sm font-medium text-ink">No portfolio for this wallet yet</p>
+                <p className="mt-2 text-sm text-ink-muted">A portfolio groups up to four positions that use the same token pair.</p>
+                <ButtonLink className="mt-4" href="/portfolios/new" size="sm">Create a portfolio</ButtonLink>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {portfolioIds.map((portfolioId) => (
+                  <Link
+                    key={portfolioId}
+                    href={`/portfolios/${portfolioId}`}
+                    className="flex min-h-24 items-center justify-between gap-3 rounded-2xl border border-line bg-card px-4 py-4 transition-colors hover:bg-panel"
+                  >
+                    <span>
+                      <span className="block text-xs text-ink-muted">Portfolio</span>
+                      <span className="mt-1 block font-mono text-sm text-ink">{shortAddress(portfolioId, 6)}</span>
+                    </span>
+                    <span className="text-sm text-ink">Open →</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+
           <section>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <SectionLabel>Your vaults</SectionLabel>
@@ -132,8 +195,8 @@ export default function DashboardPage() {
             ) : addresses.length === 0 ? (
               <EmptyState
                 icon="add_circle"
-                title="No vault for this wallet yet"
-                description="A vault appears after you create a mandate: the factory deploys it, you deposit both pool tokens, and the vault mints the position NFT. For several positions in one pair, use New portfolio instead. Closed demo portfolios from earlier tests will not show as active work."
+                title="No single-position vault for this wallet yet"
+                description="A single-position vault appears after you create a mandate. Portfolio positions are listed above."
                 action={
                   <ButtonLink href="/mandates/new" size="sm">
                     Create your first mandate

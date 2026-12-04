@@ -70,6 +70,7 @@ They run 300 runs × 512 calls (portfolio) and 64 × 40 (principal and payout). 
 
 - proposal scoring, plan building, weight scaling, staleness and rejection reasons;
 - execution verification, pause and exit rules, add-position rollback;
+- LP portfolio discovery states, so an RPC error is not shown as a genuinely empty list;
 - network and token copy, so public pages do not describe old product versions or call demo tokens
   networks.
 

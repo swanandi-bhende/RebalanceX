@@ -25,10 +25,12 @@ network setup advertises both endpoints. Wallet actions are signed by the visito
 `roundCount()` and `getRound()` on the single-position coordinator and on the portfolio coordinator,
 so it lists real rounds on the live site without a backend. The contracts do not store the
 transaction hash, so that column stays empty; only the optional indexer records it. The current
-portfolio detail and V2 round detail pages in the currently accessible deployment have client-side
-read issues. The checked-out source now fixes those crashes, adds a Base Sepolia RPC fallback and
-routes V2 vault addresses to their portfolio view. Those changes are not live until a new frontend
-deployment is published. RXUSD and RXETH are test tokens with no monetary value.
+On 2026-12-04, direct browser checks of the live home, LP, keeper, portfolio, vault, and round pages
+completed without client exceptions or failed network responses. The recorded portfolio is Closed;
+round 12 is Executed and proposal 24 is selected. V2 vault addresses open their portfolio view.
+The Vercel deployment commit and build logs were not accessible, so this route check does not identify
+the exact deployed commit. The public read API and indexer are still not hosted. RXUSD and RXETH are
+test tokens with no monetary value.
 
 ## 2. Vercel environment variables
 

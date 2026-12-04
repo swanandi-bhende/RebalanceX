@@ -89,6 +89,23 @@ export default function MandatePage() {
     },
   ];
 
+  if (source === "sample") {
+    return (
+      <div className="mx-auto flex w-full max-w-page flex-col gap-8 px-5 pt-6 sm:px-8">
+        <PageHeader
+          eyebrow="Mandate lookup"
+          title="Live mandate data unavailable"
+          description="This URL did not return a live mandate record. The public site does not have the read service needed to resolve single-position mandate details."
+          actions={<ButtonLink href="/history" size="sm" variant="outline">View on-chain rounds</ButtonLink>}
+        />
+        <Card className="p-6 text-sm leading-relaxed text-ink-muted">
+          No example mandate values are shown here. You can inspect recorded round and portfolio data from History,
+          or open a portfolio directly if you have its ID.
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-page flex-col gap-10 px-5 pt-6 sm:px-8">
       <PageHeader
@@ -112,13 +129,6 @@ export default function MandatePage() {
           proposal cannot execute. Only the connected owner can send those transactions.
         </p>
       </PageGuide>
-
-      {source === "sample" && (
-        <Card className="border-amber-300 bg-amber-50 p-5 text-sm text-amber-950">
-          This mandate could not be loaded from the configured read API. Example values are shown for layout only;
-          controls are disabled and no action can be sent from this page.
-        </Card>
-      )}
 
       <TxStatus status={tx.status} hash={tx.hash} error={tx.error} />
 
