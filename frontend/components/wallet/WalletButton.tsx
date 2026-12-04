@@ -10,6 +10,7 @@ import {useVaultAddresses} from "@/hooks/useVaultData";
 import {hasAddress, localWalletEnabled, publicEnv} from "@/lib/env";
 import {portfolioRegistryAbi} from "@/lib/portfolioAbis";
 import {shortAddress} from "@/lib/format";
+import {walletKeeperRoleLabel, walletLpRoleLabel} from "@/lib/keeperProfileState";
 
 import {Button} from "../ui/Button";
 
@@ -32,6 +33,19 @@ export function WalletButton() {
   const portfolioCount = (portfolios.data as readonly unknown[] | undefined)?.length ?? 0;
   const lpCount = vaults.addresses.length + portfolioCount;
   const keeperRegistered = Boolean(keeper.record && keeper.record.status !== 0);
+  // A failed registry read is not "nothing yet": the header reports "Unavailable" and hides both
+  // role links until the registry answers, instead of telling an owner they hold no positions.
+  const lpError = Boolean(vaults.error) || portfolios.isError;
+  const lpLoading = vaults.isLoading || portfolios.isLoading;
+  const keeperError = Boolean(keeper.error);
+  const lpRole = walletLpRoleLabel({loading: lpLoading, error: lpError, count: lpCount});
+  const keeperRole = walletKeeperRoleLabel({
+    loading: keeper.isLoading,
+    error: keeperError,
+    registered: keeperRegistered,
+  });
+  const lpKnown = !lpLoading && !lpError;
+  const keeperKnown = !keeper.isLoading && !keeperError;
   const injectedConnector = connectors.find((connector) => connector.id === "injected") ?? connectors[0];
   const localConnector = localWalletEnabled ? connectors.find((connector) => connector.id === "localAnvil") : undefined;
 
@@ -60,12 +74,12 @@ export function WalletButton() {
           {network.switchError && <p className="mt-2 text-sm text-error">{network.switchError}</p>}
         </div>}
         <div className="mt-4 space-y-3 border-t border-line pt-3 text-sm">
-          <div className="flex justify-between gap-3"><span className="text-ink-muted">Liquidity provider</span><span className="text-right text-ink">{lpCount ? `${lpCount} position${lpCount === 1 ? "" : "s"}` : "No positions yet"}</span></div>
-          <div className="flex justify-between gap-3"><span className="text-ink-muted">Keeper</span><span className="text-right text-ink">{keeperRegistered ? "Registered" : "Not registered"}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-ink-muted">Liquidity provider</span><span className="text-right text-ink">{lpRole}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-ink-muted">Keeper</span><span className="text-right text-ink">{keeperRole}</span></div>
         </div>
         <div className="mt-4 flex flex-col gap-1 border-t border-line pt-3">
-          {lpCount === 0 && <Link href="/dashboard" className="rounded-lg px-2 py-2 text-sm font-medium text-ink hover:bg-panel">Open LP dashboard</Link>}
-          {!keeperRegistered && <Link href="/keepers" className="rounded-lg px-2 py-2 text-sm font-medium text-ink hover:bg-panel">Explore keeper tools</Link>}
+          {lpKnown && lpCount === 0 && <Link href="/dashboard" className="rounded-lg px-2 py-2 text-sm font-medium text-ink hover:bg-panel">Open LP dashboard</Link>}
+          {keeperKnown && !keeperRegistered && <Link href="/keepers" className="rounded-lg px-2 py-2 text-sm font-medium text-ink hover:bg-panel">Explore keeper tools</Link>}
           <button type="button" onClick={() => disconnect()} className="rounded-lg px-2 py-2 text-left text-sm font-medium text-ink-muted hover:bg-panel hover:text-ink">Disconnect wallet</button>
         </div>
       </div>

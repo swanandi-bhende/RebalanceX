@@ -27,9 +27,15 @@ function rewardVar(prefix: string, fallbackPct: bigint): bigint {
   return value ? BigInt(value) : fallbackPct * 10n ** 16n;
 }
 
-/** Submitting is opt-in. A new host stays in monitoring mode until KEEPER_DRY_RUN=0. */
+/**
+ * Submitting needs two explicit opt-ins: `KEEPER_SUBMIT=1` and `KEEPER_DRY_RUN=0`.
+ *
+ * The root `.env` records `KEEPER_DRY_RUN=0`, which on its own used to be enough to send a
+ * transaction when a workspace script was started by hand. One flag can no longer spend testnet
+ * funds: leave `KEEPER_SUBMIT` unset and every keeper process stays in monitoring mode.
+ */
 export function keeperDryRun(): boolean {
-  return process.env.KEEPER_DRY_RUN !== "0";
+  return process.env.KEEPER_SUBMIT !== "1" || process.env.KEEPER_DRY_RUN !== "0";
 }
 
 export const AGENT_NAMES = ["alpha", "beta", "gamma"] as const;

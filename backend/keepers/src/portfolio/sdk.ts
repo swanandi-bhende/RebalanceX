@@ -1,6 +1,7 @@
 import type {Address, Hex, PublicClient} from "viem";
 
 import {keeperRegistryAbi} from "../abis.js";
+import {keeperDryRun} from "../config.js";
 import {describeError, logger, recordTx, withRetry} from "../utils.js";
 import {portfolioCoordinatorAbi, portfolioMandateRegistryAbi, portfolioRegistryAbi} from "./abis.js";
 import {
@@ -97,7 +98,7 @@ export class PortfolioKeeper {
     this.publicClient = createReadClient(config.rpcUrl, this.chain);
     this.agentName = config.agentName ?? "portfolio-keeper";
     this.log = logger(this.agentName);
-    this.dryRun = config.dryRun ?? process.env.KEEPER_DRY_RUN !== "0";
+    this.dryRun = config.dryRun ?? keeperDryRun();
     this.reward = config.reward ?? 10n ** 17n;
     this.startBlock = config.startBlock ?? 0n;
     this.strategies = PORTFOLIO_STRATEGIES;

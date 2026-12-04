@@ -17,6 +17,24 @@ export function walletMatchesAddress(wallet?: string, expected?: string): boolea
   return Boolean(wallet && expected && wallet.toLowerCase() === expected.toLowerCase());
 }
 
+/**
+ * Header role lines. A registry read that failed is reported as unavailable, never as "not
+ * registered" or "no positions yet": the header must not invent a role state it could not read.
+ */
+export function walletKeeperRoleLabel(input: {loading: boolean; error: boolean; registered: boolean}): string {
+  if (input.loading) return "Checking…";
+  if (input.error) return "Unavailable";
+  return input.registered ? "Registered" : "Not registered";
+}
+
+export function walletLpRoleLabel(input: {loading: boolean; error: boolean; count: number}): string {
+  if (input.loading) return "Checking…";
+  if (input.error) return "Unavailable";
+  return input.count > 0
+    ? `${input.count} position${input.count === 1 ? "" : "s"}`
+    : "No positions yet";
+}
+
 export function keeperProfileState(input: {
   configured: boolean;
   loading: boolean;

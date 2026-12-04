@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {keeperEligibilityLabel, keeperProfileState, walletMatchesAddress} from "../lib/keeperProfileState";
+import {
+  keeperEligibilityLabel,
+  keeperProfileState,
+  walletKeeperRoleLabel,
+  walletLpRoleLabel,
+  walletMatchesAddress,
+} from "../lib/keeperProfileState";
 
 test("keeper status is unknown until its configured registry read succeeds", () => {
   assert.equal(keeperProfileState({configured: false, loading: false, error: false}), "unconfigured");
@@ -20,6 +26,21 @@ test("eligibility is not reported as false while the registry read is pending or
   assert.equal(keeperEligibilityLabel({loading: false, error: false, eligible: undefined}), "Eligibility unavailable");
   assert.equal(keeperEligibilityLabel({loading: false, error: false, eligible: false}), "Not eligible");
   assert.equal(keeperEligibilityLabel({loading: false, error: false, eligible: true}), "Eligible");
+});
+
+test("the header reports an unreadable registry as unavailable, not as an empty role", () => {
+  assert.equal(walletKeeperRoleLabel({loading: true, error: false, registered: false}), "Checking…");
+  assert.equal(walletKeeperRoleLabel({loading: false, error: true, registered: false}), "Unavailable");
+  assert.equal(walletKeeperRoleLabel({loading: false, error: true, registered: true}), "Unavailable");
+  assert.equal(walletKeeperRoleLabel({loading: false, error: false, registered: false}), "Not registered");
+  assert.equal(walletKeeperRoleLabel({loading: false, error: false, registered: true}), "Registered");
+
+  assert.equal(walletLpRoleLabel({loading: true, error: false, count: 0}), "Checking…");
+  assert.equal(walletLpRoleLabel({loading: false, error: true, count: 0}), "Unavailable");
+  assert.equal(walletLpRoleLabel({loading: false, error: true, count: 3}), "Unavailable");
+  assert.equal(walletLpRoleLabel({loading: false, error: false, count: 0}), "No positions yet");
+  assert.equal(walletLpRoleLabel({loading: false, error: false, count: 1}), "1 position");
+  assert.equal(walletLpRoleLabel({loading: false, error: false, count: 6}), "6 positions");
 });
 
 test("wallet authorization follows the connected address case-insensitively", () => {

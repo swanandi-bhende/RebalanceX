@@ -85,6 +85,9 @@ Adding the network does not transfer funds.
 The automated suite does not drive MetaMask. Use a dedicated browser profile and never share a seed
 phrase or private key.
 
+Steps 1–5 create no transaction and need no test tokens. Step 6 opens one wallet prompt, needs Base
+Sepolia ETH for gas, and is rejected on purpose, so nothing is signed or sent.
+
 1. Connect the recorded LP wallet and confirm the address and Base Sepolia chain id `84532`.
 2. Open `/dashboard`. Confirm its portfolio IDs match `portfoliosOf(wallet)` on Base Sepolia. Open a
    portfolio and compare owner, status, positions and version with the explorer.
@@ -120,6 +123,16 @@ RXUSD and RXETH are separate tokens on Base Sepolia, not separate networks. Ther
 mint key in the website. A portfolio keeper needs at least `0.01` RXUSD staked in the portfolio
 keeper registry.
 
+Faucet limits change. On 2026-12-04 the Coinbase faucet published about `0.0001` ETH per claim,
+and the Circle faucet about `20` test USDC per address per network every two hours. Wrap about
+`0.05` ETH into WETH for one pass of the demo scenarios.
+
+If a balance still reads zero, check three things before asking for help: the wallet is on Base
+Sepolia (`84532`), it is the same address that received the tokens, and the contract address is
+the one in the table above. `RXUSD` and `RXUSDC` are different contracts, and hiding a wrong
+token row in the wallet does not burn a balance. A token can be in the wallet before the wallet's
+asset list shows it.
+
 Import a token in the wallet only to display it. Importing does not mint or transfer anything.
 MetaMask: **Import tokens**, paste the address, check the symbol and decimals. Coinbase Wallet:
 Settings, Manage assets, plus button. Rabby usually suggests the token after you receive it; if not,
@@ -153,7 +166,9 @@ curl -sS http://localhost:4000/api/health
 curl -sS -o /dev/null -w "%{http_code}\n" http://localhost:3000
 ```
 
-`npm run keepers` plans and logs but sends nothing. Do not set `KEEPER_SUBMIT=1`: the
+`npm run keepers` plans and logs but sends nothing. Sending a transaction needs two flags set at
+once: `KEEPER_SUBMIT=1` and `KEEPER_DRY_RUN=0`. The root `.env` records `KEEPER_DRY_RUN=0`, so
+leave `KEEPER_SUBMIT` unset and no keeper can spend funds. Do not set `KEEPER_SUBMIT=1`: the
 single-position agents and the portfolio agents share wallets on this demo.
 
 ## 7. Stop, restart and fix

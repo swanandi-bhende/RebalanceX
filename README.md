@@ -41,6 +41,7 @@ have no monetary value.
 | [Capability matrix](docs/product-capability-matrix.md) | Implemented features, verification evidence and route data sources. |
 | [Improvement roadmap](docs/product-improvement-roadmap.md) | Prioritized product and reliability work. |
 | [Open bug ledger](docs/bug-ledger.md) | Current user-facing gaps and verification steps. |
+| [V1 requirements](docs/product-requirements-v1.md) | Original product requirements; superseded for current behavior by the matrix. |
 
 Also see [security](docs/security.md) and [code provenance](docs/code-provenance.md).
 

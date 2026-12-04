@@ -13,7 +13,7 @@ import {
 import {privateKeyToAccount, type PrivateKeyAccount} from "viem/accounts";
 
 import {coordinatorAbi, keeperRegistryAbi, mandateRegistryAbi, stateViewAbi, vaultAbi} from "./abis.js";
-import type {AgentConfig} from "./config.js";
+import {keeperDryRun, type AgentConfig} from "./config.js";
 import type {Strategy} from "./strategy.js";
 import {
   MANDATE_STATUS,
@@ -311,7 +311,7 @@ export class KeeperAgent {
         {mandateId: mandate.mandateId, roundId: round.roundId},
       );
       // A failed submission is retried on the next poll, unless this was a dry run.
-      if (submitted === null && process.env.KEEPER_DRY_RUN === "0") this.proposedRounds.delete(key);
+      if (submitted === null && !keeperDryRun()) this.proposedRounds.delete(key);
       return;
     }
 
@@ -396,7 +396,7 @@ export class KeeperAgent {
       roundId: meta.roundId?.toString(),
     };
 
-    if (process.env.KEEPER_DRY_RUN !== "0") {
+    if (keeperDryRun()) {
       await recordTx({...base, ts, status: "dry-run", detail: safeJson(args)});
       this.log.info(`${action} (dry run)`);
       return null;

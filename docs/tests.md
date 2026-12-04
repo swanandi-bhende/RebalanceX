@@ -88,6 +88,8 @@ It does not drive a browser or a real wallet.
   heartbeat with a large chain lag.
 - `npm run self-test --workspace backend/keepers` checks strategies, tick alignment and budgets
   offline.
+- `npm test --workspace backend/keepers` pins the submission gate: sending needs `KEEPER_SUBMIT=1`
+  and `KEEPER_DRY_RUN=0` together, so `KEEPER_DRY_RUN=0` in the root `.env` cannot spend funds.
 - `npm run sdk-check --workspace backend/keepers` parses every ABI, round-trips `submitProposal`
   calldata and pins the fixture plan hash.
 
@@ -108,6 +110,7 @@ instead of `uint24`, producing the wrong selector.
 | Indexer reconciliation could not decode `PortfolioVault.allocation()` from the deployed vault | Describe the return as the `Allocation` struct tuple in the shared ABI | `backend/shared/test/portfolio-abi.test.ts`; resumed local reconciliation |
 | The indexer logged the full RPC URL | `redactRpc` logs only the host | observed log line |
 | A membership test depended on token order | compare canonical v4 ordering | suite passes in any order |
+| The header wallet menu said "Not registered" or "No positions yet" when a registry read failed | report `Checking…`/`Unavailable` and hide both role links until the read succeeds | `keeper-profile-state.test.ts` |
 
 ## 7. Not covered
 

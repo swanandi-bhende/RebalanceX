@@ -24,8 +24,8 @@ The browser reads RXUSD and RXETH balances, vaults and rounds directly from the 
 network setup advertises both endpoints. Wallet actions are signed by the visitor and sent to Base Sepolia. The history page enumerates
 `roundCount()` and `getRound()` on the single-position coordinator and on the portfolio coordinator,
 so it lists real rounds on the live site without a backend. The contracts do not store the
-transaction hash, so that column stays empty; only the optional indexer records it. The current
-On 2026-12-04, direct browser checks of the live home, LP, keeper, portfolio, vault, and round pages
+transaction hash, so that column stays empty; only the optional indexer records it. On 2026-12-04,
+direct browser checks of the live home, LP, keeper, portfolio, vault, and round pages
 completed without client exceptions or failed network responses. The recorded portfolio is Closed;
 round 12 is Executed and proposal 24 is selected. V2 vault addresses open their portfolio view.
 The Vercel deployment commit and build logs were not accessible, so this route check does not identify
@@ -279,7 +279,8 @@ A host with a real process and a real disk runs the repository unchanged. The Do
 1. Install Node 22.9 or newer.
 2. Run `npm ci`, then `npm run indexer` in one terminal and `npm run api` in another.
 3. Set `HOSTED=1` on a hosted service so the supervisor requires `/data` and an https RPC.
-4. Keep `KEEPER_DRY_RUN=1` until you explicitly choose to submit a transaction.
+4. Leave `KEEPER_SUBMIT` unset until you explicitly choose to submit a transaction. Sending
+   needs `KEEPER_SUBMIT=1` and `KEEPER_DRY_RUN=0` together, so one flag cannot spend funds.
 
 Use the same contract addresses without the `NEXT_PUBLIC_` prefix. The API serves port `4000`. Keep
 `INDEXER_CHUNK_BLOCKS` at `200` on `https://sepolia.base.org`, which rejects a wider `eth_getLogs`

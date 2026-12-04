@@ -1,4 +1,6 @@
-﻿PRODUCT REQUIREMENTS DOCUMENT
+<!-- Historical requirements: the product decisions this file records, not a description of what is deployed today. Current behavior and limits are in architecture.md and product-capability-matrix.md. -->
+
+PRODUCT REQUIREMENTS DOCUMENT
 RebalanceX
 A Permissionless Marketplace for Active Liquidity Management on Uniswap v4
 Version 1.1  |  Hookathon-Ready Specification  |  UHI11 Hookathon MVP  |  Updated 19 November 2026
