@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  keeperEligibilityLabel,
+  keeperOnboardingHint,
+  keeperOnboardingLabel,
+  keeperOnboardingState,
   keeperProfileState,
   walletKeeperRoleLabel,
   walletLpRoleLabel,
@@ -20,12 +22,61 @@ test("keeper status is unknown until its configured registry read succeeds", () 
   assert.equal(keeperProfileState({configured: true, loading: false, error: false, status: 3}), "unknown");
 });
 
-test("eligibility is not reported as false while the registry read is pending or unavailable", () => {
-  assert.equal(keeperEligibilityLabel({loading: true, error: false}), "Checking eligibility");
-  assert.equal(keeperEligibilityLabel({loading: false, error: true}), "Eligibility unavailable");
-  assert.equal(keeperEligibilityLabel({loading: false, error: false, eligible: undefined}), "Eligibility unavailable");
-  assert.equal(keeperEligibilityLabel({loading: false, error: false, eligible: false}), "Not eligible");
-  assert.equal(keeperEligibilityLabel({loading: false, error: false, eligible: true}), "Eligible");
+test("a registered keeper without enough stake is not shown as unregistered or eligible", () => {
+  const base = {
+    configured: true,
+    loading: false,
+    error: false,
+    status: 1,
+    minStake: 10n ** 18n,
+  };
+  assert.equal(keeperOnboardingState({...base, eligible: false, stake: 5n * 10n ** 17n}), "insufficient-stake");
+  assert.equal(keeperOnboardingState({...base, eligible: false, stake: 10n ** 18n}), "not-eligible");
+  assert.equal(keeperOnboardingState({...base, eligible: false}), "not-eligible");
+  assert.equal(keeperOnboardingState({...base, eligible: true, stake: 5n * 10n ** 17n}), "eligible");
+  assert.equal(keeperOnboardingState({...base, status: 0}), "not-registered");
+  assert.equal(keeperOnboardingState({...base, status: 2}), "jailed");
+  assert.equal(keeperOnboardingState({...base, status: 7}), "unknown");
+});
+
+test("an unreadable registry is never reported as unregistered", () => {
+  assert.equal(
+    keeperOnboardingState({configured: true, loading: true, error: false, status: 1, eligible: true}),
+    "loading",
+  );
+  assert.equal(
+    keeperOnboardingState({configured: true, loading: false, error: true, status: 1, eligible: true}),
+    "error",
+  );
+  assert.equal(
+    keeperOnboardingState({configured: false, loading: false, error: false}),
+    "unconfigured",
+  );
+  assert.equal(
+    keeperOnboardingState({configured: true, loading: false, error: false}),
+    "unknown",
+  );
+  assert.equal(
+    keeperOnboardingState({configured: true, loading: false, error: false, status: 1}),
+    "unknown",
+  );
+  assert.equal(keeperOnboardingLabel("error"), "Registration unavailable");
+});
+
+test("the next step names the minimum stake and never promises rewards", () => {
+  const hint = keeperOnboardingHint({
+    state: "insufficient-stake",
+    symbol: "RXUSD",
+    minStake: 10n ** 16n,
+    decimals: 18,
+  });
+  assert.match(hint, /0\.01 RXUSD/);
+  assert.match(hint, /eligible/);
+  assert.doesNotMatch(hint, /reward|yield|profit|APR/i);
+
+  const unreadable = keeperOnboardingHint({state: "error", symbol: "RXUSD"});
+  assert.match(unreadable, /Retry/);
+  assert.doesNotMatch(unreadable, /not registered/i);
 });
 
 test("the header reports an unreadable registry as unavailable, not as an empty role", () => {

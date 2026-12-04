@@ -12,7 +12,7 @@ part of the documentation.
 | Contracts | Base Sepolia | deployed; never redeploy to view the site |
 | Chain reads and wallet writes | PublicNode with `https://sepolia.base.org` fallback, and the visitor's wallet | live |
 | History, LP and portfolio pages | Vercel Hobby and the public RPC | live; rounds are read from both coordinators |
-| Indexer | not hosted on Vercel; local runner active | adds execution transaction hashes; needs a persistent disk |
+| Indexer | not hosted on Vercel; local runner active | folds events into its snapshot and writes the published discovery file; needs a persistent disk |
 | Read API | optional, not hosted | run locally; it reads the indexer snapshot |
 | Keeper agents | not hosted | run locally in dry-run (monitoring only) |
 | Uniswap v4 | official Base Sepolia deployment | live |
@@ -32,6 +32,31 @@ The Vercel deployment commit and build logs were not accessible, so this route c
 the exact deployed commit. Do not assume the latest local keeper and wallet safeguards are live there.
 The public read API and indexer are still not hosted. RXUSD and RXETH are test tokens with no monetary
 value.
+
+### 1.1 Published discovery file
+
+Neither portfolio registry lists portfolios globally: `portfoliosOf`, `portfolioCountOf` and
+`portfolioAt` are owner-scoped, so a public page cannot enumerate them, and a full `eth_getLogs`
+sweep is thousands of requests on a public RPC. The indexer therefore publishes what it already
+folds:
+
+| Item | Value |
+| --- | --- |
+| File | `frontend/public/discovery/portfolios.json` |
+| Written by | The indexer, after each synchronized chunk and each reconciliation, by writing a temporary file and renaming it, so a reader never sees a half-written list |
+| Contents | `version`, `chainId`, `generatedAt`, `lastIndexedBlock` and one row per portfolio: id, owner, vault, indexed status, creation block |
+| Served by | Vercel as a static asset; the browser fetches it only when `NEXT_PUBLIC_API_URL` is unset |
+| Ordering | Newest first by creation block, then the portfolio id, so every caller pages the same way |
+| Limit | 2,000 rows per file; a page is at most 50 rows |
+
+`INDEXER_DISCOVERY_EXPORT=0` turns the export off, and `INDEXER_DISCOVERY_FILE` changes the path.
+The export is a separate file: it never writes, trims or replaces `base-sepolia-v2-indexer-state.json`.
+
+It is a discovery hint, not an authority. `/keepers/portfolios` reads the status, active round and
+escrow of every card from Base Sepolia, and a file older than a day, or more than 1,000 blocks
+behind the chain, is labelled stale with instructions to open a portfolio by its address. A file is
+only as fresh as the last indexer run, so a portfolio created after the last export is missing from
+the list rather than missing from the chain.
 
 On 2026-12-04, local API health showed that the indexer snapshot was old because no indexer process was
 running. The existing snapshot at block `67168537` resumed from block `67168538`; it was not reset or
@@ -159,12 +184,30 @@ demo keepers below.
 
 ## 4. Verification status
 
-Checked on 2026-12-03 against Blockscout on Base Sepolia:
+Checked on 2026-12-04 against Blockscout on Base Sepolia:
 
 | Contract group | Status |
 | --- | --- |
 | Portfolio deployment (all ten addresses above, including RXUSD and RXETH) | source verified (`is_verified: true`) |
 | Single-position deployment (six RebalanceX addresses above) | deployed, code present, source **not verified** (`is_verified: false`) |
+
+The single-position contracts were resubmitted on 2026-12-04. Blockscout accepted both submissions
+and still reports them unverified:
+
+| Step | Result |
+| --- | --- |
+| Recovered build settings | solc `0.8.26+commit.8a97fa7a`, Cancun, optimizer `44444444`, `bytecodeHash: none`, via-IR **off** (the `[profile.noir]` settings) |
+| `PositionVaultFactory` `0x83c0…4ab9` init code against the local `noir` build | identical; constructor arguments match its creation transaction |
+| `MandateRegistry` `0x69d9…42d` init code against the local `noir` build | identical; constructor arguments match its creation transaction |
+| Blockscout submissions | `Response: OK`, GUIDs `83c0d423…124380` and `69d99861…1244dd` |
+| Blockscout status after both submissions | `is_verified: false` on all six addresses |
+| `RebalanceXHook` `0xC117…0A00` creation input | 4,096 bytes, probably truncated, so it matched neither compiler profile |
+
+Two contracts with byte-identical init code and matching constructor arguments still did not
+publish, so the problem is in what Blockscout stores or compares, not in the local build. To retry,
+first compare the `creation_bytecode` that Blockscout returns for the factory with the local artifact,
+instead of the `cast tx` input, which can be truncated. Then resubmit with the `noir` profile, the one
+whose settings match the deployed bytecode; the `default` profile turns via-IR on and changes it.
 
 Blockscout rate-limits bursts. Verify one contract at a time, with a pause between attempts, and use
 the compiler settings the deployment was built with. The portfolio contracts use solc 0.8.26, Cancun,
@@ -319,7 +362,8 @@ The API has no write route and no admin key. It cannot sign or send a transactio
 - Unaudited testnet deployment. The tokens and rewards have no monetary value.
 - The live site has no indexer or API host; the chain is the only source of truth there.
 - The single-position contracts are source-unverified on Blockscout, although their code is present
-  and their behavior is tested.
+  and their behavior is tested. Two submissions were accepted on 2026-12-04 and did not publish, so a
+  reader cannot read that source in a block explorer yet; §4 has the evidence and the next step.
 - The portfolio contracts are verified, but the suite is not a fork test; the recorded run above is
   the public-network evidence.
 - A portfolio holds at most four positions in one token pair; there is no cross-pair or cross-chain

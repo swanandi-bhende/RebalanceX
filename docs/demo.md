@@ -495,7 +495,8 @@ Not shown by this guide:
 
 - No fee income, profit or yield claim. The score is not a forecast.
 - No live keeper submission on a closed portfolio; round 12 is evidence from the recorded run.
-- No hosted indexer or API on the live site; the history page reads the two coordinators
+- No hosted indexer or API on the live site; the history page reads the two coordinators, and the
+  portfolio list reads the discovery file the indexer publishes
   directly and the transaction hash column stays empty.
 - No audit; the contracts are unaudited testnet contracts.
 - The recording and this guide use the portfolio keeper registry. The single-position market is a

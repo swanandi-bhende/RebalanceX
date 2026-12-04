@@ -42,6 +42,7 @@ env file. The frontend loads it in `frontend/next.config.mjs`, the API, indexer 
 | Portfolio contracts | `PORTFOLIO_REGISTRY_ADDRESS`, `PORTFOLIO_FACTORY_ADDRESS`, `PORTFOLIO_MANDATE_REGISTRY_ADDRESS`, `PORTFOLIO_COORDINATOR_ADDRESS`, `PORTFOLIO_REWARD_ESCROW_ADDRESS` | From `backend/contracts/deployments/base-sepolia-v2.json`. Leave empty to disable the portfolio routes. |
 | Browser | every `NEXT_PUBLIC_*` value | Only these reach the browser. |
 | API and indexer | `API_PORT`, `API_CORS_ORIGIN`, `INDEXER_START_BLOCK`, `INDEXER_POLL_MS`, `INDEXER_CHUNK_BLOCKS` | Defaults work on Base Sepolia. |
+| Discovery export | `INDEXER_DISCOVERY_EXPORT`, `INDEXER_DISCOVERY_FILE` | The indexer writes `frontend/public/discovery/portfolios.json`; `0` turns it off and the path moves it. |
 | Keepers | `KEEPER_ALPHA_PRIVATE_KEY`, `KEEPER_BETA_PRIVATE_KEY`, `KEEPER_GAMMA_PRIVATE_KEY`, `KEEPER_DRY_RUN` | One dedicated wallet per agent. Never an LP key. |
 | Local only | `NEXT_PUBLIC_ENABLE_LOCAL_WALLET`, `ANVIL_LOCAL_WALLET_KEY` | Development signer; never set on a hosted site. |
 
@@ -95,12 +96,19 @@ Sepolia ETH for gas, and is rejected on purpose, so nothing is signed or sent.
    and management actions are disabled. Switch back and confirm ownership returns.
 4. Switch the wallet to a wrong network. Confirm the network warning appears and write actions are
    disabled. Switch back, disconnect, reconnect, and confirm the account and read state refresh.
-5. Connect a dedicated keeper wallet on `/keepers` and `/keepers/portfolios`. Confirm registration and
-   stake match the relevant registry. Check that proposal submission stays disabled unless the
-   registry reports eligibility and the round is open.
+5. Connect a dedicated keeper wallet on `/keepers` and `/keepers/portfolios`. Confirm the onboarding
+   line matches the relevant registry: `Not registered`, `Registered, stake below the minimum`,
+   `Registered, not eligible`, `Registered and eligible` or `Jailed`. A read failure must say
+   `Registration unavailable`; it must never say `Not registered`. Check that proposal submission
+   stays disabled unless the registry reports eligibility and the round is open. A closed portfolio
+   must show `Closed by the LP` and no round button.
 6. To check wallet rejection handling, start a registration only far enough to open MetaMask and
    reject the prompt. Confirm the page reports rejection and does not show success. Do not approve a
    transaction as part of this check.
+
+The check on 2026-12-04 could not run any of these steps: the available browser has no injected
+wallet (`window.ethereum` is `undefined`), so nothing here is reported as verified. Steps 1–5 spend
+nothing; step 6 needs Base Sepolia ETH for gas and is rejected on purpose.
 
 Successful writes, mined reverts, delayed receipts and post-write refresh require a funded test wallet
 and an actual transaction. Do not run those checks without explicit approval. No transaction is needed

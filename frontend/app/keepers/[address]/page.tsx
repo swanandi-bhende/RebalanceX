@@ -12,7 +12,11 @@ import {useKeeperProfile} from "@/hooks/useMarket";
 import {useTokenMeta} from "@/hooks/useVaultData";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
-import {keeperEligibilityLabel, keeperProfileState} from "@/lib/keeperProfileState";
+import {
+  keeperOnboardingFromProfile,
+  keeperOnboardingLabel,
+  keeperProfileState,
+} from "@/lib/keeperProfileState";
 
 function KeeperMarketCard({
   name,
@@ -35,6 +39,7 @@ function KeeperMarketCard({
     error: Boolean(profile.error),
     status: record?.status,
   });
+  const onboarding = keeperOnboardingFromProfile(profile, Boolean(registry));
   const statusLabel = {
     unconfigured: "Unavailable",
     loading: "Checking",
@@ -68,8 +73,8 @@ function KeeperMarketCard({
       ) : record ? (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2">
-            <Badge tone={profile.eligible ? "positive" : "warning"}>
-              {keeperEligibilityLabel({eligible: profile.eligible, loading: profile.isLoading, error: Boolean(profile.error)})}
+            <Badge tone={onboarding === "eligible" ? "positive" : onboarding === "jailed" ? "negative" : "warning"}>
+              {keeperOnboardingLabel(onboarding)}
             </Badge>
             <span className="text-xs text-ink-muted">Registry status alone does not guarantee a proposal will pass validation.</span>
           </div>

@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "chainId": 84532,
+  "generatedAt": "2026-12-04T04:28:19.130Z",
+  "lastIndexedBlock": 67183137,
+  "portfolios": [
+    {
+      "portfolioId": "0xde7be17bf31df71faf848f7c30024302509ff63bdec0ee6248eda5caa5d5b016",
+      "owner": "0x28fb61dc27a37091f53c0c37b5026adbbf5e1f46",
+      "vault": "0xf9934df049c3d6dbbde21b613d9d02d20beecd66",
+      "status": 4,
+      "createdAtBlock": 65657291
+    },
+    {
+      "portfolioId": "0x2dd99c7a93d259d17f33f89512aac9802c8c499438a7424135c2708f55b00d30",
+      "owner": "0x28fb61dc27a37091f53c0c37b5026adbbf5e1f46",
+      "vault": "0xad55450e85b5899ee09d054671aaa78db0ba6e9e",
+      "status": 4,
+      "createdAtBlock": 65651575
+    },
+    {
+      "portfolioId": "0x85d6beab304147c2c3ab84a0d09da0a0a565c9fdb3f5769faa82eff75393fd23",
+      "owner": "0x28fb61dc27a37091f53c0c37b5026adbbf5e1f46",
+      "vault": "0x7d0334bb08cfaa7e00b09881c5bfe7e22ffe4c5d",
+      "status": 4,
+      "createdAtBlock": 65647626
+    },
+    {
+      "portfolioId": "0x0590aba1520d54a6e81365cc9dbbf3a99a5e7a924510ba340a884e97ebde45e4",
+      "owner": "0x28fb61dc27a37091f53c0c37b5026adbbf5e1f46",
+      "vault": "0xbdaa9fdf014dbd97b86249e3a7bd26aed51e0cc7",
+      "status": 4,
+      "createdAtBlock": 65642532
+    },
+    {
+      "portfolioId": "0x2434baa5f6ca920698babd8285cae6ecee8a27082b3cd377cf8a0237ce8e61a0",
+      "owner": "0x28fb61dc27a37091f53c0c37b5026adbbf5e1f46",
+      "vault": "0xdc4faddfe8d14a0b9b1cd9def1cad59373d965dc",
+      "status": 4,
+      "createdAtBlock": 65600506
+    }
+  ]
+}

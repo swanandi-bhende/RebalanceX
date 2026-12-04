@@ -4,6 +4,7 @@ export * from "./client.js";
 export * from "./env.js";
 export * from "./portfolio-abis.js";
 export * from "./portfolio-apply.js";
+export * from "./portfolio-discovery.js";
 export * from "./portfolio-math.js";
 export * from "./portfolio-types.js";
 export * from "./store.js";

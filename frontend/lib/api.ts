@@ -47,8 +47,15 @@ export const api = {
   keepers: () => request<Keeper[]>("/api/keepers"),
   keeper: (address: string) => request<Keeper>(`/api/keepers/${address}`),
   execution: (roundId: string) => request<Execution>(`/api/executions/${roundId}`),
-  portfolios: (owner?: string) =>
-    request<PortfolioSummary[]>(`/api/portfolios${owner ? `?owner=${owner}` : ""}`),
+  portfolios: (params: {owner?: string; status?: string; limit?: number; cursor?: string | null} = {}) => {
+    const search = new URLSearchParams();
+    if (params.owner) search.set("owner", params.owner);
+    if (params.status && params.status !== "all") search.set("status", params.status);
+    if (params.limit) search.set("limit", String(params.limit));
+    if (params.cursor) search.set("cursor", params.cursor);
+    const query = search.toString();
+    return request<PortfolioSummary[]>(`/api/portfolios${query ? `?${query}` : ""}`);
+  },
   portfolio: (portfolioId: string) => request<PortfolioDetail>(`/api/portfolios/${portfolioId}`),
   portfolioRound: (portfolioId: string, roundId: string) =>
     request<PortfolioRoundDetail>(`/api/portfolios/${portfolioId}/rounds/${roundId}`),

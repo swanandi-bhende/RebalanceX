@@ -8,6 +8,12 @@ export interface Envelope<T> {
   lastIndexedBlock?: number;
   indexedAt?: string;
   stale?: boolean;
+  /** `/api/portfolios` only: bounded paging, so a caller never scans history for a list. */
+  limit?: number;
+  total?: number;
+  nextCursor?: string | null;
+  restarted?: boolean;
+  configured?: boolean;
 }
 
 export interface PositionSnapshot {

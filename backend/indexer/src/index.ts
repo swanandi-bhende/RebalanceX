@@ -1,6 +1,7 @@
 import {
   applyLog,
   applyPortfolioLog,
+  buildPortfolioDiscovery,
   coordinatorReads,
   createClient,
   emptyState,
@@ -40,6 +41,9 @@ import {
   type RoundRecord,
 } from "@rebalancex/shared";
 import {decodeEventLog, type Log} from "viem";
+import {mkdirSync, renameSync, writeFileSync} from "node:fs";
+import {dirname} from "node:path";
+import {fileURLToPath} from "node:url";
 
 /**
  * `https://sepolia.base.org` rejects `eth_getLogs` wider than 200 blocks ("eth_getLogs is limited to
@@ -51,6 +55,19 @@ const RECONCILE_EVERY = 10;
 const DEDUPE_WINDOW = 512;
 const MAX_RECONCILE_PORTFOLIOS = 25;
 const MAX_RECONCILE_ROUNDS = 10;
+
+/**
+ * The published discovery file the public site reads. Neither V2 registry enumerates portfolios
+ * globally, so the snapshot below is the only canonical discovery source; the site re-reads status,
+ * the active round and escrow from the chain before offering an action.
+ *
+ * `INDEXER_DISCOVERY_EXPORT=0` turns the export off. The export is a separate file: it never
+ * writes, trims or replaces the indexer snapshot.
+ */
+const DISCOVERY_EXPORT_ENABLED = process.env.INDEXER_DISCOVERY_EXPORT !== "0";
+const DISCOVERY_FILE =
+  process.env.INDEXER_DISCOVERY_FILE?.trim() ||
+  fileURLToPath(new URL("../../../frontend/public/discovery/portfolios.json", import.meta.url));
 
 const config = loadChainConfig();
 const client = createClient(config);
@@ -288,6 +305,7 @@ async function syncChunk(): Promise<boolean> {
   state.tip = block?.hash ? {number: Number(to), hash: block.hash as Hex} : null;
   pruneApplied(state, state.lastIndexedBlock - DEDUPE_WINDOW);
   writeState(config.stateFile, state);
+  exportDiscovery();
   return to < latest;
 }
 
@@ -840,6 +858,31 @@ async function reconcile(): Promise<void> {
   state.reconciliation.lastRunAt = new Date().toISOString();
   state.reconciliation.lastRunBlock = state.lastIndexedBlock;
   writeState(config.stateFile, state);
+  exportDiscovery();
+}
+
+/** Write the discovery file atomically, so a reader never sees a half-written list. */
+function exportDiscovery(): void {
+  if (!DISCOVERY_EXPORT_ENABLED) return;
+  try {
+    const body = buildPortfolioDiscovery({
+      chainId: config.chainId,
+      lastIndexedBlock: state.lastIndexedBlock,
+      portfolios: Object.values(state.portfolio.portfolios).map((portfolio) => ({
+        portfolioId: portfolio.portfolioId,
+        owner: portfolio.owner,
+        vault: portfolio.vault,
+        status: portfolio.status,
+        createdAtBlock: portfolio.createdAtBlock,
+      })),
+    });
+    mkdirSync(dirname(DISCOVERY_FILE), {recursive: true});
+    const temporary = `${DISCOVERY_FILE}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`);
+    renameSync(temporary, DISCOVERY_FILE);
+  } catch (error) {
+    console.warn(`[indexer] discovery export failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function redactRpc(url: string): string {

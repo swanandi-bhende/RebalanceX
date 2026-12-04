@@ -73,6 +73,15 @@ export const portfolioRoundStatusName = (status: number): string =>
 export const portfolioProposalStatusName = (status: number): string =>
   PROPOSAL_STATUS_NAMES[status] ?? `Unknown(${status})`;
 
+/** The `Status` code for a name such as `active`, or `null` for an unknown name. */
+export const portfolioStatusCode = (name: string): number | null => {
+  const wanted = name.trim().toLowerCase();
+  for (const [code, label] of Object.entries(STATUS_NAMES)) {
+    if (label.toLowerCase() === wanted) return Number(code);
+  }
+  return null;
+};
+
 /** Emitting contract, so one event name can carry two shapes without ambiguity. */
 export type PortfolioGroup =
   | "portfolioRegistry"

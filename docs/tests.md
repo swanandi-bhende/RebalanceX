@@ -10,7 +10,7 @@ From the repository root, after the install in [setup](setup.md):
 ```bash
 npm run contracts:test        # Foundry, default profile
 npm run contracts:test:ir     # same suite with --via-ir
-npm run contracts:fmt        # formatting check
+forge fmt --root backend/contracts --check   # formatting check
 npm run typecheck            # all TypeScript workspaces
 npm run test:backend         # shared and API tests
 npm test --workspace backend/indexer
@@ -71,7 +71,8 @@ They run 300 runs × 512 calls (portfolio) and 64 × 40 (principal and payout). 
 - proposal scoring, plan building, weight scaling, staleness and rejection reasons;
 - execution verification, pause and exit rules, add-position rollback;
 - LP portfolio discovery states, so an RPC error is not shown as a genuinely empty list;
-- keeper registration and eligibility states, so an unreadable registry is not shown as unregistered or ineligible;
+- keeper onboarding states, so a registered wallet below the minimum stake is not shown as unregistered or eligible;
+- published portfolio discovery, so a malformed row is skipped, paging never repeats a row, a vanished cursor restarts the page, and closed portfolios keep their own status;
 - wallet address matching for owner controls and selected keeper execution;
 - receipt handling, so a submitted transaction with no readable receipt remains pending rather than being reported as reverted;
 - network and token copy, so public pages do not describe old product versions or call demo tokens
@@ -92,6 +93,11 @@ It does not drive a browser or a real wallet.
   and `KEEPER_DRY_RUN=0` together, so `KEEPER_DRY_RUN=0` in the root `.env` cannot spend funds.
 - `npm run sdk-check --workspace backend/keepers` parses every ABI, round-trips `submitProposal`
   calldata and pins the fixture plan hash.
+
+`npm test --workspace backend/shared` also covers the published discovery format on the writer
+side: duplicate ids fold into one row, a file for another chain or version is refused, a page is
+capped at 50 rows, and a file older than a day is stale. Current counts: **16** shared tests and
+**54** frontend tests.
 
 ## 5. ABI drift
 

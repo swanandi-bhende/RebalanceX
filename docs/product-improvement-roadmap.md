@@ -6,13 +6,16 @@ product. It does not promise a release date. The source of truth for current cap
 
 ## P0 — Keep the public site honest and recoverable
 
-1. Publish and browser-check LP portfolio discovery, keeper detail, and removal of unverified mandate
-   fixture details. Keep the unrelated thumbnail out of the release.
+1. Browser-check LP portfolio discovery with a connected wallet. Public discovery itself is done: the
+   indexer publishes `frontend/public/discovery/portfolios.json` and the page pages and filters it,
+   reading status, round and escrow from chain. Keeper detail and the removal of unverified mandate
+   fixture details still need a browser check. Keep the unrelated thumbnail out of the release.
 2. Verify History and proposal links to keeper profiles; no link should send a visitor to a missing
    route.
 3. Keep API/indexer failure distinct from an empty result. The API now considers block lag as well as
-   snapshot age. The saved Base Sepolia snapshot resumed and reconciled after correcting the deployed
-   `allocation()` tuple ABI; check the 1,000-block threshold against hosting poll settings.
+   snapshot age, and `/api/portfolios` reports `total`, `nextCursor` and `restarted`. The saved Base
+   Sepolia snapshot resumed and reconciled after correcting the deployed `allocation()` tuple ABI;
+   check the 1,000-block threshold against hosting poll settings.
 4. Complete the manual MetaMask checks listed in `docs/setup.md` before releasing wallet changes.
 
 **Done when:** each route has a clear loading, error or empty state; direct refresh works; no sample
@@ -20,10 +23,12 @@ record is presented as live chain state.
 
 ## P1 — Give keepers reliable public discovery
 
-1. Investigate bounded `eth_getLogs` discovery from the recorded deployment blocks on both configured
-   Base Sepolia RPCs. Measure request count and provider limits before shipping a direct scan.
-2. If direct scanning is unreliable, preserve the explicit “index not hosted” state on public lists.
-   Keep the API/indexer optional and free-compatible; do not introduce paid infrastructure.
+1. ~~Investigate bounded `eth_getLogs` discovery.~~ Settled on 2026-12-04: a complete sweep from the
+   deployment block is thousands of requests, so the indexer is the discovery source and no page
+   scans history. `/api/portfolios` pages with a cursor; the public site reads the published file.
+2. Keep the API/indexer optional and free-compatible. A stale or missing file is labelled, never
+   filled with an empty list that looks like “no portfolios exist”. Do not introduce paid
+   infrastructure.
 3. Add recent round outcomes to the keeper profile where the coordinators expose enough on-chain data.
 
 **Done when:** a visitor can tell whether the list is live, empty or unavailable; a keeper can open a

@@ -31,7 +31,12 @@ import {
 import {configured, useTokenMeta} from "@/hooks/useVaultData";
 import {coordinatorAbi, erc20Abi, keeperRegistryAbi} from "@/lib/abis";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
-import {walletMatchesAddress} from "@/lib/keeperProfileState";
+import {
+  keeperOnboardingFromProfile,
+  keeperOnboardingHint,
+  keeperOnboardingLabel,
+  walletMatchesAddress,
+} from "@/lib/keeperProfileState";
 import {DEMO_KEEPER_NOTE, DEMO_KEEPER_SHORT, demoKeepers, keeperName} from "@/lib/keepers";
 
 function KeeperIdentity({address}: {address: `0x${string}`}) {
@@ -77,6 +82,18 @@ export default function KeepersPage() {
   const registered = Boolean(record && record.status !== 0);
   const eligible = profile.eligible ?? false;
   const registrationKnown = Boolean(record && !profile.error);
+  const onboarding = keeperOnboardingFromProfile(
+    profile,
+    Boolean(configured.keeperRegistry),
+  );
+  const onboardingTone =
+    onboarding === "eligible"
+      ? "positive"
+      : onboarding === "insufficient-stake" || onboarding === "not-eligible"
+        ? "warning"
+        : onboarding === "jailed"
+          ? "negative"
+          : "neutral";
 
   const rows = submissions.data ?? [];
   const activeRounds = (catalog.data ?? []).filter((entry) => entry.activeRound?.statusCode === 1);
@@ -403,9 +420,12 @@ export default function KeepersPage() {
                   <p className="mt-2 text-[15px] font-semibold text-ink">{keeperName(address) ?? "Independent wallet"}</p>
                   <p className="font-mono text-[12px] text-ink-muted">{address}</p>
                 </div>
-                <StatusBadge status={profile.error ? "Unavailable" : profile.isLoading ? "Checking" : registered ? (eligible ? "Active" : "Ineligible") : "Unregistered"} />
+                <Badge tone={onboardingTone}>{keeperOnboardingLabel(onboarding)}</Badge>
               </div>
 
+              <p className="mb-4 text-[11px] leading-relaxed text-ink-muted">
+                {keeperOnboardingHint({state: onboarding, symbol: stakeToken.symbol ?? "stake", minStake, decimals: stakeDecimals})}
+              </p>
               {profile.error && (
                 <p className="mb-4 rounded-xl border border-error/25 bg-error-container px-3 py-2 text-[11px] text-on-error-container">
                   Keeper record unavailable — {profile.error}{" "}
@@ -414,7 +434,11 @@ export default function KeepersPage() {
               )}
               <div className="grid grid-cols-2 gap-5">
                 <Stat label="Registration" value={record ? keeperStatusName(record.status) : profile.error ? "unavailable" : profile.isLoading ? "checking" : "unknown"} />
-                <Stat label="Eligible" value={profile.eligible === undefined ? (profile.error ? "unavailable" : "checking") : eligible ? "yes" : "no"} />
+                <Stat
+                  label="Eligible"
+                  value={profile.eligible === undefined ? (profile.error ? "unavailable" : "checking") : eligible ? "yes" : "no"}
+                  hint={onboarding === "insufficient-stake" ? "stake below the minimum" : undefined}
+                />
                 <Stat
                   label="Staked"
                   value={formatTokenAmount(

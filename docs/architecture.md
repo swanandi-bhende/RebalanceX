@@ -24,7 +24,7 @@ do not modify the single-position contracts.
 | `PortfolioRewardEscrow` | `backend/contracts/src/PortfolioRewardEscrow.sol` | One reward budget per portfolio and one payout per round. |
 | `PortfolioExecutionModule` | `backend/contracts/src/PortfolioExecutionModule.sol` | The vault's delegatecall target that builds the multi-pool batch. |
 | Libraries | `backend/contracts/src/libraries/*.sol`, `src/portfolio/*Lib.sol` | Scoring, liquidity math, plan hashing and execution calldata. |
-| Indexer | `backend/indexer/src/index.ts` | Follows events and writes a rebuildable JSON snapshot. |
+| Indexer | `backend/indexer/src/index.ts` | Follows events, writes a rebuildable JSON snapshot, and publishes the discovery file below. |
 | Read API | `backend/api/src/index.ts` | Read-only HTTP views over chain state with the indexer as fallback. |
 | Keeper agents | `backend/keepers/src/index.ts`, `src/portfolio/` | Three competing agents, plus the external keeper SDK. |
 | Frontend | `frontend/app/`, `frontend/lib/` | Next.js pages, wallet connection and transaction building. |
@@ -186,6 +186,17 @@ routes: `/api/health`, `/api/pools`, `/api/mandates`, `/api/rounds/:id/proposals
 `/api/keepers/:address`, `/api/executions/:id`, and `/api/portfolios/**` for the portfolio views.
 See `backend/api/src/index.ts` for the full list.
 
+### 8.1 Public portfolio discovery
+
+Neither registry lists portfolios globally: `portfoliosOf`, `portfolioCountOf` and `portfolioAt` are
+owner-scoped, and a full event sweep is thousands of public RPC requests. Discovery therefore comes
+from the indexer, in one of two forms: the paged `/api/portfolios` route, or the file
+`frontend/public/discovery/portfolios.json` that the indexer writes after each chunk. A page is capped
+at 50 rows, ordered by creation block then portfolio id, and deduplicated, so paging never repeats a
+row. The file holds ids, owners, vaults, indexed statuses and creation blocks only; a card reads its
+live status, active round and escrow from chain before it offers an action, and an old file is
+labelled stale instead of being presented as a complete list.
+
 ## 9. Design decisions
 
 1. **The hook is a guardrail, not a scheduler.** Nothing reacts to the market by itself; a keeper or
@@ -218,6 +229,8 @@ See `backend/api/src/index.ts` for the full list.
 - The suite runs against a local Uniswap v4 stack; there is no fork test. The live portfolio run and
   its evidence are in [deployment](deployment.md).
 - Fees stay in the vault. There is no fee ledger or performance fee.
+- Public portfolio discovery is only as fresh as the last indexer run. A portfolio created after the
+  last export is missing from the list, though not from the chain; a file older than a day says so.
 - The hook unit tests use a mocked authorization registry; the real vault-to-hook path is covered by
   the vault, mandate and coordinator suites.
 

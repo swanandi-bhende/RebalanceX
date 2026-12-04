@@ -1,5 +1,8 @@
 import {isAddress, type Address, type Hex, type PublicClient} from "viem";
 import {
+  DEFAULT_DISCOVERY_LIMIT,
+  MAX_DISCOVERY_LIMIT,
+  discoveryPage,
   escrowBalance,
   portfolioCoordinatorReads,
   portfolioEscrowReads,
@@ -7,6 +10,7 @@ import {
   portfolioProposalStatusName,
   portfolioRegistryReads,
   portfolioRoundStatusName,
+  portfolioStatusCode,
   portfolioStatusName,
   portfolioVaultReads,
   positionAmountBounds,
@@ -795,6 +799,29 @@ function requirePortfolioId(deps: PortfolioRouteDeps, raw: string): Hex | null {
 async function listHandler(deps: PortfolioRouteDeps, url: URL, state: IndexerState | null): Promise<void> {
   const index = state?.portfolio;
   const configured = v2Configured(deps.config);
+
+  // Bounded, deterministic paging. A public list never scans history: rows come from the index,
+  // which is the canonical discovery source, and each row's live state is read from the chain.
+  const limitParam = url.searchParams.get("limit");
+  const requested = limitParam === null ? DEFAULT_DISCOVERY_LIMIT : Number(limitParam);
+  if (!Number.isInteger(requested) || requested < 1 || requested > MAX_DISCOVERY_LIMIT) {
+    deps.send(400, {
+      error: "invalid_limit",
+      hint: `1 to ${MAX_DISCOVERY_LIMIT}`,
+      default: DEFAULT_DISCOVERY_LIMIT,
+    });
+    return;
+  }
+  const limit = requested;
+
+  const statusParam = url.searchParams.get("status");
+  const status = statusParam === null || statusParam === "all" ? null : portfolioStatusCode(statusParam);
+  if (statusParam !== null && statusParam !== "all" && status === null) {
+    deps.send(400, {error: "invalid_status", hint: "active, paused, exiting, closed or all"});
+    return;
+  }
+  const cursor = url.searchParams.get("cursor");
+
   const ownerParam = url.searchParams.get("owner");
   let owner: Address | null = null;
   if (ownerParam !== null) {
@@ -807,20 +834,30 @@ async function listHandler(deps: PortfolioRouteDeps, url: URL, state: IndexerSta
 
   const indexed = Object.values(index?.portfolios ?? {})
     .filter((portfolio) => (owner ? portfolio.owner.toLowerCase() === owner : true))
-    .sort((left, right) => right.createdAtBlock - left.createdAtBlock)
+    .filter((portfolio) => (status === null ? true : portfolio.status === status))
+    .sort((left, right) =>
+      right.createdAtBlock - left.createdAtBlock ||
+      left.portfolioId.toLowerCase().localeCompare(right.portfolioId.toLowerCase()))
     .map((portfolio) => ({
       ...portfolio,
       status: portfolioStatusName(portfolio.status),
+      statusCode: portfolio.status,
+      createdAtBlock: portfolio.createdAtBlock,
       positionCount: Object.keys(index?.positions ?? {}).filter((key) =>
         key.startsWith(`${portfolio.portfolioId.toLowerCase()}:`),
       ).length,
     }));
 
   if (indexed.length || !configured || !owner) {
+    const page = discoveryPage(indexed, {limit, cursor});
     deps.send(200, {
-      data: indexed,
+      data: page.page,
       source: "index",
       configured,
+      limit,
+      total: page.total,
+      nextCursor: page.nextCursor,
+      restarted: page.restarted,
       ...deps.metadata(state),
       ...(configured
         ? {}
@@ -843,9 +880,13 @@ async function listHandler(deps: PortfolioRouteDeps, url: URL, state: IndexerSta
         args: [owner],
       })) as readonly Hex[];
       const data = [];
-      for (const id of ids.slice(0, 50)) {
+      // The chain has no global list, so this path is owner-scoped only. It is bounded by the
+      // page size instead of reading every portfolio an owner ever created.
+      for (const id of ids.slice(0, MAX_DISCOVERY_LIMIT * 2)) {
+        if (data.length >= limit) break;
         const model = await chainModel(deps, id).catch(() => null);
         if (!model) continue;
+        if (status !== null && model.status !== status) continue;
         data.push({
           portfolioId: id,
           owner: model.owner,
@@ -868,6 +909,10 @@ async function listHandler(deps: PortfolioRouteDeps, url: URL, state: IndexerSta
     data: result?.value ?? [],
     source: result?.source ?? "index",
     configured,
+    limit,
+    total: result?.value ? result.value.length : 0,
+    nextCursor: null,
+    restarted: false,
     ...deps.metadata(state),
   });
 }
