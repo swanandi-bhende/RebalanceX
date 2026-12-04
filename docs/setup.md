@@ -80,6 +80,29 @@ MetaMask: Settings, Networks, Add a custom network. Coinbase Wallet: Settings, N
 Rabby: the network menu, Custom Network. Use the values in the table and confirm the chain id.
 Adding the network does not transfer funds.
 
+### Manual wallet check before a release
+
+The automated suite does not drive MetaMask. Use a dedicated browser profile and never share a seed
+phrase or private key.
+
+1. Connect the recorded LP wallet and confirm the address and Base Sepolia chain id `84532`.
+2. Open `/dashboard`. Confirm its portfolio IDs match `portfoliosOf(wallet)` on Base Sepolia. Open a
+   portfolio and compare owner, status, positions and version with the explorer.
+3. Switch to a different wallet that does not own that portfolio. Confirm the page becomes view-only
+   and management actions are disabled. Switch back and confirm ownership returns.
+4. Switch the wallet to a wrong network. Confirm the network warning appears and write actions are
+   disabled. Switch back, disconnect, reconnect, and confirm the account and read state refresh.
+5. Connect a dedicated keeper wallet on `/keepers` and `/keepers/portfolios`. Confirm registration and
+   stake match the relevant registry. Check that proposal submission stays disabled unless the
+   registry reports eligibility and the round is open.
+6. To check wallet rejection handling, start a registration only far enough to open MetaMask and
+   reject the prompt. Confirm the page reports rejection and does not show success. Do not approve a
+   transaction as part of this check.
+
+Successful writes, mined reverts, delayed receipts and post-write refresh require a funded test wallet
+and an actual transaction. Do not run those checks without explicit approval. No transaction is needed
+to verify the read-only LP ownership and keeper eligibility states above.
+
 ## 5. Test tokens
 
 These are Base Sepolia test assets. They are tokens, not networks, and they have no monetary
@@ -145,7 +168,7 @@ or the indexer snapshot.
 | RPC value is empty in Foundry | Use `node run.mjs forge ...` so the root `.env` is loaded. |
 | Indexer returns HTTP 413 from `eth_getLogs` | Set `INDEXER_CHUNK_BLOCKS=200`. |
 | API returns `source: "index"` | The chain read failed; check `RPC_URL` and `/api/health`. |
-| Lists stay empty after a redeploy | Delete `.data/base-sepolia-v2-indexer-state.json` and restart the indexer. |
+| Lists stay empty after a redeploy | Check `/api/health` and the indexer's `lastIndexedBlock`. Preserve the existing snapshot. For a new deployment, use a separate state file and verified start block; never delete or rebuild the active snapshot as a routine fix. |
 | Build fails in production with a missing `NEXT_PUBLIC_*` value | Set it in Vercel; see [deployment](deployment.md). |
 | Wrong network in the wallet | Switch to Base Sepolia (84532), then reload. |
 

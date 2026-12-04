@@ -30,8 +30,8 @@ export function useApiData<T>(
     queryFn: fetcher,
     enabled,
     retry: 1,
-    refetchInterval: 6_000,
-    staleTime: 3_000,
+    refetchInterval: 30_000,
+    staleTime: 15_000,
   });
 
   return {

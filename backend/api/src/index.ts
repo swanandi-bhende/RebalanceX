@@ -26,6 +26,7 @@ import {isAddress} from "viem";
 import {corsHeaders, resolveCorsOrigin} from "./cors.js";
 import {config, healthFile, stateFile} from "./config.js";
 import {handlePortfolioRoutes, PORTFOLIO_ENDPOINTS} from "./portfolio-routes.js";
+import {snapshotFreshness} from "./snapshotFreshness.js";
 
 const client = createClient(config);
 resolveCorsOrigin(config.corsOrigin, undefined, {allowVercelApp: config.allowVercelApp});
@@ -112,11 +113,18 @@ async function vaultView(address: Address) {
 
 function staleMetadata(state: IndexerState | null) {
   const updatedAt = state?.updatedAt ?? null;
-  const ageMs = updatedAt ? Date.now() - Date.parse(updatedAt) : null;
+  const health = readHealth(healthFile);
+  const freshness = snapshotFreshness({
+    indexedAt: updatedAt,
+    now: Date.now(),
+    pollMs: config.pollMs,
+    lastIndexedBlock: state?.lastIndexedBlock ?? null,
+    latestBlock: typeof health?.latestBlock === "number" ? health.latestBlock : null,
+  });
   return {
     lastIndexedBlock: state?.lastIndexedBlock ?? null,
     indexedAt: updatedAt,
-    stale: ageMs === null ? true : ageMs > Math.max(config.pollMs * 6, 15_000),
+    ...freshness,
     reconciliation: state?.reconciliation ?? null,
   };
 }

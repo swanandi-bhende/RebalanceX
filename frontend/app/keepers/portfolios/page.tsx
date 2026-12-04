@@ -10,6 +10,7 @@ import {PageGuide} from "@/components/help/Guide";
 import {useContractWrite} from "@/hooks/useContractWrite";
 import {useKeeperProfile} from "@/hooks/useMarket";
 import {useMounted} from "@/hooks/useMounted";
+import {useNetwork} from "@/hooks/useNetwork";
 import {Badge} from "@/components/ui/Badge";
 import {Button, ButtonLink} from "@/components/ui/Button";
 import {Card, Panel} from "@/components/ui/Card";
@@ -21,6 +22,7 @@ import {erc20Abi, keeperRegistryAbi} from "@/lib/abis";
 import {api} from "@/lib/api";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
+import {keeperEligibilityLabel} from "@/lib/keeperProfileState";
 import {portfolioCoordinatorAbi, portfolioEscrowAbi, portfolioStatusName} from "@/lib/portfolioAbis";
 
 const coordinator = hasAddress(publicEnv.addresses.portfolioCoordinator)
@@ -43,6 +45,7 @@ const portfolioRewardToken = hasAddress(publicEnv.addresses.portfolioRewardToken
 export default function KeeperPortfoliosPage() {
   const mounted = useMounted();
   const {address, isConnected} = useAccount();
+  const {isSupported} = useNetwork();
   const profile = useKeeperProfile(address, portfolioKeeperRegistry);
   const tx = useContractWrite();
   const [stakeAmount, setStakeAmount] = useState("0.01");
@@ -78,7 +81,7 @@ export default function KeeperPortfoliosPage() {
   })();
 
   const stake = async (method: "register" | "addStake") => {
-    if (!portfolioKeeperRegistry || !portfolioRewardToken || parsedStake <= 0n) return;
+    if (!address || !isConnected || !isSupported || !portfolioKeeperRegistry || !portfolioRewardToken || parsedStake <= 0n) return;
     setStakeError(null);
     try {
       setStakeLabel("Approving RXUSD stake…");
@@ -138,18 +141,24 @@ export default function KeeperPortfoliosPage() {
         <Panel className="flex flex-col gap-3 p-5 text-[12px] leading-relaxed text-ink-muted">
           <p>
             <span className="font-semibold text-ink">
-              {profile.eligible ? "This wallet is eligible on the portfolio keeper registry." : "This wallet is not eligible on the portfolio keeper registry."}
+              {`${keeperEligibilityLabel({eligible: profile.eligible, loading: profile.isLoading, error: Boolean(profile.error)})} on the portfolio keeper registry.`}
             </span>{" "}
             Stake is RXUSD, the testnet demo token. The single-position marketplace uses a different registry.
           </p>
+          {profile.error && (
+            <p role="alert" className="text-error">
+              Keeper record unavailable — {profile.error}{" "}
+              <button className="underline" onClick={() => void profile.refetch()}>Retry</button>
+            </p>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             <Field label="RXUSD stake" className="w-40">
               <TextInput value={stakeAmount} onChange={(event) => setStakeAmount(event.target.value)} inputMode="decimal" />
             </Field>
-            <Button size="sm" disabled={tx.isBusy || parsedStake <= 0n || profile.record?.status !== 0 && Boolean(profile.record)} onClick={() => stake("register")}>
+            <Button size="sm" disabled={!isSupported || profile.isLoading || Boolean(profile.error) || !profile.record || tx.isBusy || parsedStake <= 0n || profile.record.status !== 0} onClick={() => stake("register")}>
               Register
             </Button>
-            <Button size="sm" variant="outline" disabled={tx.isBusy || parsedStake <= 0n || !profile.record || profile.record.status === 0} onClick={() => stake("addStake")}>
+            <Button size="sm" variant="outline" disabled={!isSupported || profile.isLoading || Boolean(profile.error) || tx.isBusy || parsedStake <= 0n || !profile.record || profile.record.status === 0} onClick={() => stake("addStake")}>
               Add stake
             </Button>
           </div>

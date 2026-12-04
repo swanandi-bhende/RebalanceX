@@ -31,6 +31,7 @@ import {
 import {configured, useTokenMeta} from "@/hooks/useVaultData";
 import {coordinatorAbi, erc20Abi, keeperRegistryAbi} from "@/lib/abis";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
+import {walletMatchesAddress} from "@/lib/keeperProfileState";
 import {DEMO_KEEPER_NOTE, DEMO_KEEPER_SHORT, demoKeepers, keeperName} from "@/lib/keepers";
 
 function KeeperIdentity({address}: {address: `0x${string}`}) {
@@ -75,6 +76,7 @@ export default function KeepersPage() {
   const record = profile.record;
   const registered = Boolean(record && record.status !== 0);
   const eligible = profile.eligible ?? false;
+  const registrationKnown = Boolean(record && !profile.error);
 
   const rows = submissions.data ?? [];
   const activeRounds = (catalog.data ?? []).filter((entry) => entry.activeRound?.statusCode === 1);
@@ -89,7 +91,7 @@ export default function KeepersPage() {
   })();
 
   const canWrite = Boolean(
-    address && configured.keeperRegistry && profile.stakeToken && isSupported && !tx.isBusy,
+    address && configured.keeperRegistry && profile.stakeToken && registrationKnown && isSupported && !tx.isBusy,
   );
 
   const register = async () => {
@@ -342,7 +344,11 @@ export default function KeepersPage() {
         const selected = row.proposal.statusCode === 2 && row.round.statusCode === 2;
         if (!selected) return <span className="text-[11px] text-ink-muted">—</span>;
         return (
-          <Button size="sm" onClick={() => execute(row.round.roundId)} disabled={!canWrite}>
+          <Button
+            size="sm"
+            onClick={() => execute(row.round.roundId)}
+            disabled={!canWrite || !walletMatchesAddress(address, row.proposal.keeper)}
+          >
             {pendingLabel?.includes(row.round.roundId) ? "Executing…" : "Execute"}
           </Button>
         );
@@ -397,17 +403,18 @@ export default function KeepersPage() {
                   <p className="mt-2 text-[15px] font-semibold text-ink">{keeperName(address) ?? "Independent wallet"}</p>
                   <p className="font-mono text-[12px] text-ink-muted">{address}</p>
                 </div>
-                <StatusBadge status={registered ? (eligible ? "Active" : "Ineligible") : "Unregistered"} />
+                <StatusBadge status={profile.error ? "Unavailable" : profile.isLoading ? "Checking" : registered ? (eligible ? "Active" : "Ineligible") : "Unregistered"} />
               </div>
 
               {profile.error && (
                 <p className="mb-4 rounded-xl border border-error/25 bg-error-container px-3 py-2 text-[11px] text-on-error-container">
-                  Keeper record unavailable — {profile.error}
+                  Keeper record unavailable — {profile.error}{" "}
+                  <button className="underline" onClick={() => void profile.refetch()}>Retry</button>
                 </p>
               )}
               <div className="grid grid-cols-2 gap-5">
-                <Stat label="Registration" value={keeperStatusName(record?.status)} />
-                <Stat label="Eligible" value={eligible ? "yes" : "no"} />
+                <Stat label="Registration" value={record ? keeperStatusName(record.status) : profile.error ? "unavailable" : profile.isLoading ? "checking" : "unknown"} />
+                <Stat label="Eligible" value={profile.eligible === undefined ? (profile.error ? "unavailable" : "checking") : eligible ? "yes" : "no"} />
                 <Stat
                   label="Staked"
                   value={formatTokenAmount(
@@ -444,7 +451,7 @@ export default function KeepersPage() {
 
             <Card className="p-6 lg:col-span-4">
               <p className="mb-4 text-label-caps uppercase text-ink-muted">
-                {registered ? "Add stake" : "Register as a keeper"}
+                {registered ? "Add stake" : profile.error || profile.isLoading ? "Checking registry" : "Register as a keeper"}
               </p>
               <Field
                 label="Stake amount"
@@ -454,7 +461,7 @@ export default function KeepersPage() {
               </Field>
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Button onClick={registered ? addStake : register} disabled={!canWrite || parsedAmount <= 0n}>
-                  {pendingLabel ?? (registered ? "Add stake" : "Approve & register")}
+                  {pendingLabel ?? (registered ? "Add stake" : profile.error || profile.isLoading ? "Checking…" : "Approve & register")}
                 </Button>
                 {!isSupported && <span className="text-[12px] text-error">Switch network first.</span>}
               </div>
@@ -473,7 +480,7 @@ export default function KeepersPage() {
               <div className="flex flex-col gap-4">
                 <Stat label="Successful executions" value={record?.successfulExecutions ?? 0} />
                 <Stat label="Expired commitments" value={record?.expiredCommitments ?? 0} />
-                <Stat label="Success rate" value={`${(profile.successRateBps / 100).toFixed(1)}%`} />
+                <Stat label="Success rate" value={profile.successRateBps === undefined ? "—" : `${(profile.successRateBps / 100).toFixed(1)}%`} />
                 <Stat
                   label="Rewards earned"
                   value={formatTokenAmount(record?.totalRewardsEarned, rewardDecimals, 3)}

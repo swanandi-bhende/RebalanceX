@@ -27,6 +27,7 @@ import {coordinatorAbi} from "@/lib/abis";
 import {publicClient} from "@/lib/client";
 import {formatScore, formatTokenAmount, shortAddress} from "@/lib/format";
 import {keeperName} from "@/lib/keepers";
+import {keeperEligibilityLabel} from "@/lib/keeperProfileState";
 import {buildRange} from "@/lib/pool";
 import {checkEligibility, computeScore} from "@/lib/score";
 
@@ -220,8 +221,8 @@ export default function ProposePage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {round && <StatusBadge status={round.status} />}
-            <Badge tone={profile.eligible ? "positive" : "warning"}>
-              {profile.eligible ? "keeper eligible" : "keeper not eligible"}
+            <Badge tone={profile.eligible === undefined ? "neutral" : profile.eligible ? "positive" : "warning"}>
+              {keeperEligibilityLabel({eligible: profile.eligible, loading: profile.isLoading, error: Boolean(profile.error)})}
             </Badge>
           </div>
         }

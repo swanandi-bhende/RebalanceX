@@ -25,6 +25,8 @@ import {erc20Abi, stateViewAbi} from "@/lib/abis";
 import {api} from "@/lib/api";
 import {runAddPosition, scaleTargetsForNewSlot} from "@/lib/portfolioAdd";
 import {canEmergencyExit} from "@/lib/portfolioExit";
+import {contractBatchState} from "@/lib/contractBatchState";
+import {walletMatchesAddress} from "@/lib/keeperProfileState";
 import {publicClient} from "@/lib/client";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {countdown, explorerTxUrl, formatTokenAmount, shortAddress, weightToPct} from "@/lib/format";
@@ -206,7 +208,7 @@ export default function PortfolioDashboardPage() {
     abi: portfolioRegistryAbi,
     functionName: "vaultOf",
     args: portfolioId ? [portfolioId] : undefined,
-    query: {enabled: Boolean(portfolioId && v2.registry), refetchInterval: 8_000},
+    query: {enabled: Boolean(portfolioId && v2.registry), refetchInterval: 15_000},
   });
   const vault = (vaultQuery.data as Address | undefined) ?? undefined;
 
@@ -227,22 +229,29 @@ export default function PortfolioDashboardPage() {
         {address: vault, abi: portfolioVaultAbi, functionName: "positions"},
       ]
       : [],
-    query: {enabled: Boolean(vault), refetchInterval: 6_000},
+    query: {enabled: Boolean(vault), refetchInterval: 15_000},
   });
 
-  const owner = resultAt<Address>(vaultReads.data, 0);
-  const statusCode = resultAt<number>(vaultReads.data, 1);
-  const vaultVersion = resultAt<number>(vaultReads.data, 2);
-  const positionCount = Number(resultAt<number>(vaultReads.data, 3) ?? 0);
-  const activeRoundId = Number(resultAt<bigint>(vaultReads.data, 4) ?? 0n);
-  const coordinator = resultAt<Address>(vaultReads.data, 5);
-  const childVaults = (resultAt<readonly Address[]>(vaultReads.data, 6) ?? []) as readonly Address[];
-  const pair = resultAt<readonly [Address, Address]>(vaultReads.data, 7);
-  const allocation = resultAt<AllocationView>(vaultReads.data, 8);
-  const budget = resultAt<BudgetView>(vaultReads.data, 9);
+  const vaultReadState = contractBatchState({
+    loading: vaultReads.isLoading,
+    error: vaultReads.isError,
+    required: 11,
+    results: vaultReads.data,
+  });
+  const confirmedVaultReads = vaultReadState === "ready" ? vaultReads.data : undefined;
+  const owner = resultAt<Address>(confirmedVaultReads, 0);
+  const statusCode = resultAt<number>(confirmedVaultReads, 1);
+  const vaultVersion = resultAt<number>(confirmedVaultReads, 2);
+  const positionCount = Number(resultAt<number>(confirmedVaultReads, 3) ?? 0);
+  const activeRoundId = Number(resultAt<bigint>(confirmedVaultReads, 4) ?? 0n);
+  const coordinator = resultAt<Address>(confirmedVaultReads, 5);
+  const childVaults = (resultAt<readonly Address[]>(confirmedVaultReads, 6) ?? []) as readonly Address[];
+  const pair = resultAt<readonly [Address, Address]>(confirmedVaultReads, 7);
+  const allocation = resultAt<AllocationView>(confirmedVaultReads, 8);
+  const budget = resultAt<BudgetView>(confirmedVaultReads, 9);
   const positions = useMemo(
-    () => ((resultAt<readonly VaultPosition[]>(vaultReads.data, 10) ?? []) as readonly VaultPosition[]).map((position) => ({...position})),
-    [vaultReads.data],
+    () => ((resultAt<readonly VaultPosition[]>(confirmedVaultReads, 10) ?? []) as readonly VaultPosition[]).map((position) => ({...position})),
+    [confirmedVaultReads],
   );
 
   const mandateQuery = useReadContract({
@@ -250,7 +259,7 @@ export default function PortfolioDashboardPage() {
     abi: portfolioMandateAbi,
     functionName: "mandateOf",
     args: portfolioId ? [portfolioId] : undefined,
-    query: {enabled: Boolean(portfolioId && v2.mandate), refetchInterval: 8_000},
+    query: {enabled: Boolean(portfolioId && v2.mandate), refetchInterval: 15_000},
   });
   const chainMandate = mandateQuery.data as unknown as ChainMandate | undefined;
 
@@ -259,7 +268,7 @@ export default function PortfolioDashboardPage() {
     abi: portfolioEscrowAbi,
     functionName: "escrowOf",
     args: portfolioId ? [portfolioId] : undefined,
-    query: {enabled: Boolean(portfolioId && v2.escrow), refetchInterval: 8_000},
+    query: {enabled: Boolean(portfolioId && v2.escrow), refetchInterval: 15_000},
   });
   const escrowBalance = escrowQuery.data as bigint | undefined;
 
@@ -351,7 +360,7 @@ export default function PortfolioDashboardPage() {
     queryFn: () => api.portfolioRound(raw, openRoundId!),
     enabled: valid && Boolean(openRoundId),
     retry: 1,
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
   const lastRoundQuery = useQuery({
     queryKey: ["portfolio-round", raw, latestExecuted?.roundId],
@@ -409,13 +418,17 @@ export default function PortfolioDashboardPage() {
         : [];
 
   const managementLocked = activeRoundId > 0;
-  const status = portfolioStatusName(statusCode);
-  const isOwner = Boolean(address && owner && address.toLowerCase() === owner.toLowerCase());
-  const canManage = mounted && isConnected && isSupported && isOwner && !managementLocked;
+  const status = vaultReadState === "ready"
+    ? portfolioStatusName(statusCode)
+    : vaultReadState === "loading" ? "Loading" : "Unavailable";
+  const isOwner = walletMatchesAddress(address, owner);
+  const canManage = mounted && isConnected && isSupported && isOwner && vaultReadState === "ready" &&
+    Boolean(chainMandate && budget && allocation) && !vaultQuery.isError && !mandateQuery.isError &&
+    !escrowQuery.isError && !managementLocked;
   const canExit = canEmergencyExit({
     connected: mounted && isConnected,
     supportedChain: isSupported,
-    isOwner,
+    isOwner: isOwner && vaultReadState === "ready" && !vaultQuery.isError,
     status: statusCode ?? 0,
   });
   const mandatePayments = useMemo(
@@ -867,7 +880,7 @@ export default function PortfolioDashboardPage() {
             <Badge tone={statusCode === 1 ? "positive" : statusCode === 2 ? "warning" : "neutral"}>{status}</Badge>
             <Badge tone="neutral">v{vaultVersion ?? "—"}</Badge>
             {managementLocked && <Badge tone="warning">round {activeRoundId} open</Badge>}
-            {mounted && isConnected && !isOwner && <Badge tone="negative">view only</Badge>}
+            {mounted && isConnected && owner && !isOwner && <Badge tone="negative">view only</Badge>}
             <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={busyNow}>
               Refresh
             </Button>
@@ -900,7 +913,28 @@ export default function PortfolioDashboardPage() {
         </Panel>
       )}
 
-      {valid && v2.registry && !vault && !vaultQuery.isLoading && (
+      {valid && v2.registry && vaultQuery.isError && (
+        <div role="alert" className="rounded-2xl border border-error/25 bg-error-container p-5 text-[12px] text-on-error-container">
+          Could not read this portfolio from Base Sepolia. {vaultQuery.error instanceof Error ? vaultQuery.error.message : "Retry the network request."}{" "}
+          <button className="underline" onClick={() => void vaultQuery.refetch()}>Retry</button>
+        </div>
+      )}
+
+      {valid && vault && vaultReadState === "error" && (
+        <div role="alert" className="rounded-2xl border border-error/25 bg-error-container p-5 text-[12px] text-on-error-container">
+          Some portfolio reads failed. Values and actions are unavailable until the full on-chain read succeeds.{" "}
+          <button className="underline" onClick={() => void refresh()}>Retry</button>
+        </div>
+      )}
+
+      {valid && vault && (mandateQuery.isError || escrowQuery.isError) && (
+        <div role="alert" className="rounded-2xl border border-error/25 bg-error-container p-5 text-[12px] text-on-error-container">
+          The mandate or reward escrow could not be read. Management actions are disabled until the on-chain read succeeds.{" "}
+          <button className="underline" onClick={() => void refresh()}>Retry</button>
+        </div>
+      )}
+
+      {valid && v2.registry && !vault && !vaultQuery.isLoading && !vaultQuery.isError && (
         <Panel className="p-6 text-[13px]">
           <p className="font-semibold text-ink">No vault answers for this portfolio id on {publicEnv.chainName}.</p>
           <p className="mt-1 text-[12px] text-ink-muted">
@@ -927,13 +961,13 @@ export default function PortfolioDashboardPage() {
           <Panel className="p-6">
             <SectionLabel>Portfolio</SectionLabel>
             <div className="grid grid-cols-2 gap-5 sm:grid-cols-4">
-              <Stat label="Owner" value={shortAddress(owner, 5)} hint={isOwner ? "your wallet" : "not your wallet"} />
+              <Stat label="Owner" value={shortAddress(owner, 5)} hint={owner ? (isOwner ? "your wallet" : "not your wallet") : "reading onchain"} />
               <Stat label="Portfolio id" value={shortAddress(raw, 5)} hint="32-byte id" />
               <Stat label="Status" value={status} hint={`code ${statusCode ?? "—"}`} />
               <Stat label="Version" value={vaultVersion ?? "—"} hint="bumped by allocation / budget" />
-              <Stat label="Positions" value={`${positionCount || positions.length} / ${budget?.maxPositions ?? "—"}`} hint="active slots" />
+              <Stat label="Positions" value={vaultReadState === "ready" ? `${positionCount || positions.length} / ${budget?.maxPositions ?? "—"}` : "—"} hint="active slots" />
               <Stat label="Mandate v" value={chainMandate?.version ?? "—"} hint={`${chainMandate?.maxActivePositions ?? "—"} allowed slots`} />
-              <Stat label="Active round" value={activeRoundId > 0 ? activeRoundId : "none"} hint={managementLocked ? "membership locked" : "idle"} />
+              <Stat label="Active round" value={vaultReadState !== "ready" ? "—" : activeRoundId > 0 ? activeRoundId : "none"} hint={managementLocked ? "membership locked" : vaultReadState === "ready" ? "idle" : "reading onchain"} />
               <Stat
                 label="Cooldown"
                 value={chainMandate ? `${chainMandate.cooldownSeconds}s` : "—"}
@@ -957,7 +991,11 @@ export default function PortfolioDashboardPage() {
               <SectionLabel>Positions</SectionLabel>
               <span className="text-[11px] text-ink-muted">{positions.length} active · {poolIds.length} pools</span>
             </div>
-            {positions.length === 0 ? (
+            {vaultReadState === "loading" ? (
+              <p role="status" className="text-[12px] text-ink-muted">Reading positions from Base Sepolia…</p>
+            ) : vaultReadState === "error" ? (
+              <p role="alert" className="text-[12px] text-error">Position data is unavailable until the contract reads succeed.</p>
+            ) : positions.length === 0 ? (
               <p className="text-[12px] text-ink-muted">No positions are minted yet.</p>
             ) : (
               <div className="overflow-x-auto">

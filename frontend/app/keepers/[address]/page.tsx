@@ -12,6 +12,7 @@ import {useKeeperProfile} from "@/hooks/useMarket";
 import {useTokenMeta} from "@/hooks/useVaultData";
 import {hasAddress, publicEnv} from "@/lib/env";
 import {formatTokenAmount, shortAddress} from "@/lib/format";
+import {keeperEligibilityLabel, keeperProfileState} from "@/lib/keeperProfileState";
 
 function KeeperMarketCard({
   name,
@@ -28,30 +29,47 @@ function KeeperMarketCard({
   const stakeMeta = useTokenMeta(profile.stakeToken);
   const rewardMeta = useTokenMeta(rewardAddress);
   const record = profile.record;
-  const status = record?.status ?? 0;
-  const statusLabel = ["Not registered", "Active", "Jailed"][status] ?? "Unknown";
+  const state = keeperProfileState({
+    configured: Boolean(registry),
+    loading: profile.isLoading,
+    error: Boolean(profile.error),
+    status: record?.status,
+  });
+  const statusLabel = {
+    unconfigured: "Unavailable",
+    loading: "Checking",
+    error: "Unavailable",
+    "not-registered": "Not registered",
+    active: "Active",
+    jailed: "Jailed",
+    unknown: "Unknown",
+  }[state];
 
   return (
     <Card className="p-6">
       <div className="mb-5 flex items-center justify-between gap-3">
         <p className="text-label-caps uppercase text-ink-muted">{name} keeper registry</p>
-        <Badge tone={status === 1 ? "positive" : status === 2 ? "negative" : "neutral"}>{statusLabel}</Badge>
+        <Badge tone={state === "active" ? "positive" : state === "jailed" ? "negative" : "neutral"}>{statusLabel}</Badge>
       </div>
-      {!registry ? (
+      {state === "unconfigured" ? (
         <p role="status" className="text-sm text-ink-muted">This keeper registry is not configured for the current deployment.</p>
-      ) : profile.isLoading ? (
+      ) : state === "loading" ? (
         <p role="status" className="text-sm text-ink-muted">Reading keeper record from Base Sepolia…</p>
-      ) : profile.error ? (
+      ) : state === "error" ? (
         <div role="alert" className="text-sm text-error">
           {profile.error} <button className="underline" onClick={() => void profile.refetch()}>Retry</button>
         </div>
-      ) : !record || status === 0 ? (
+      ) : state === "not-registered" ? (
         <p className="text-sm text-ink-muted">This address has no registration in this registry.</p>
-      ) : (
+      ) : state === "unknown" ? (
+        <div role="alert" className="text-sm text-error">
+          {profile.error ?? "The registry returned an unrecognized keeper status."} <button className="underline" onClick={() => void profile.refetch()}>Retry</button>
+        </div>
+      ) : record ? (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <Badge tone={profile.eligible ? "positive" : "warning"}>
-              {profile.eligible === undefined ? "Eligibility unavailable" : profile.eligible ? "Eligible for proposals" : "Not currently eligible"}
+              {keeperEligibilityLabel({eligible: profile.eligible, loading: profile.isLoading, error: Boolean(profile.error)})}
             </Badge>
             <span className="text-xs text-ink-muted">Registry status alone does not guarantee a proposal will pass validation.</span>
           </div>
@@ -64,7 +82,7 @@ function KeeperMarketCard({
             <Stat label="Recorded rewards" value={formatTokenAmount(record.totalRewardsEarned, rewardMeta.decimals ?? 18, 4)} unit={rewardMeta.symbol ?? "reward token"} />
           </div>
         </>
-      )}
+      ) : null}
     </Card>
   );
 }

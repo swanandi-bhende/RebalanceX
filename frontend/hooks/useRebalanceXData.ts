@@ -113,7 +113,7 @@ export function useExecutionHistory() {
       return rows.sort((left, right) => Number(right.openedAt) - Number(left.openedAt));
     },
     retry: 1,
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -142,7 +142,7 @@ export function useMandateExecutions(mandateId?: string) {
         .sort((left, right) => right.blockNumber - left.blockNumber);
     },
     retry: 1,
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
   });
 }
 

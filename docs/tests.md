@@ -71,6 +71,9 @@ They run 300 runs × 512 calls (portfolio) and 64 × 40 (principal and payout). 
 - proposal scoring, plan building, weight scaling, staleness and rejection reasons;
 - execution verification, pause and exit rules, add-position rollback;
 - LP portfolio discovery states, so an RPC error is not shown as a genuinely empty list;
+- keeper registration and eligibility states, so an unreadable registry is not shown as unregistered or ineligible;
+- wallet address matching for owner controls and selected keeper execution;
+- receipt handling, so a submitted transaction with no readable receipt remains pending rather than being reported as reverted;
 - network and token copy, so public pages do not describe old product versions or call demo tokens
   networks.
 
@@ -81,7 +84,8 @@ It does not drive a browser or a real wallet.
 - `backend/indexer/test/portfolio-events.test.ts` encodes real logs, decodes them with the indexer's
   ABI groups and folds them: shuffled and duplicated logs give the same snapshot, unknown logs are
   ignored.
-- `npm run test:backend` covers the shared replay and the API views.
+- `npm run test:backend` covers shared replay, API views and snapshot freshness, including a live
+  heartbeat with a large chain lag.
 - `npm run self-test --workspace backend/keepers` checks strategies, tick alignment and budgets
   offline.
 - `npm run sdk-check --workspace backend/keepers` parses every ABI, round-trips `submitProposal`
@@ -98,8 +102,10 @@ instead of `uint24`, producing the wrong selector.
 
 | Defect | Fix | Test |
 | --- | --- | --- |
+| A partial V2 vault read could look like zero positions or no active round | Require all eleven vault reads before showing empty values or enabling owner actions; show an error and retry state on partial failure | `contract-batch-state.test.ts` |
 | Portfolio exit was disabled during a round or after pause, because exit used the management gate | `canEmergencyExit`; exit no longer requires an idle, active vault | `PortfolioVault.t.sol` exit-during-round and exit-while-paused tests; `portfolio-exit.test.ts` |
 | The public RPC rejected the indexer's 2,000-block `eth_getLogs` range with HTTP 413 | `INDEXER_CHUNK_BLOCKS`, default 2,000, set to 200 on that RPC | live indexer run; decode tests still pass |
+| Indexer reconciliation could not decode `PortfolioVault.allocation()` from the deployed vault | Describe the return as the `Allocation` struct tuple in the shared ABI | `backend/shared/test/portfolio-abi.test.ts`; resumed local reconciliation |
 | The indexer logged the full RPC URL | `redactRpc` logs only the host | observed log line |
 | A membership test depended on token order | compare canonical v4 ordering | suite passes in any order |
 

@@ -120,7 +120,7 @@ export const portfolioVaultReads = parseAbi([
   "function positionCount() view returns (uint8)",
   `function positions() view returns (${POSITION})`,
   "function childVaults() view returns (address[])",
-  "function allocation() view returns (uint16[] targetWeightBps, uint16 maxWeightDeviationBps, uint32 updatedAt)",
+  "function allocation() view returns ((uint16[] targetWeightBps, uint16 maxWeightDeviationBps, uint32 updatedAt))",
   "function riskBudget() view returns ((uint128 maxAmount0PerPosition, uint128 maxAmount1PerPosition, uint256 maxPortfolioAmount0, uint256 maxPortfolioAmount1, uint16 maxTurnoverBps, uint16 maxWeightDeviationBps, uint8 maxPositions))",
 ]);
 

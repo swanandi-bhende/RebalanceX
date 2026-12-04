@@ -110,7 +110,7 @@ export default function KeeperPortfolioRoundPage() {
     abi: portfolioRegistryAbi,
     functionName: "portfolioView",
     args: portfolioId ? [portfolioId] : undefined,
-    query: {enabled: Boolean(registry && portfolioId), refetchInterval: 12_000},
+    query: {enabled: Boolean(registry && portfolioId), refetchInterval: 15_000},
   });
   // portfolioView exposes portfolio metadata, not the vault address. Resolve custody through
   // the registry's dedicated vaultOf mapping so the keeper page can load positions for any id.
@@ -119,7 +119,7 @@ export default function KeeperPortfolioRoundPage() {
     abi: portfolioRegistryAbi,
     functionName: "vaultOf",
     args: portfolioId ? [portfolioId] : undefined,
-    query: {enabled: Boolean(registry && portfolioId), refetchInterval: 12_000},
+    query: {enabled: Boolean(registry && portfolioId), refetchInterval: 15_000},
   });
   const vault = (vaultRead.data as Address | undefined) ?? null;
   const statusCode = Number((view.data as {status?: number} | undefined)?.status ?? 0);
@@ -130,7 +130,7 @@ export default function KeeperPortfolioRoundPage() {
     address: vault ?? undefined,
     abi: portfolioVaultAbi,
     functionName: "positions",
-    query: {enabled: Boolean(vault), refetchInterval: 12_000},
+    query: {enabled: Boolean(vault), refetchInterval: 15_000},
   });
   const positions = (positionsRead.data ?? []) as readonly {
     slot?: number;
@@ -180,7 +180,7 @@ export default function KeeperPortfolioRoundPage() {
     abi: portfolioCoordinatorAbi,
     functionName: "activeRoundOf",
     args: portfolioId ? [portfolioId] : undefined,
-    query: {enabled: Boolean(coordinator && portfolioId), refetchInterval: 10_000},
+    query: {enabled: Boolean(coordinator && portfolioId), refetchInterval: 15_000},
   });
   const activeRoundId = (activeRoundRead.data as bigint | undefined) ?? 0n;
   const escrowRead = useReadContract({
@@ -196,7 +196,7 @@ export default function KeeperPortfolioRoundPage() {
     abi: portfolioCoordinatorAbi,
     functionName: "getRound",
     args: activeRoundId > 0n ? [activeRoundId] : undefined,
-    query: {enabled: Boolean(coordinator && activeRoundId > 0n), refetchInterval: 8_000},
+    query: {enabled: Boolean(coordinator && activeRoundId > 0n), refetchInterval: 15_000},
   });
   const round = roundRead.data as
     | {
@@ -230,7 +230,7 @@ export default function KeeperPortfolioRoundPage() {
       functionName: "getProposal" as const,
       args: [round!.roundId, id] as const,
     })),
-    query: {enabled: Boolean(coordinator && round && proposalIds.length > 0), refetchInterval: 8_000},
+    query: {enabled: Boolean(coordinator && round && proposalIds.length > 0), refetchInterval: 15_000},
   });
   const proposals = (proposalsRead.data ?? [])
     .filter((entry) => entry.status === "success")
@@ -620,7 +620,13 @@ export default function KeeperPortfolioRoundPage() {
         <Stat label="Slots" value={positions.length} hint="positions affected" />
         <Stat label="Active round" value={activeRoundId > 0n ? activeRoundId.toString() : "none"} hint={round ? `proposal deadline ${new Date(Number(round.proposalDeadline) * 1000).toLocaleTimeString()}` : "open when trigger met"} />
         <Stat label="Escrow" value={formatTokenAmount((escrowRead.data as bigint | undefined) ?? 0n, rewardDecimals, 2)} hint="funds the selected reward" />
-        <Stat label="Keeper" value={mounted && isConnected ? (profile.eligible ? "eligible" : "not eligible") : "not connected"} hint={profile.successRateBps !== undefined ? `${(profile.successRateBps / 100).toFixed(1)}% success` : "registry check"} />
+        <Stat
+          label="Keeper"
+          value={mounted && isConnected
+            ? profile.eligible === undefined ? "eligibility unavailable" : profile.eligible ? "eligible" : "not eligible"
+            : "not connected"}
+          hint={profile.successRateBps !== undefined ? `${(profile.successRateBps / 100).toFixed(1)}% success` : "registry check"}
+        />
       </section>
 
       <Card className="p-6">

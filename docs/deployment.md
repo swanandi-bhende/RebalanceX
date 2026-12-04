@@ -12,7 +12,7 @@ part of the documentation.
 | Contracts | Base Sepolia | deployed; never redeploy to view the site |
 | Chain reads and wallet writes | PublicNode with `https://sepolia.base.org` fallback, and the visitor's wallet | live |
 | History, LP and portfolio pages | Vercel Hobby and the public RPC | live; rounds are read from both coordinators |
-| Indexer | optional, not hosted | adds execution transaction hashes; needs a persistent disk |
+| Indexer | not hosted on Vercel; local runner active | adds execution transaction hashes; needs a persistent disk |
 | Read API | optional, not hosted | run locally; it reads the indexer snapshot |
 | Keeper agents | not hosted | run locally in dry-run (monitoring only) |
 | Uniswap v4 | official Base Sepolia deployment | live |
@@ -29,8 +29,18 @@ On 2026-12-04, direct browser checks of the live home, LP, keeper, portfolio, va
 completed without client exceptions or failed network responses. The recorded portfolio is Closed;
 round 12 is Executed and proposal 24 is selected. V2 vault addresses open their portfolio view.
 The Vercel deployment commit and build logs were not accessible, so this route check does not identify
-the exact deployed commit. The public read API and indexer are still not hosted. RXUSD and RXETH are
-test tokens with no monetary value.
+the exact deployed commit. Do not assume the latest local keeper and wallet safeguards are live there.
+The public read API and indexer are still not hosted. RXUSD and RXETH are test tokens with no monetary
+value.
+
+On 2026-12-04, local API health showed that the indexer snapshot was old because no indexer process was
+running. The existing snapshot at block `67168537` resumed from block `67168538`; it was not reset or
+rebuilt. Reconciliation first exposed a shared ABI bug: `allocation()` returns one struct tuple, while
+the read ABI described three separate return values. The shared ABI was corrected and a regression
+test added. The indexer resumed from the same snapshot, reconciled successfully, and API health then
+reported zero block lag, `stale: false`, and no indexer error. The API freshness check considers both
+snapshot age and chain lag. Keep `npm run indexer` running with its persistent snapshot path; Vercel
+does not host this process.
 
 ## 2. Vercel environment variables
 

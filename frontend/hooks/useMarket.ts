@@ -298,7 +298,8 @@ export function useMandateCatalog() {
       return entries.filter((entry): entry is MandateEntry => entry !== null);
     },
     retry: 1,
-    refetchInterval: 6_000,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -323,7 +324,7 @@ export function useRoundDetail(roundId?: string) {
       return {round, proposals, mandate, tick};
     },
     retry: 1,
-    refetchInterval: 5_000,
+    refetchInterval: 15_000,
   });
 }
 
@@ -358,7 +359,7 @@ export function useKeeperSubmissions(keeper?: Address) {
       return rows.sort((left, right) => right.round.openedAt - left.round.openedAt);
     },
     retry: 1,
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -445,13 +446,14 @@ export function useKeeperProfile(keeper?: Address, registry: Address | null = co
       };
     },
     retry: 1,
-    refetchInterval: 6_000,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 
   return {
     record: query.data?.record,
     eligible: query.data?.eligible,
-    successRateBps: query.data?.successRateBps ?? 0,
+    successRateBps: query.data?.successRateBps,
     minStake: query.data?.minStake,
     unstakeCooldown: query.data?.unstakeCooldown ?? 0,
     stakeToken: query.data?.stakeToken,

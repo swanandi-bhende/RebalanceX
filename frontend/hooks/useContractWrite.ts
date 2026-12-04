@@ -2,9 +2,11 @@
 
 import {useCallback, useState} from "react";
 import type {Abi, Address, Hex} from "viem";
+import {useQueryClient} from "@tanstack/react-query";
 import {useAccount, useWriteContract} from "wagmi";
 
 import {BASE_SEPOLIA_CHAIN_ID, baseSepoliaClient, ensureBaseSepolia, type WalletRequest} from "@/lib/baseSepoliaNetwork";
+import {receiptOutcome, receiptUnavailableMessage} from "@/lib/transactionReceipt";
 
 export type TxStatus = "idle" | "signing" | "pending" | "confirmed" | "failed";
 
@@ -41,6 +43,7 @@ function describeError(error: unknown): string {
 export function useContractWrite() {
   const {connector} = useAccount();
   const {writeContractAsync} = useWriteContract();
+  const queryClient = useQueryClient();
   const [state, setState] = useState<TxState>(initialState);
 
   const reset = useCallback(() => setState(initialState), []);
@@ -48,28 +51,46 @@ export function useContractWrite() {
   const sendAsync = useCallback(
     async (request: TxRequest): Promise<Hex> => {
       setState({status: "signing", hash: null, error: null});
-      let hash: Hex | null = null;
+      let hash: Hex;
       try {
         if (!connector) throw new Error("Connect a wallet on Base Sepolia first. Nothing was sent.");
         const provider = (await connector.getProvider()) as {request: WalletRequest};
         const ready = await ensureBaseSepolia(provider.request.bind(provider));
         if (!ready.ok) throw new Error(ready.reason);
         hash = await writeContractAsync({...request, chainId: BASE_SEPOLIA_CHAIN_ID} as never);
-        setState({status: "pending", hash, error: null});
-        const receipt = await baseSepoliaClient.waitForTransactionReceipt({hash, timeout: 90_000});
-        if (receipt.status !== "success") {
-          const message = "Transaction reverted onchain";
-          setState({status: "failed", hash, error: message});
-          throw new Error(message);
-        }
-        setState({status: "confirmed", hash, error: null});
-        return hash;
       } catch (error) {
-        setState({status: "failed", hash, error: describeError(error)});
+        setState({status: "failed", hash: null, error: describeError(error)});
         throw error;
       }
+
+      setState({status: "pending", hash, error: null});
+      let receipt;
+      try {
+        receipt = await baseSepoliaClient.waitForTransactionReceipt({hash, timeout: 90_000});
+      } catch (error) {
+        setState({
+          status: "pending",
+          hash,
+          error: receiptUnavailableMessage(describeError(error)),
+        });
+        throw error;
+      }
+      const outcome = receiptOutcome(receipt.status);
+      if (outcome === "failed") {
+        const message = "Transaction reverted onchain";
+        setState({status: "failed", hash, error: message});
+        throw new Error(message);
+      }
+      if (outcome !== "confirmed") {
+        const error = new Error("The transaction receipt has an unrecognized status.");
+        setState({status: "pending", hash, error: receiptUnavailableMessage(error.message)});
+        throw error;
+      }
+      setState({status: "confirmed", hash, error: null});
+      await queryClient.invalidateQueries();
+      return hash;
     },
-    [connector, writeContractAsync],
+    [connector, queryClient, writeContractAsync],
   );
 
   const send = useCallback(

@@ -229,7 +229,7 @@ export default function NewPortfolioPage() {
   const tickQuery = useReadContracts({
     allowFailure: true,
     contracts: tickContracts,
-    query: {enabled: Boolean(v2.stateView) && form.legs.length > 0, refetchInterval: 8_000},
+    query: {enabled: Boolean(v2.stateView) && form.legs.length > 0, refetchInterval: 15_000},
   });
 
   const ticks = useMemo(

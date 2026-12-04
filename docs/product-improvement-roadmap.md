@@ -6,13 +6,14 @@ product. It does not promise a release date. The source of truth for current cap
 
 ## P0 — Keep the public site honest and recoverable
 
-1. Publish and browser-check the current local improvements: LP portfolio discovery, public keeper
-   detail, and removal of unverified mandate fixture details. Keep the unrelated thumbnail out of the
-   release.
+1. Publish and browser-check LP portfolio discovery, keeper detail, and removal of unverified mandate
+   fixture details. Keep the unrelated thumbnail out of the release.
 2. Verify History and proposal links to keeper profiles; no link should send a visitor to a missing
    route.
-3. Keep API/indexer failure distinct from a genuinely empty on-chain result. Do not fill missing
-   activity with fixtures.
+3. Keep API/indexer failure distinct from an empty result. The API now considers block lag as well as
+   snapshot age. The saved Base Sepolia snapshot resumed and reconciled after correcting the deployed
+   `allocation()` tuple ABI; check the 1,000-block threshold against hosting poll settings.
+4. Complete the manual MetaMask checks listed in `docs/setup.md` before releasing wallet changes.
 
 **Done when:** each route has a clear loading, error or empty state; direct refresh works; no sample
 record is presented as live chain state.

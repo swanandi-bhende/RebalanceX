@@ -110,7 +110,7 @@ export function useVaultAddresses(owner?: Address) {
     abi: factoryAbi,
     functionName: "vaultsOf",
     args: owner ? [owner] : undefined,
-    query: {enabled: Boolean(factoryAddress && owner), refetchInterval: 8_000},
+    query: {enabled: Boolean(factoryAddress && owner), refetchInterval: 20_000},
   });
 
   return {
@@ -138,7 +138,7 @@ export function useVaultState(vault?: Address) {
           {address: vault, abi: vaultAbi, functionName: "positionLiquidity"},
         ]
       : [],
-    query: {enabled: Boolean(vault), refetchInterval: 5_000},
+    query: {enabled: Boolean(vault), refetchInterval: 15_000},
   });
 
   const data: VaultSnapshotOnchain | null = vault
@@ -167,7 +167,7 @@ export function useMandateView(mandateId?: Hex) {
     abi: mandateRegistryAbi,
     functionName: "getMandate",
     args: mandateId ? [mandateId] : undefined,
-    query: {enabled: Boolean(registryAddress && mandateId), refetchInterval: 8_000},
+    query: {enabled: Boolean(registryAddress && mandateId), refetchInterval: 20_000},
   });
 
   const data = (query.data as MandateView | undefined) ?? null;
@@ -187,7 +187,7 @@ export function usePoolSlot0(poolId?: Hex) {
     abi: stateViewAbi,
     functionName: "getSlot0",
     args: poolId ? [poolId] : undefined,
-    query: {enabled: Boolean(stateViewAddress && poolId), refetchInterval: 4_000},
+    query: {enabled: Boolean(stateViewAddress && poolId), refetchInterval: 8_000},
   });
 
   const row = query.data as readonly [bigint, number, number, number] | undefined;
@@ -205,7 +205,7 @@ export function useEscrowBalance(mandateId?: Hex) {
     abi: rewardEscrowAbi,
     functionName: "escrowOf",
     args: mandateId ? [mandateId] : undefined,
-    query: {enabled: Boolean(escrowAddress && mandateId), refetchInterval: 8_000},
+    query: {enabled: Boolean(escrowAddress && mandateId), refetchInterval: 20_000},
   });
 
   return {
@@ -255,7 +255,7 @@ export function useTokenBalance(token?: Address, account?: Address) {
     abi: erc20Abi,
     functionName: "balanceOf",
     args: account ? [account] : undefined,
-    query: {enabled: Boolean(token && account), refetchInterval: 6_000},
+    query: {enabled: Boolean(token && account), refetchInterval: 15_000},
   });
   return {balance: (query.data as bigint | undefined) ?? undefined, refetch: query.refetch};
 }
@@ -267,7 +267,7 @@ export function useNftOwner(vault?: Address, tokenId?: string) {
     abi: positionManagerAbi,
     functionName: "ownerOf",
     args: tokenId ? [BigInt(tokenId)] : undefined,
-    query: {enabled: Boolean(positionManagerAddress && tokenId && tokenId !== "0"), refetchInterval: 8_000},
+    query: {enabled: Boolean(positionManagerAddress && tokenId && tokenId !== "0"), refetchInterval: 30_000},
   });
   return {owner: (query.data as Address | undefined) ?? undefined, refetch: query.refetch};
 }
